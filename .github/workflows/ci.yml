@@ -94,7 +94,7 @@ jobs:
         # the same arguments as the Rust tests, so nothing is compiled again: the library and the
         # program they built are the ones the Java build and the typed packages use
         run: |
-          cargo build --release --workspace --all-features --exclude cimhare-python --tests
+          cargo build --release --workspace --all-features --exclude cimhare-python --lib --bins --tests
           cd bindings/java && mvn -B -q test
 
       - name: Typed Python packages
