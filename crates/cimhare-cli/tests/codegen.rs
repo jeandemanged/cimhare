@@ -1,0 +1,176 @@
+// SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+//! `cimhare codegen`: the small profiles here, and the published ones with Python if they are there.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const PROFILES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/rdfs");
+
+fn codegen(profiles: &Path, name: &str, out: &Path, cache: &Path) -> String {
+    let package = format!("org.example.{name}");
+    let run = Command::new(env!("CARGO_BIN_EXE_cimhare"))
+        .args([
+            "--profiles",
+            profiles.to_str().unwrap(),
+            "codegen",
+            "--name",
+            name,
+            "--lang",
+            "python,java",
+            "--java-package",
+            &package,
+            "--out",
+        ])
+        .arg(out)
+        .env_remove("CIMHARE_PROFILES")
+        .env("XDG_CACHE_HOME", cache)
+        .env("HOME", cache)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{err}");
+    String::from_utf8(run.stdout).unwrap()
+}
+
+#[test]
+fn small() {
+    let dir = tempfile::tempdir().unwrap();
+    let said = codegen(
+        Path::new(PROFILES),
+        "small",
+        &dir.path().join("out"),
+        dir.path(),
+    );
+    assert!(
+        said.starts_with("python: ") && said.contains("\njava: "),
+        "{said}"
+    );
+    let pkg = dir.path().join("out/python/small");
+    let text = std::fs::read_to_string(pkg.join("__init__.py")).unwrap();
+    assert!(
+        text.contains("class Line(") && text.contains("class Pin("),
+        "{text}"
+    );
+    assert!(text.contains("def lines(self) -> cimhare.Objects:"));
+    assert!(pkg.join("py.typed").exists());
+    assert_eq!(std::fs::read_dir(pkg.join("profiles")).unwrap().count(), 2);
+    // java needs its package
+    let run = Command::new(env!("CARGO_BIN_EXE_cimhare"))
+        .args([
+            "--profiles",
+            PROFILES,
+            "codegen",
+            "--name",
+            "x",
+            "--lang",
+            "java",
+            "--out",
+        ])
+        .arg(dir.path())
+        .env("XDG_CACHE_HOME", dir.path())
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&run.stderr).contains("--java-package"));
+}
+
+/// CGMES 2.4.15, 3.0 and NC generate; with the Python of `bindings/python/.venv`, they pass
+/// `mypy --strict`, and typed and dynamic access agree on MicroGrid.
+#[test]
+fn published() {
+    let data = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ENTSOE"));
+    let sets = [
+        ("cgmes2", "profiles/cgmes-2.4.15/CGMES/Original/RDFS"),
+        ("cgmes3", "profiles/cgmes-3.0/CGMES/RDFS"),
+        ("ncp", "profiles/ncp-2.5.0/NCP/RDFS"),
+    ];
+    if !data.join(sets[1].1).is_dir() {
+        eprintln!("skipped: no test data");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    for (name, rdfs) in sets {
+        codegen(&data.join(rdfs), name, &out.join(name), dir.path());
+    }
+    // the Java code compiles with the core, every warning an error, if a JDK is there
+    if let Some(javac) = std::env::var_os("JAVA_HOME").map(|h| PathBuf::from(h).join("bin/javac")) {
+        let core = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../bindings/java/cimhare/src/main/java/io/github/jeandemanged/cimhare"
+        ));
+        let sources: Vec<PathBuf> = std::fs::read_dir(core)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        for (name, _) in sets {
+            let mut all = sources.clone();
+            collect_java(&out.join(name).join("java"), &mut all);
+            let run = Command::new(&javac)
+                .args(["-Xlint:all,-restricted", "-Werror", "-d"])
+                .arg(dir.path().join("classes").join(name))
+                .args(&all)
+                .output()
+                .unwrap();
+            assert!(
+                run.status.success(),
+                "{name}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+        }
+    }
+    let python = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../bindings/python/.venv/bin/python"
+    ));
+    if !python.exists() {
+        eprintln!("skipped: no bindings/python/.venv");
+        return;
+    }
+    let packages = out.join("cgmes3/python");
+    for (name, _) in sets {
+        if name != "cgmes3" {
+            std::fs::rename(
+                out.join(name).join("python").join(name),
+                packages.join(name),
+            )
+            .unwrap();
+        }
+    }
+    for (name, _) in sets {
+        let run = Command::new(python)
+            .args(["-m", "mypy", "--strict", "--no-incremental", name])
+            .current_dir(&packages)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success(), "{name}: {said}");
+    }
+    let be = data.join("conformity/3.0/casv3/CGMES_ConformityAssessmentScheme_TestConfigurations_v3-0-3/v3.0/MicroGrid/MicroGid-BaseCase/MicroGrid-BE-MAS");
+    let script = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/codegen/use_cgmes3.py"
+    ));
+    let run = Command::new(python)
+        .arg(script)
+        .arg(&be)
+        .arg(dir.path())
+        .env("PYTHONPATH", &packages)
+        .env("XDG_CACHE_HOME", dir.path())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "ok\n", "{said}");
+}
+
+fn collect_java(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            collect_java(&p, out);
+        } else if p.extension().is_some_and(|x| x == "java") {
+            out.push(p);
+        }
+    }
+}

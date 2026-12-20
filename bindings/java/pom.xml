@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com> -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>io.github.jeandemanged</groupId>
+  <artifactId>cimhare-parent</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <name>cimhare parent</name>
+  <description>Read, edit and write IEC CIM models (CGMES, NC and other profiles)</description>
+  <url>https://github.com/jeandemanged/cimhare</url>
+  <licenses>
+    <license>
+      <name>Apache-2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0</url>
+    </license>
+  </licenses>
+  <developers>
+    <developer>
+      <id>jeandemanged</id>
+      <name>Damien Jeandemange</name>
+      <email>damien.jeandemange@gmail.com</email>
+      <url>https://github.com/jeandemanged</url>
+    </developer>
+  </developers>
+  <scm>
+    <url>https://github.com/jeandemanged/cimhare</url>
+    <connection>scm:git:https://github.com/jeandemanged/cimhare.git</connection>
+  </scm>
+
+  <modules>
+    <module>cimhare</module>
+    <module>cimhare-cgmes24</module>
+    <module>cimhare-cgmes3</module>
+    <module>cimhare-nc25</module>
+  </modules>
+
+  <properties>
+    <maven.compiler.release>25</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- the repository root, seen from a module -->
+    <repo>${project.basedir}/../../..</repo>
+    <!-- the C library and the program built by cargo (cargo build release -p cimhare-capi -p cimhare-cli); the OS
+         profiles below set the file names. Override with -Dcimhare.library=PATH and -Dcimhare.program=PATH. -->
+    <cimhare.library>${repo}/target/release/${native.file}</cimhare.library>
+    <cimhare.program>${repo}/target/release/cimhare${exe}</cimhare.program>
+    <entsoe>${repo}/ENTSOE</entsoe>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>io.github.jeandemanged</groupId>
+        <artifactId>cimhare</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.junit</groupId>
+        <artifactId>junit-bom</artifactId>
+        <version>6.1.3</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>3.16.0</version>
+          <configuration>
+            <compilerArgs><arg>-Xlint:all,-restricted</arg><arg>-Werror</arg></compilerArgs>
+          </configuration>
+        </plugin>
+        <plugin>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>3.7.0</version>
+          <configuration>
+            <argLine>--enable-native-access=ALL-UNNAMED -Dcimhare.library=${cimhare.library} -Dentsoe=${entsoe}</argLine>
+            <useModulePath>false</useModulePath>
+          </configuration>
+        </plugin>
+        <plugin>
+          <artifactId>maven-jar-plugin</artifactId>
+          <version>3.5.1</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-source-plugin</artifactId>
+          <version>3.4.0</version>
+          <executions>
+            <execution><id>sources</id><goals><goal>jar-no-fork</goal></goals></execution>
+          </executions>
+        </plugin>
+        <plugin>
+          <artifactId>maven-javadoc-plugin</artifactId>
+          <version>3.12.0</version>
+          <configuration><quiet>true</quiet><doclint>none</doclint></configuration>
+          <executions>
+            <execution><id>javadoc</id><goals><goal>jar</goal></goals></execution>
+          </executions>
+        </plugin>
+        <plugin>
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>exec-maven-plugin</artifactId>
+          <version>3.8.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>build-helper-maven-plugin</artifactId>
+          <version>3.9.0</version>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+  </build>
+
+  <profiles>
+    <profile>
+      <id>linux</id>
+      <activation><os><family>unix</family><name>Linux</name></os></activation>
+      <properties><native.file>libcimhare.so</native.file><exe/></properties>
+    </profile>
+    <profile>
+      <id>macos</id>
+      <activation><os><family>mac</family></os></activation>
+      <properties><native.file>libcimhare.dylib</native.file><exe/></properties>
+    </profile>
+    <profile>
+      <id>windows</id>
+      <activation><os><family>windows</family></os></activation>
+      <properties><native.file>cimhare.dll</native.file><exe>.exe</exe></properties>
+    </profile>
+    <!-- mvn -Prelease deploy: sources, javadoc, signatures, and upload to the Central Portal -->
+    <profile>
+      <id>release</id>
+      <build>
+        <plugins>
+          <plugin><artifactId>maven-source-plugin</artifactId></plugin>
+          <plugin><artifactId>maven-javadoc-plugin</artifactId></plugin>
+          <plugin>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>3.2.8</version>
+            <executions>
+              <execution><id>sign</id><phase>verify</phase><goals><goal>sign</goal></goals></execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <version>0.9.0</version>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <autoPublish>true</autoPublish>
+              <waitUntil>published</waitUntil>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
+</project>

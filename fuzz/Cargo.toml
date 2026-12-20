@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "cimhare-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+cimhare-meta = { path = "../crates/cimhare-meta" }
+cimhare-io = { path = "../crates/cimhare-io", features = ["arrow"] }
+cimhare-store = { path = "../crates/cimhare-store", features = ["arrow"] }
+libfuzzer-sys = "0.4"
+
+# not part of the main workspace: needs sanitizer flags
+[workspace]
+
+[[bin]]
+name = "rdfs"
+path = "fuzz_targets/rdfs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cimxml"
+path = "fuzz_targets/cimxml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "binary"
+path = "fuzz_targets/binary.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ttl"
+path = "fuzz_targets/ttl.rs"
+test = false
+doc = false
+bench = false

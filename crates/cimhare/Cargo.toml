@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "cimhare"
+description = "Read, edit and write IEC CIM models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+cimhare-io = { path = "../cimhare-io" }
+cimhare-meta = { path = "../cimhare-meta" }
+cimhare-store = { path = "../cimhare-store" }
+thiserror = "2"
+# the Arrow export, behind the `arrow` feature
+arrow-array = { version = "60.2", default-features = false, optional = true }
+arrow-buffer = { version = "60.2", default-features = false, optional = true }
+arrow-ipc = { version = "60.2", default-features = false, optional = true }
+arrow-schema = { version = "60.2", default-features = false, optional = true }
+
+[features]
+# The binary format and the Arrow export (Arrow IPC).
+arrow = [
+    "cimhare-io/arrow",
+    "dep:arrow-array",
+    "dep:arrow-buffer",
+    "dep:arrow-ipc",
+    "dep:arrow-schema",
+]
+
+[lints]
+workspace = true

@@ -1,0 +1,232 @@
+// SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+package io.github.jeandemanged.cimhare;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.lang.invoke.MethodHandle;
+
+import static java.lang.foreign.ValueLayout.*;
+
+/**
+ * An object of a dataset. Light: it only knows the dataset and a number, and caches nothing. Generated classes
+ * extend it.
+ */
+public class CimObject {
+    private final Dataset dataset;
+    private final int id;
+
+    CimObject(Dataset dataset, int id) {
+        this.dataset = dataset;
+        this.id = id;
+    }
+    /** The same object, as a generated class. */
+    protected CimObject(CimObject other) {
+        this(other.dataset, other.id);
+    }
+
+    /** The dataset. */
+    public final Dataset dataset() {
+        return dataset;
+    }
+    /** Number in the dataset. */
+    public final int id() {
+        return id;
+    }
+
+    private MemorySegment describe(Arena arena) {
+        var out = arena.allocate(Native.OBJECT_INFO);
+        Native.invoke(Native.object_describe, dataset.pointer(), id, out);
+        return out;
+    }
+    /** IRI, or {@code _id} as written in the file. */
+    public final String iri() {
+        try (var arena = Arena.ofConfined()) {
+            return Native.textAt(describe(arena), 0);
+        }
+    }
+    /** Id of its most specific class; -1 if unresolved. */
+    public final int classId() {
+        try (var arena = Arena.ofConfined()) {
+            return describe(arena).get(JAVA_INT, 16);
+        }
+    }
+    /** Local name of its class; null if unresolved. */
+    public final String className() {
+        int c = classId();
+        return c == Native.NONE ? null : dataset.profiles().classInfo(c).name();
+    }
+    /** Whether a file describes it with a class. */
+    public final boolean isResolved() {
+        try (var arena = Arena.ofConfined()) {
+            return describe(arena).get(JAVA_BOOLEAN, 20);
+        }
+    }
+
+    /** A property of its class by short name ({@code r}), local name or IRI. */
+    public final PropertyInfo property(String name) {
+        int c = classId();
+        if (c == Native.NONE) throw new java.util.NoSuchElementException(iri() + " has no class: give a PropertyInfo");
+        return dataset.profiles().property(c, name);
+    }
+
+    /** The value: Double, Long, Boolean, String, {@link Literal}, {@link CimObject}, {@link Compound}, {@link Invalid}; null if none. */
+    public final Object get(PropertyInfo p) {
+        try (var arena = Arena.ofConfined()) {
+            var v = arena.allocate(Native.VALUE);
+            Native.invoke(Native.get, dataset.pointer(), id, p.id(), v);
+            return Values.read(dataset, v, this, p);
+        }
+    }
+    /** The value of a property by name. */
+    public final Object get(String name) {
+        return get(property(name));
+    }
+    /** Whether a file gives a value or a target. */
+    public final boolean has(PropertyInfo p) {
+        if (p.isAssociation() && p.isMany()) return targets(p).size() > 0;
+        return get(p) != null;
+    }
+    /** Whether a file gives a value or a target. */
+    public final boolean has(String name) {
+        return has(property(name));
+    }
+
+    private static final class Scratch {
+        final MemorySegment value, present;
+
+        Scratch() {
+            var s = Arena.ofAuto().allocate(16, 8);
+            value = s.asSlice(0, 8);
+            present = s.asSlice(8, 1);
+        }
+    }
+    private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
+
+    private Scratch typed(MethodHandle h, PropertyInfo p) {
+        var s = SCRATCH.get();
+        int status;
+        try {
+            status = (int) h.invokeExact(dataset.pointer(), id, p.id(), s.value, s.present);
+        } catch (Throwable t) {
+            throw new CimhareException(t.toString());
+        }
+        Native.check(status);
+        return s;
+    }
+    /** A Float attribute, without boxing; {@code absent} if no file gives one. NaN is a value. */
+    public final double getDouble(PropertyInfo p, double absent) {
+        var s = typed(Native.get_float, p);
+        return s.present.get(JAVA_BOOLEAN, 0) ? s.value.get(JAVA_DOUBLE, 0) : absent;
+    }
+    /** An Integer attribute; {@code absent} if no file gives one. */
+    public final long getLong(PropertyInfo p, long absent) {
+        var s = typed(Native.get_integer, p);
+        return s.present.get(JAVA_BOOLEAN, 0) ? s.value.get(JAVA_LONG, 0) : absent;
+    }
+    /** A Boolean attribute; {@code absent} if no file gives one. */
+    public final boolean getBoolean(PropertyInfo p, boolean absent) {
+        var s = typed(Native.get_boolean, p);
+        return s.present.get(JAVA_BOOLEAN, 0) ? s.value.get(JAVA_BOOLEAN, 0) : absent;
+    }
+    /** Whether a Float, Integer or Boolean attribute has a value, without reading it as an object. */
+    public final boolean hasTyped(PropertyInfo p) {
+        var h = switch (p.valueType()) {
+            case FLOAT -> Native.get_float;
+            case INTEGER -> Native.get_integer;
+            case BOOLEAN -> Native.get_boolean;
+            case OBJECT -> Native.get_object;
+            default -> null;
+        };
+        if (h == null) return get(p) != null;
+        return typed(h, p).present.get(JAVA_BOOLEAN, 0);
+    }
+    /** A Float attribute by name. */
+    public final double getDouble(String name, double absent) {
+        return getDouble(property(name), absent);
+    }
+    /** An Integer attribute by name. */
+    public final long getLong(String name, long absent) {
+        return getLong(property(name), absent);
+    }
+    /** A Boolean attribute by name. */
+    public final boolean getBoolean(String name, boolean absent) {
+        return getBoolean(property(name), absent);
+    }
+    /** The target of an association end with one target; null if none. */
+    public final CimObject target(PropertyInfo p) {
+        var s = typed(Native.get_object, p);
+        return s.present.get(JAVA_BOOLEAN, 0) ? dataset.object(s.value.get(JAVA_INT, 0)) : null;
+    }
+    /** The target by name. */
+    public final CimObject target(String name) {
+        return target(property(name));
+    }
+    /** All targets of an association, in either direction, each once. */
+    public final Objects targets(PropertyInfo p) {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(Native.IDS);
+            Native.invoke(Native.targets, dataset.pointer(), id, p.id(), out);
+            return new Objects(dataset, Native.ids(out));
+        }
+    }
+    /** All targets by name. */
+    public final Objects targets(String name) {
+        return targets(property(name));
+    }
+
+    /** Sets a value, or links to a CimObject; null removes. One commit. */
+    public final void set(PropertyInfo p, Object value) {
+        try (var e = dataset.edit()) {
+            e.set(this, p, value);
+            e.commit();
+        }
+    }
+    /** Sets by name. One commit. */
+    public final void set(String name, Object value) {
+        set(property(name), value);
+    }
+    /** Sets a Float attribute. One commit. */
+    public final void setDouble(PropertyInfo p, double value) {
+        try (var e = dataset.edit()) {
+            e.setDouble(this, p, value);
+            e.commit();
+        }
+    }
+    /** Removes the value, or all links. One commit. */
+    public final void unset(PropertyInfo p) {
+        set(p, null);
+    }
+    /** Removes by name. One commit. */
+    public final void unset(String name) {
+        set(property(name), null);
+    }
+
+    @Override
+    public final boolean equals(Object o) {
+        return o instanceof CimObject c && c.id == id && c.dataset.equals(dataset);
+    }
+    @Override
+    public final int hashCode() {
+        return id;
+    }
+    @Override
+    public String toString() {
+        String c = className();
+        return "<" + (c == null ? "?" : c) + " " + iri() + ">";
+    }
+
+    /**
+     * A value with parts, read with paths: {@code objects.columns("address/town")}.
+     *
+     * @param owner the object
+     * @param property the property
+     */
+    public record Compound(CimObject owner, PropertyInfo property) {}
+    /**
+     * Text that is not valid for the type of the attribute.
+     *
+     * @param text as in the file
+     */
+    public record Invalid(String text) {}
+}

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#" xmlns:ex="http://example.org/cim#" xmlns:ext="http://example.org/ext#">
+  <md:FullModel rdf:about="urn:uuid:17086487-56ba-4979-b8de-064025a6b4da">
+    <md:Model.profile>http://example.org/EQ/1.2</md:Model.profile>
+  </md:FullModel>
+  <ex:Line rdf:ID="_1">
+    <ex:Line.r>1.5</ex:Line.r>
+    <ex:Thing.name>a &lt;b&gt; c</ex:Thing.name>
+    <ext:Thing.color rdf:resource="http://example.org/cim#Color.red"/>
+  </ex:Line>
+  <ex:Line rdf:ID="_2">
+    <ex:Line.address>
+      <ex:Address>
+        <ex:Thing.name>typed</ex:Thing.name>
+      </ex:Address>
+    </ex:Line.address>
+  </ex:Line>
+  <ex:Line rdf:ID="_3">
+    <ex:Line.address>
+      <ex:Address>
+        <ext:deep rdf:parseType="Resource">
+          <ext:er>1</ext:er>
+        </ext:deep>
+      </ex:Address>
+    </ex:Line.address>
+  </ex:Line>
+  <ex:Line rdf:ID="_4">
+    <ex:Thing.name xml:lang="de">spät</ex:Thing.name>
+  </ex:Line>
+  <ex:Line rdf:ID="_5"/>
+  <ex:Line rdf:ID="_821dfdcd-de6d-81fb-b663-5305834f8bcd">
+    <ex:Line.Pins rdf:resource="#_7"/>
+    <ex:Line.Pins rdf:resource="#_8"/>
+    <ex:Line.r>6</ex:Line.r>
+    <ext:note rdf:resource="#_40b4c5d3-9261-8765-83d4-7ea54a1ed4e5"/>
+  </ex:Line>
+  <ex:Pin rdf:ID="_17086487-56ba-4979-b8de-064025a6b4da">
+    <ex:Pin.Line rdf:resource="#_5"/>
+  </ex:Pin>
+</rdf:RDF>

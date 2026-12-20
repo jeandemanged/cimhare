@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written fixture, CGMES 3.0 dialect: the profile is described by an owl:Ontology. -->
+<rdf:RDF xmlns:ex="http://example.org/cim#" xmlns:ext="http://example.org/ext#" xml:base="http://example.org/cim"
+  xmlns:cims="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#"
+  xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+  xmlns:owl="http://www.w3.org/2002/07/owl#" xmlns:dcat="http://www.w3.org/ns/dcat#" xmlns:dcterms="http://purl.org/dc/terms/">
+<rdf:Description rdf:about="http://example.org/EQ#Ontology">
+  <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Ontology"/>
+  <dcat:keyword>EQ</dcat:keyword><dcterms:title xml:lang="en">Equipment</dcterms:title>
+  <owl:versionInfo>1.2.3</owl:versionInfo><owl:versionIRI rdf:resource="http://example.org/EQ/1.2"/>
+</rdf:Description>
+<rdf:Description rdf:about="#Thing"><rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
+  <rdfs:comment>Root of everything.</rdfs:comment></rdf:Description>
+<rdf:Description rdf:about="#Line"><rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
+  <rdfs:subClassOf rdf:resource="#Thing"/><cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#concrete"/></rdf:Description>
+<rdf:Description rdf:about="#Pin"><rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
+  <rdfs:subClassOf rdf:resource="#Thing"/><cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#concrete"/>
+  <cims:stereotype>European</cims:stereotype></rdf:Description>
+<rdf:Description rdf:about="#Address"><rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/><cims:stereotype>Compound</cims:stereotype></rdf:Description>
+<rdf:Description rdf:about="#Float"><rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/><cims:stereotype>Primitive</cims:stereotype></rdf:Description>
+<rdf:Description rdf:about="#String"><rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/><cims:stereotype>Primitive</cims:stereotype></rdf:Description>
+<rdf:Description rdf:about="#Resistance"><rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/><cims:stereotype>CIMDatatype</cims:stereotype></rdf:Description>
+<rdf:Description rdf:about="#Resistance.value"><rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+  <rdfs:domain rdf:resource="#Resistance"/><cims:dataType rdf:resource="#Float"/></rdf:Description>
+<rdf:Description rdf:about="#Resistance.unit"><rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+  <rdfs:domain rdf:resource="#Resistance"/><rdfs:range rdf:resource="#Color"/><cims:isFixed>ohm</cims:isFixed></rdf:Description>
+<rdf:Description rdf:about="#Color"><rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/><cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#enumeration"/></rdf:Description>
+<rdf:Description rdf:about="#Color.red"><rdf:type rdf:resource="#Color"/></rdf:Description>
+<rdf:Description rdf:about="#Color.blue"><rdf:type rdf:resource="#Color"/></rdf:Description>
+<rdf:Description rdf:about="#Thing.name"><rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+  <rdfs:domain rdf:resource="#Thing"/><cims:dataType rdf:resource="#String"/><cims:multiplicity rdf:resource="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#M:1..1"/></rdf:Description>
+<rdf:Description rdf:about="http://example.org/ext#Thing.color"><rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+  <rdfs:domain rdf:resource="#Thing"/><rdfs:range rdf:resource="#Color"/><cims:multiplicity rdf:resource="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#M:0..n"/></rdf:Description>
+<rdf:Description rdf:about="#Line.r"><rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+  <rdfs:domain rdf:resource="#Line"/><cims:dataType rdf:resource="#Resistance"/><cims:multiplicity rdf:resource="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#M:0..1"/></rdf:Description>
+<rdf:Description rdf:about="#Line.address"><rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+  <rdfs:domain rdf:resource="#Line"/><cims:dataType rdf:resource="#Address"/><cims:multiplicity rdf:resource="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#M:0..1"/></rdf:Description>
+<rdf:Description rdf:about="#Pin.Line"><rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+  <rdfs:domain rdf:resource="#Pin"/><rdfs:range rdf:resource="#Line"/><cims:inverseRoleName rdf:resource="#Line.Pins"/>
+  <cims:multiplicity rdf:resource="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#M:1"/><cims:AssociationUsed>Yes</cims:AssociationUsed></rdf:Description>
+<rdf:Description rdf:about="#Line.Pins"><rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+  <rdfs:domain rdf:resource="#Line"/><rdfs:range rdf:resource="#Pin"/><cims:inverseRoleName rdf:resource="#Pin.Line"/>
+  <cims:multiplicity rdf:resource="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#M:0..n"/><cims:AssociationUsed>No</cims:AssociationUsed></rdf:Description>
+</rdf:RDF>

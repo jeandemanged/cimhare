@@ -1,0 +1,135 @@
+# Command line
+
+Build it with `cargo build --release -p cimhare-cli`; the program is `target/release/cimhare`.
+
+```
+cimhare <command> [options] <input>...
+```
+
+An input is a model file, a zip (also nested) or a directory, as everywhere in cimhare.
+
+## Options of all commands
+
+| Option | Meaning |
+| --- | --- |
+| `--profiles [NAME=]PATH` | RDFS file or directory. Can be repeated: each one is a profile set, and the headers of the files decide which is used. Paths joined by `+` form one set, such as `CGMES/RDFS+NCP/RDFS`. Default: the variable `CIMHARE_PROFILES`. Both take several sets with `;` between them. |
+| `--no-cache` | Do not use the cache of imported profiles. |
+| `--strict` | The first mistake in a file is an error. |
+| `--threads N` | Default: one per core. |
+| `--json` | Print one JSON document instead of text. Its fields are stable within a minor version. |
+
+Results go to standard output, warnings and errors to standard error.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Success. Warnings do not change it. |
+| 1 | The command worked and found a difference. |
+| 2 | It could not run: wrong arguments, or a file that cannot be read or written. |
+
+## `cimhare inspect`
+
+Shows what is in a model.
+
+```
+$ cimhare inspect MicroGrid/
+Profile set   CGMES/RDFS
+Files         14
+  MicroGrid/20171002T0930Z_1D_BE_SSH_2.xml  SSH  version 2  2017-10-02T09:30:00Z   70 objects
+  MicroGrid/20171002T0930Z_BE_EQ_2.xml      EQ   version 2  2017-10-02T09:30:00Z  256 objects
+  …
+Objects       1,192   (0 unresolved, 0 values on which files disagree)
+Classes
+  DiagramObjectPoint                       346
+  …
+Warnings      2
+  MicroGrid/20171002T0930Z_1D_ENTSO-E_SV_2.xml:3: identifiers with an underscore after urn:uuid:, such as …
+```
+
+The time of each file is the scenario time. Objects count for their most specific class. With the options below,
+the warnings go to standard error. They exclude each other.
+
+| Option | Meaning |
+| --- | --- |
+| `--header` | Only the headers. Fast, as it does not read the objects. Needs no profiles and also works for difference models. |
+| `--object ID` | One object: its values by file, its associations, and what refers to it. |
+| `--class NAME` | The objects of a class, one per line: identifier and name. With `--columns "name,r,BaseVoltage/nominalVoltage"`, a table as CSV, with the identifier in the column `object`. |
+| `--unresolved` | Objects that are referred to but missing, with how many refer to each. |
+| `--conflicts` | Values on which files disagree, with the value in each file. |
+
+## `cimhare roundtrip`
+
+Checks that cimhare can read a model and write it back without loss. It writes each
+file in memory, reads it again and compares it. By default it does so for 4 files at a time. With more
+`--threads` it is faster, but needs more memory; with one, it needs the least.
+
+```
+$ cimhare roundtrip MicroGrid/
+14 files, 8,223 statements: the same after writing and reading again
+```
+
+Everything counts: the headers, undeclared properties and invalid values too. Only the order does not. What
+reading repaired with a warning stays repaired, and is no difference.
+
+Exit code 1 if something differs; the first differences are listed.
+
+| Option | Meaning |
+| --- | --- |
+| `--out PATH` | Keep the written files: a directory, or a zip if it ends in `.zip`. Never overwrites. |
+| `--canonical` | Write in canonical style: the same bytes for the same content. With `--out`, this is the way to normalize files before comparing them with `diff`. |
+
+This checks cimhare with itself. The test suite also compares with an independent RDF parser.
+
+## `cimhare profiles`
+
+Shows what was imported from the RDFS files, and their quirks. `--json` gives the full description of all
+classes and properties.
+
+```
+$ cimhare profiles --profiles CGMES/RDFS
+CGMES/RDFS: 401 classes, 3,157 attributes, 191 associations, 48 enumerations
+  DL  DiagramLayoutProfile  -
+  EQ  EquipmentProfile      -
+  …
+```
+
+The columns are the keyword, the title and the version, if the RDFS files give them.
+
+## `cimhare codegen`
+
+Generates typed classes for one profile set, in Python and Java. The profiles are copied into the package, so it
+reads models without them.
+
+```
+$ cimhare --profiles CGMES-3.0/RDFS codegen --name cgmes3 --lang python,java \
+      --java-package com.example.cgmes3 --out generated/
+python: 438 classes, 51 enumerations in generated/python/cgmes3
+java: 438 classes, 51 enumerations in generated/java
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--name NAME` | Name of the package; also the name of the Python package directory |
+| `--lang LIST` | `python`, `java`, or both separated by a comma. Default: `python` |
+| `--out DIR` | Output directory: `DIR/python/NAME`, and a Maven layout in `DIR/java` |
+| `--java-package PACKAGE` | Root package of the Java code; required for Java |
+| `--no-docs` | Leave out the text of the RDFS files |
+| `--no-profiles` | Leave out the profiles; reading then needs them given |
+
+## JSON
+
+Lists in text output stop after 20 warnings, differences or referrers; JSON has all. The fields are:
+
+| Command | Fields |
+| --- | --- |
+| `inspect` | `profile_set`, `files` (`name`, `profiles`, `header`, `objects`), `objects`, `unresolved`, `conflicts`, `classes` (`name`, `iri`, `objects`), `warnings` (`kind`, `file`, `line`, `message`, `count`) |
+| `inspect --header` | `files` (`name`, `header`) |
+| `inspect --object` | `object`, `class`, `files` (`name`, `values`), `referrers` (`property`, `object`, `class`) |
+| `inspect --class` | `class`, `objects` (`object`, and each column under its path) |
+| `inspect --unresolved` | `objects` (`object`, `referrers`, `properties`) |
+| `inspect --conflicts` | `conflicts` (`object`, `class`, `property`, `values` (`file`, `value`)) |
+| `roundtrip` | `files`, `statements`, `differences` (`file`, `object`, `lost`, `added`) |
+| `profiles` | `profile_sets` (`name`, `diagnostics`, `description`) |
+
+A value is a number, text or `true`/`false`. These are objects: a reference `{"object", "class"}`, text with a
+language `{"text", "language"}`, invalid text `{"invalid"}`, and a compound with its parts. Several values
+form a list.

@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "cimhare-python"
+description = "Python binding of cimhare"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_cimhare"
+crate-type = ["cdylib"]
+# tested from Python
+test = false
+doctest = false
+doc = false
+
+[dependencies]
+cimhare = { path = "../../crates/cimhare", features = ["arrow"] }
+arrow-array = { version = "60.2", default-features = false, features = ["ffi"] }
+arrow-schema = { version = "60.2", default-features = false }
+numpy = "0.30"
+pyo3 = { version = "0.30", features = ["abi3-py311", "extension-module"] }
+
+[lints]
+workspace = true

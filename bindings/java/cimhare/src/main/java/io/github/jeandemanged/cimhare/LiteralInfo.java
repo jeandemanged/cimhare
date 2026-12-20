@@ -1,0 +1,55 @@
+// SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+package io.github.jeandemanged.cimhare;
+
+import java.lang.foreign.Arena;
+
+import static java.lang.foreign.ValueLayout.JAVA_INT;
+
+/**
+ * Description of a literal of an enumeration, from the profiles. Not to be confused with {@link Literal}, a value read
+ * from data. Made by its {@link ProfileSet}, once.
+ */
+public final class LiteralInfo {
+    private final ProfileSet set;
+    private final int id, enumeration;
+    private final String iri, name, documentation;
+
+    LiteralInfo(ProfileSet set, int id) {
+        this.set = set;
+        this.id = id;
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(Native.LITERAL_INFO);
+            Native.invoke(Native.literal_describe, set.pointer(), id, out);
+            iri = Native.textAt(out, 0);
+            name = Native.textAt(out, 16);
+            documentation = Native.textAt(out, 32);
+            enumeration = out.get(JAVA_INT, 48);
+        }
+    }
+
+    /** Number in the profile set. */
+    public int id() {
+        return id;
+    }
+    /** Full IRI. */
+    public String iri() {
+        return iri;
+    }
+    /** Name without the enumeration, such as {@code kV} or {@code s}. */
+    public String name() {
+        return name;
+    }
+    /** Text from the RDFS files; null if none. */
+    public String documentation() {
+        return documentation;
+    }
+    /** Its enumeration. */
+    public EnumInfo enumeration() {
+        return set.enumInfo(enumeration);
+    }
+    @Override
+    public String toString() {
+        return "LiteralInfo " + name;
+    }
+}

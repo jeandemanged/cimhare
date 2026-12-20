@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+name: Nightly
+
+# The slow tests (RealGrid round trips) and a short fuzzing of every reader.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  slow-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ENTSOE/downloads
+            ENTSOE/conformity
+            ENTSOE/profiles
+            ENTSOE/models
+          key: entsoe-${{ runner.os }}-${{ hashFiles('ENTSOE/lock', 'ENTSOE/fetch') }}
+      - run: ENTSOE/fetch
+      - run: cargo test --release --workspace --all-features --exclude cimhare-python -- --ignored
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [rdfs, cimxml, ttl, binary]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo install cargo-fuzz --locked
+      - name: Fuzz ${{ matrix.target }} for 5 minutes
+        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=300
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: fuzz/artifacts

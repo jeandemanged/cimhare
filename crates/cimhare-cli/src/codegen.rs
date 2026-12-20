@@ -1,0 +1,135 @@
+// SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+//! `cimhare codegen`
+
+use crate::{split, Common, Failure, Outcome};
+use cimhare_codegen::{java, python, Lang, Model};
+use clap::Args;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+#[derive(Args)]
+pub(crate) struct Options {
+    /// Package name, such as cgmes3
+    #[arg(long)]
+    name: String,
+    /// Languages, separated by commas: python, java
+    #[arg(long, value_delimiter = ',', default_value = "python")]
+    lang: Vec<String>,
+    /// Output directory; the package goes in a directory with its name
+    #[arg(long, value_name = "DIR")]
+    out: PathBuf,
+    /// Leave out the text of the RDFS files, for packages to share
+    #[arg(long)]
+    no_docs: bool,
+    /// Leave out the profiles; then reading needs them given
+    #[arg(long)]
+    no_profiles: bool,
+    /// Root package of the Java code, such as com.example.grid.cgmes3
+    #[arg(long, value_name = "PACKAGE")]
+    java_package: Option<String>,
+}
+
+pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<Outcome, Failure> {
+    let sets = common.profile_sets()?;
+    let [(set, _)] = &sets[..] else {
+        return Err("codegen takes one profile set: give one --profiles".into());
+    };
+    let sources: Vec<PathBuf> = common.profiles.iter().flat_map(|t| split(t).1).collect();
+    for lang in &o.lang {
+        match lang.as_str() {
+            "python" => {
+                let model = Model::new(set, Lang::Python, !o.no_docs)?;
+                let mut options = python::Options::new(&o.name, set.name());
+                options.version = env!("CARGO_PKG_VERSION").into();
+                options.sources = sources.iter().map(|p| p.display().to_string()).collect();
+                let dir = o.out.join("python");
+                for (path, text) in python::generate(&model, &options) {
+                    let p = dir.join(path);
+                    if let Some(parent) = p.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::write(&p, text)?;
+                }
+                if !o.no_profiles {
+                    copy_profiles(&sources, &dir.join(&o.name).join("profiles"))?;
+                }
+                writeln!(
+                    out,
+                    "python: {} classes, {} enumerations in {}",
+                    model.classes.len(),
+                    model.enums.len(),
+                    dir.join(&o.name).display()
+                )?;
+            }
+            "java" => {
+                let Some(package) = &o.java_package else {
+                    return Err("java needs --java-package, such as com.example.grid.cgmes3".into());
+                };
+                let model = Model::new(set, Lang::Java, !o.no_docs)?;
+                let dir = o.out.join("java");
+                let copied = match o.no_profiles {
+                    true => vec![],
+                    false => copy_profiles(&sources, &dir.join(java::profiles_dir(package)))?,
+                };
+                let mut options = java::Options::new(package, &o.name, set.name());
+                options.version = env!("CARGO_PKG_VERSION").into();
+                options.profile_files = copied;
+                for (path, text) in java::generate(&model, &options)? {
+                    let p = dir.join(path);
+                    if let Some(parent) = p.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::write(&p, text)?;
+                }
+                writeln!(
+                    out,
+                    "java: {} classes, {} enumerations in {}",
+                    model.classes.len(),
+                    model.enums.len(),
+                    dir.display()
+                )?;
+            }
+            other => return Err(format!("{other}: not generated yet; python and java are").into()),
+        }
+    }
+    Ok(Outcome::Fine)
+}
+
+/// Copies the RDFS files, flattened, so that the package can read alone.
+fn copy_profiles(sources: &[PathBuf], to: &Path) -> Result<Vec<String>, Failure> {
+    std::fs::create_dir_all(to)?;
+    let mut files = vec![];
+    for s in sources {
+        collect(s, &mut files)?;
+    }
+    let mut names = vec![];
+    for (i, f) in files.iter().enumerate() {
+        let name = f
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let name = format!("{i:03}-{name}");
+        std::fs::copy(f, to.join(&name))?;
+        names.push(name);
+    }
+    Ok(names)
+}
+fn collect(p: &Path, files: &mut Vec<PathBuf>) -> Result<(), Failure> {
+    if p.is_dir() {
+        let mut entries: Vec<_> = std::fs::read_dir(p)?
+            .map(|e| e.map(|e| e.path()))
+            .collect::<Result<_, _>>()?;
+        entries.sort();
+        for e in entries {
+            collect(&e, files)?;
+        }
+    } else if p.extension().is_some_and(|x| {
+        ["rdf", "rdfs", "xml", "ttl"]
+            .iter()
+            .any(|k| x.eq_ignore_ascii_case(k))
+    }) {
+        files.push(p.to_owned());
+    }
+    Ok(())
+}

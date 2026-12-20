@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "cimhare-store"
+description = "Columnar in-memory store for IEC CIM models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+cimhare-meta = { path = "../cimhare-meta" }
+getrandom = "0.4"
+hashbrown = "0.17"
+thiserror = "2"
+# the binary format, behind the `arrow` feature
+arrow-array = { version = "60.2", default-features = false, optional = true }
+arrow-buffer = { version = "60.2", default-features = false, optional = true }
+arrow-ipc = { version = "60.2", default-features = false, optional = true }
+arrow-schema = { version = "60.2", default-features = false, optional = true }
+
+[features]
+# Saving and loading whole datasets in the binary format (Arrow IPC).
+arrow = ["dep:arrow-array", "dep:arrow-buffer", "dep:arrow-ipc", "dep:arrow-schema"]
+
+[dev-dependencies]
+oxrdf = "0.3"
+oxrdfxml = "0.2"
+zip = { version = "7", default-features = false, features = ["deflate"] }
+
+[lints]
+workspace = true

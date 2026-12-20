@@ -1,0 +1,736 @@
+// SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+//! Committed changes: checkpoints, history, net effect, undo and redo.
+//!
+//! Changes are recorded only while a [`Checkpoint`] is held, from the oldest one on. Undo moves back, as
+//! `git reset`: the undone commits are kept aside for redo until a new change drops them.
+
+use crate::change::{Log, Undo};
+use crate::core::{Cell, RowCells};
+use crate::{Dataset, EditError, InstanceId, ObjectId, Spelling, Value};
+use cimhare_meta::{AttrId, ClassId, EndId, PropertyId};
+use std::collections::HashMap;
+use std::fmt;
+use std::time::SystemTime;
+
+/// The values of an attribute in one instance, before or after a change. Usually one, or none.
+#[derive(Clone, PartialEq, Default)]
+pub struct Values(pub(crate) RowCells);
+
+impl Values {
+    /// The values, read from the dataset.
+    pub fn get<'a, 'd: 'a>(&'a self, ds: &'d Dataset) -> impl Iterator<Item = Value<'d>> + 'a {
+        self.0.iter().map(move |c| ds.value(c))
+    }
+    /// Whether there is no value.
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().next().is_none()
+    }
+}
+impl fmt::Debug for Values {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.0.iter()).finish()
+    }
+}
+
+/// One change, as callers see it. A link is recorded once, on the end that instances write.
+///
+/// A deletion comes after the changes that removed the values and links of the object, so the old
+/// values are there.
+#[derive(Clone, PartialEq, Debug)]
+#[non_exhaustive]
+pub enum Op {
+    /// An empty instance was added.
+    AddInstance {
+        /// The new instance.
+        instance: InstanceId,
+    },
+    /// An instance was removed; only in the opposite of a change.
+    RemoveInstance {
+        /// The instance, which was the last.
+        instance: InstanceId,
+    },
+    /// The model id or header of an instance changed. Both are read from the dataset.
+    Header {
+        /// The instance.
+        instance: InstanceId,
+    },
+    /// An instance describes the object now.
+    Create {
+        /// The object.
+        object: ObjectId,
+        /// Its class there; `None` if the profile set does not have it.
+        class: Option<ClassId>,
+        /// The instance.
+        instance: InstanceId,
+        /// Whether the instance defines the object (`rdf:ID`), and not only adds to it.
+        defines: bool,
+    },
+    /// An instance no longer describes the object.
+    Delete {
+        /// The object.
+        object: ObjectId,
+        /// Its class there.
+        class: Option<ClassId>,
+        /// The instance.
+        instance: InstanceId,
+        /// Whether the instance defined the object.
+        defines: bool,
+    },
+    /// The values of an attribute in one instance changed.
+    Set {
+        /// The object.
+        object: ObjectId,
+        /// The attribute.
+        attribute: AttrId,
+        /// The instance.
+        instance: InstanceId,
+        /// Before.
+        old: Values,
+        /// After.
+        new: Values,
+    },
+    /// A link was made.
+    Link {
+        /// The object that writes it.
+        object: ObjectId,
+        /// The end, as written.
+        end: EndId,
+        /// The target.
+        target: ObjectId,
+        /// The instance that writes it.
+        instance: InstanceId,
+    },
+    /// A link was removed.
+    Unlink {
+        /// The object that wrote it.
+        object: ObjectId,
+        /// The end, as written.
+        end: EndId,
+        /// The target.
+        target: ObjectId,
+        /// The instance that wrote it.
+        instance: InstanceId,
+    },
+}
+
+impl Op {
+    /// The change that does the opposite.
+    pub fn opposite(&self) -> Op {
+        match self.clone() {
+            Op::AddInstance { instance } => Op::RemoveInstance { instance },
+            Op::RemoveInstance { instance } => Op::AddInstance { instance },
+            Op::Header { instance } => Op::Header { instance },
+            Op::Create {
+                object,
+                class,
+                instance,
+                defines,
+            } => Op::Delete {
+                object,
+                class,
+                instance,
+                defines,
+            },
+            Op::Delete {
+                object,
+                class,
+                instance,
+                defines,
+            } => Op::Create {
+                object,
+                class,
+                instance,
+                defines,
+            },
+            Op::Set {
+                object,
+                attribute,
+                instance,
+                old,
+                new,
+            } => Op::Set {
+                object,
+                attribute,
+                instance,
+                old: new,
+                new: old,
+            },
+            Op::Link {
+                object,
+                end,
+                target,
+                instance,
+            } => Op::Unlink {
+                object,
+                end,
+                target,
+                instance,
+            },
+            Op::Unlink {
+                object,
+                end,
+                target,
+                instance,
+            } => Op::Link {
+                object,
+                end,
+                target,
+                instance,
+            },
+        }
+    }
+    /// The object it is about, if any.
+    pub fn object(&self) -> Option<ObjectId> {
+        match self {
+            Op::AddInstance { .. } | Op::RemoveInstance { .. } | Op::Header { .. } => None,
+            Op::Create { object, .. }
+            | Op::Delete { object, .. }
+            | Op::Set { object, .. }
+            | Op::Link { object, .. }
+            | Op::Unlink { object, .. } => Some(*object),
+        }
+    }
+    /// The property it is about, if any.
+    pub fn property(&self) -> Option<PropertyId> {
+        match self {
+            Op::Set { attribute, .. } => Some(PropertyId::Attribute(*attribute)),
+            Op::Link { end, .. } | Op::Unlink { end, .. } => Some(PropertyId::End(*end)),
+            _ => None,
+        }
+    }
+    /// The instance it is about.
+    pub fn instance(&self) -> InstanceId {
+        match self {
+            Op::AddInstance { instance }
+            | Op::RemoveInstance { instance }
+            | Op::Header { instance }
+            | Op::Create { instance, .. }
+            | Op::Delete { instance, .. }
+            | Op::Set { instance, .. }
+            | Op::Link { instance, .. }
+            | Op::Unlink { instance, .. } => *instance,
+        }
+    }
+}
+
+/// What made a commit.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[non_exhaustive]
+pub enum CommitKind {
+    /// A transaction.
+    Edit,
+    /// Files read with recording asked for.
+    Load,
+}
+
+/// One committed transaction, or one recorded load.
+#[derive(Debug)]
+pub struct Commit {
+    /// 1, 2, … for the life of the dataset, also for commits that were not recorded. Never used twice.
+    pub number: u64,
+    /// When it was committed.
+    pub time: SystemTime,
+    /// What the caller said about it.
+    pub message: Option<String>,
+    /// What made it.
+    pub kind: CommitKind,
+    /// The changes, in order.
+    pub ops: Vec<Op>,
+    /// Undoes it; for an undone commit, redoes it.
+    log: Log,
+    /// Number of instances before and after.
+    instances: (usize, usize),
+}
+
+/// A position in the journal of one dataset. Copy it freely; [`Dataset::release`] ends it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Checkpoint(u64);
+
+/// One step of [`Dataset::undo_to`]: a commit undone or redone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    /// The commit with this number was undone.
+    Undo(u64),
+    /// The commit with this number was redone.
+    Redo(u64),
+}
+
+#[derive(Debug)]
+struct Mark {
+    id: u64,
+    /// The state after all commits numbered below.
+    position: u64,
+    label: Option<String>,
+    valid: bool,
+}
+
+/// The committed changes of a dataset.
+#[derive(Debug)]
+pub struct Journal {
+    /// Number of the next commit.
+    next: u64,
+    /// The state is after all commits numbered below.
+    head: u64,
+    /// Applied and recorded, oldest first.
+    commits: Vec<Commit>,
+    /// Undone and kept for redo, the next to redo last.
+    undone: Vec<Commit>,
+    marks: Vec<Mark>,
+    next_mark: u64,
+    listening: bool,
+    /// The last commit, when it is not recorded but someone listens.
+    latest: Option<Commit>,
+}
+
+impl Default for Journal {
+    fn default() -> Self {
+        Journal {
+            next: 1,
+            head: 1,
+            commits: vec![],
+            undone: vec![],
+            marks: vec![],
+            next_mark: 0,
+            listening: false,
+            latest: None,
+        }
+    }
+}
+
+impl Journal {
+    /// Whether commits are kept: a checkpoint is held.
+    pub fn is_recording(&self) -> bool {
+        !self.marks.is_empty()
+    }
+    pub(crate) fn collecting(&self) -> bool {
+        self.listening || self.is_recording()
+    }
+    /// Applied commits, oldest first, from the oldest checkpoint on.
+    pub fn commits(&self) -> &[Commit] {
+        &self.commits
+    }
+    /// Undone commits that redo can apply again, the next one first.
+    pub fn undone(&self) -> impl Iterator<Item = &Commit> {
+        self.undone.iter().rev()
+    }
+    /// The last commit: recorded, or kept for listeners.
+    pub fn latest(&self) -> Option<&Commit> {
+        self.commits.last().or(self.latest.as_ref())
+    }
+    /// A commit, applied or undone, by number.
+    pub fn commit(&self, number: u64) -> Option<&Commit> {
+        let all = self.commits.iter().chain(&self.undone);
+        all.chain(&self.latest).find(|c| c.number == number)
+    }
+    /// The number the next commit will have.
+    pub fn next_number(&self) -> u64 {
+        self.next
+    }
+    pub(crate) fn shift_tables(&mut self, at: u32) {
+        let all = self.commits.iter_mut().chain(&mut self.undone);
+        for c in all {
+            c.log.shift_tables(at);
+        }
+    }
+    fn mark(&self, cp: Checkpoint) -> Result<&Mark, EditError> {
+        let found = self.marks.iter().find(|m| m.id == cp.0);
+        let mark = found.ok_or(EditError::NoCheckpoint)?;
+        match mark.valid {
+            true => Ok(mark),
+            false => Err(EditError::InvalidCheckpoint(mark.label.clone())),
+        }
+    }
+    /// Where undo stops.
+    fn oldest(&self) -> Option<u64> {
+        let valid = self.marks.iter().filter(|m| m.valid);
+        valid.map(|m| m.position).min()
+    }
+    fn add(
+        &mut self,
+        mut log: Log,
+        message: Option<String>,
+        kind: CommitKind,
+        instances: (usize, usize),
+    ) {
+        let number = self.next;
+        self.next += 1;
+        if !self.undone.is_empty() {
+            // as in an editor: what was undone is gone, and so are checkpoints that need it
+            self.undone.clear();
+            let head = self.head;
+            for m in self.marks.iter_mut().filter(|m| m.position > head) {
+                m.valid = false;
+            }
+        }
+        self.head = number + 1;
+        let mut commit = Commit {
+            number,
+            time: SystemTime::now(),
+            message,
+            kind,
+            ops: std::mem::take(&mut log.ops),
+            log,
+            instances,
+        };
+        if self.is_recording() {
+            self.commits.push(commit);
+        } else if self.listening {
+            commit.log = Log::default();
+            self.latest = Some(commit);
+        }
+    }
+    /// Drops what no checkpoint needs.
+    fn prune(&mut self) {
+        match self.oldest() {
+            None => {
+                self.commits.clear();
+                self.undone.clear();
+                self.marks.clear();
+            }
+            Some(oldest) => self.commits.retain(|c| c.number >= oldest),
+        }
+    }
+}
+
+impl Dataset {
+    /// The committed changes.
+    pub fn journal(&self) -> &Journal {
+        &self.journal
+    }
+    /// Collects the changes of each commit for [`Journal::latest`], also without a checkpoint. For
+    /// listeners.
+    pub fn set_listening(&mut self, on: bool) {
+        self.journal.listening = on;
+        if !on {
+            self.journal.latest = None;
+        }
+    }
+    /// A position in the journal. Commits are recorded from the oldest checkpoint held on.
+    pub fn checkpoint(&mut self, label: Option<&str>) -> Checkpoint {
+        let j = &mut self.journal;
+        j.next_mark += 1;
+        j.marks.push(Mark {
+            id: j.next_mark,
+            position: j.head,
+            label: label.map(str::to_owned),
+            valid: true,
+        });
+        Checkpoint(j.next_mark)
+    }
+    /// Ends a checkpoint, and drops what only it needed. Recording stops when none is left. A
+    /// checkpoint that is not held is ignored.
+    pub fn release(&mut self, checkpoint: Checkpoint) {
+        self.journal.marks.retain(|m| m.id != checkpoint.0);
+        self.journal.prune();
+    }
+    /// The checkpoints held, oldest first, with their labels and whether they are valid.
+    pub fn checkpoints(&self) -> impl Iterator<Item = (Checkpoint, Option<&str>, bool)> {
+        let mut all: Vec<_> = self.journal.marks.iter().collect();
+        all.sort_by_key(|m| (m.position, m.id));
+        let each = all.into_iter();
+        each.map(|m| (Checkpoint(m.id), m.label.as_deref(), m.valid))
+    }
+    /// The commits since the checkpoint, oldest first.
+    pub fn history(&self, since: Checkpoint) -> Result<impl Iterator<Item = &Commit>, EditError> {
+        let from = self.journal.mark(since)?.position;
+        let commits = self.journal.commits.iter();
+        Ok(commits.filter(move |c| c.number >= from))
+    }
+    /// The net effect since the checkpoint: what changes from the state there to the state now.
+    ///
+    /// Per object, property and instance: values set several times give one change, from the first
+    /// old values to the last new ones, and nothing if they are the same; a link made and removed gives
+    /// nothing; an object created and deleted gives nothing. Creations come first, then values and
+    /// links, then deletions.
+    pub fn changes_since(&self, checkpoint: Checkpoint) -> Result<Vec<Op>, EditError> {
+        let j = &self.journal;
+        let at = j.mark(checkpoint)?.position;
+        let path: Vec<Op> = if at <= j.head {
+            let after = j.commits.iter().filter(|c| c.number >= at);
+            after.flat_map(|c| c.ops.iter().cloned()).collect()
+        } else {
+            // the checkpoint is among the undone commits: undo them, from the last one back
+            let between = j.undone.iter().filter(|c| c.number < at);
+            let ops = between.flat_map(|c| c.ops.iter().rev().map(Op::opposite));
+            ops.collect()
+        };
+        Ok(net(path))
+    }
+    /// Undoes the last commit. Returns its number, or `None` if there is nothing to undo: no
+    /// checkpoint is held, or the oldest one is reached.
+    pub fn undo(&mut self) -> Result<Option<u64>, EditError> {
+        let j = &self.journal;
+        let (Some(last), Some(oldest)) = (j.commits.last(), j.oldest()) else {
+            return Ok(None);
+        };
+        if last.number < oldest {
+            return Ok(None);
+        }
+        if self.instances.len() != last.instances.1 {
+            return Err(EditError::CannotUndo(
+                "files were read after this change".into(),
+            ));
+        }
+        let mut c = self.journal.commits.pop().unwrap_or_else(|| unreachable!());
+        let mut redo = Log::default();
+        self.reverse(&mut c.log, Some(&mut redo));
+        self.reindex_if_large();
+        c.log = redo;
+        self.journal.head = c.number;
+        let number = c.number;
+        self.journal.undone.push(c);
+        Ok(Some(number))
+    }
+    /// Redoes the last undone commit. Returns its number, or `None` if there is none.
+    pub fn redo(&mut self) -> Result<Option<u64>, EditError> {
+        let Some(next) = self.journal.undone.last() else {
+            return Ok(None);
+        };
+        if self.instances.len() != next.instances.0 {
+            return Err(EditError::CannotUndo(
+                "files were read after this change was undone".into(),
+            ));
+        }
+        let mut c = self.journal.undone.pop().unwrap_or_else(|| unreachable!());
+        let mut undo = Log::default();
+        self.reverse(&mut c.log, Some(&mut undo));
+        self.reindex_if_large();
+        c.log = undo;
+        self.journal.head = c.number + 1;
+        let number = c.number;
+        self.journal.commits.push(c);
+        Ok(Some(number))
+    }
+    /// Undoes, or redoes, up to the checkpoint. Returns the steps, in order.
+    pub fn undo_to(&mut self, checkpoint: Checkpoint) -> Result<Vec<Step>, EditError> {
+        let at = self.journal.mark(checkpoint)?.position;
+        let mut steps = vec![];
+        while self.journal.commits.last().is_some_and(|c| c.number >= at) {
+            match self.undo()? {
+                Some(n) => steps.push(Step::Undo(n)),
+                None => break,
+            }
+        }
+        while self.journal.undone.last().is_some_and(|c| c.number < at) {
+            match self.redo()? {
+                Some(n) => steps.push(Step::Redo(n)),
+                None => break,
+            }
+        }
+        Ok(steps)
+    }
+    /// Records a commit made by a transaction.
+    pub(crate) fn record(&mut self, log: Log, message: Option<String>, instances_before: usize) {
+        let instances = (instances_before, self.instances.len());
+        self.journal.add(log, message, CommitKind::Edit, instances);
+    }
+    /// Records the instances from `first` on, just read, as one commit that undo removes. Does nothing
+    /// unless a checkpoint is held or someone listens.
+    pub fn record_load(&mut self, first: InstanceId, message: Option<&str>) {
+        if !self.journal.collecting() {
+            return;
+        }
+        let first = first.index();
+        let mut log = Log::default();
+        for i in first..self.instances.len() {
+            log.undo.push(Undo::Instance);
+            let instance = InstanceId(i as u32);
+            log.ops.push(Op::AddInstance { instance });
+        }
+        for (t, tab) in self.core.tables.iter().enumerate() {
+            if (tab.instance as usize) < first {
+                continue;
+            }
+            let instance = InstanceId(tab.instance);
+            for row in 0..tab.rows {
+                let object = tab.objects[row as usize];
+                if object == ObjectId::NONE {
+                    continue;
+                }
+                let table = t as u32;
+                log.undo.push(Undo::Added { table });
+                let defines = tab.spelling[row as usize] == Spelling::Id
+                    || tab.class.is_some_and(|c| {
+                        let mut p = self.instance(instance).profiles();
+                        p.any(|p| p.defines(c))
+                    });
+                log.ops.push(Op::Create {
+                    object,
+                    class: tab.class,
+                    instance,
+                    defines,
+                });
+                for col in &tab.cols {
+                    let cells: Vec<Cell> = col.cells(row).collect();
+                    if cells.is_empty() {
+                        continue;
+                    }
+                    log.undo.push(Undo::Cells {
+                        table,
+                        row,
+                        property: col.property,
+                        old: RowCells::default(),
+                    });
+                    match col.property {
+                        PropertyId::Attribute(attribute) => log.ops.push(Op::Set {
+                            object,
+                            attribute,
+                            instance,
+                            old: Values::default(),
+                            new: Values(RowCells::from_cells(cells)),
+                        }),
+                        PropertyId::End(end) => {
+                            for c in cells {
+                                if let Cell::Object(target) = c {
+                                    log.ops.push(Op::Link {
+                                        object,
+                                        end,
+                                        target,
+                                        instance,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let instances = (first, self.instances.len());
+        let message = message.map(str::to_owned);
+        self.journal.add(log, message, CommitKind::Load, instances);
+    }
+}
+
+/// The net effect of changes in order.
+fn net(path: Vec<Op>) -> Vec<Op> {
+    // what each key had first, and has last
+    let mut sets: HashMap<(ObjectId, AttrId, InstanceId), (usize, Values, Values)> = HashMap::new();
+    let mut links: HashMap<(ObjectId, EndId, ObjectId, InstanceId), (usize, i32)> = HashMap::new();
+    let mut fragments: HashMap<(ObjectId, InstanceId), (usize, Vec<Op>)> = HashMap::new();
+    let mut instances: Vec<(usize, Op)> = vec![];
+    let mut headers: Vec<InstanceId> = vec![];
+    for (i, op) in path.into_iter().enumerate() {
+        match op {
+            Op::Set {
+                object,
+                attribute,
+                instance,
+                old,
+                new,
+            } => {
+                let e = sets.entry((object, attribute, instance));
+                e.and_modify(|s| s.2 = new.clone()).or_insert((i, old, new));
+            }
+            Op::Link {
+                object,
+                end,
+                target,
+                instance,
+            } => {
+                links
+                    .entry((object, end, target, instance))
+                    .or_insert((i, 0))
+                    .1 += 1
+            }
+            Op::Unlink {
+                object,
+                end,
+                target,
+                instance,
+            } => {
+                links
+                    .entry((object, end, target, instance))
+                    .or_insert((i, 0))
+                    .1 -= 1
+            }
+            Op::Create {
+                object, instance, ..
+            }
+            | Op::Delete {
+                object, instance, ..
+            } => {
+                let e = fragments.entry((object, instance)).or_insert((i, vec![]));
+                e.1.push(op);
+            }
+            Op::AddInstance { .. } | Op::RemoveInstance { .. } => instances.push((i, op)),
+            Op::Header { instance } => {
+                if !headers.contains(&instance) {
+                    headers.push(instance);
+                    instances.push((i, op));
+                }
+            }
+        }
+    }
+    let mut first: Vec<(usize, Op)> = instances;
+    let mut middle: Vec<(usize, Op)> = vec![];
+    let mut last: Vec<(usize, Op)> = vec![];
+    for ((object, attribute, instance), (i, old, new)) in sets {
+        if old != new {
+            middle.push((
+                i,
+                Op::Set {
+                    object,
+                    attribute,
+                    instance,
+                    old,
+                    new,
+                },
+            ));
+        }
+    }
+    for ((object, end, target, instance), (i, n)) in links {
+        let op = match n.signum() {
+            1 => Op::Link {
+                object,
+                end,
+                target,
+                instance,
+            },
+            -1 => Op::Unlink {
+                object,
+                end,
+                target,
+                instance,
+            },
+            _ => continue,
+        };
+        middle.push((i, op));
+    }
+    for (_, (i, ops)) in fragments {
+        // a fragment is there or not: only the first and the last state count
+        let (Some(a), Some(b)) = (ops.first(), ops.last()) else {
+            continue;
+        };
+        match (a, b) {
+            (Op::Create { .. }, Op::Create { .. }) => first.push((i, b.clone())),
+            (Op::Delete { .. }, Op::Delete { .. }) => last.push((i, a.clone())),
+            // created and deleted again
+            (Op::Create { .. }, _) => {}
+            // deleted and created again: the same unless the class changed
+            (
+                Op::Delete {
+                    class: c1,
+                    defines: d1,
+                    ..
+                },
+                Op::Create {
+                    class: c2,
+                    defines: d2,
+                    ..
+                },
+            ) if (c1, d1) != (c2, d2) => {
+                // in this order: the sort keeps it
+                first.push((i, a.clone()));
+                first.push((i, b.clone()));
+            }
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    for mut part in [first, middle, last] {
+        part.sort_by_key(|p| p.0);
+        out.extend(part.into_iter().map(|p| p.1));
+    }
+    out
+}

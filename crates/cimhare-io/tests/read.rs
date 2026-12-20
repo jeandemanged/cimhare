@@ -1,0 +1,568 @@
+// SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+//! Small files: RDF/XML forms, repairs, errors, inputs.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+use cimhare_io::WarningKind::*;
+use cimhare_io::*;
+use cimhare_meta::*;
+use cimhare_store::*;
+use common::{compare, expected, loaded};
+use std::io::{Cursor, Write};
+
+const NS: &str = "http://example.org/cim#";
+const U: &str = "17086487-56ba-4979-b8de-064025a6b4da";
+
+fn registry() -> Registry {
+    let f = |name: &str, data: &str| Source::Bytes {
+        name: name.into(),
+        data: data.as_bytes().to_vec(),
+    };
+    let mut r = Registry::new();
+    let eq = include_str!("../../../tests/data/rdfs/new-eq.rdf");
+    r.load(
+        "test",
+        &[
+            f("eq", eq),
+            f("ssh", include_str!("../../../tests/data/rdfs/old-ssh.rdf")),
+        ],
+    )
+    .unwrap();
+    let other = eq
+        .replace("example.org/cim", "example.org/other")
+        .replace("example.org/EQ/1.2", "example.org/EQ/2");
+    r.load("other", &[f("eq", &other)]).unwrap();
+    r
+}
+const HEADER: &str = r##"<md:FullModel rdf:about="urn:uuid:aaaaaaaa-56ba-4979-b8de-064025a6b4da"><md:Model.profile>http://example.org/EQ/1.2</md:Model.profile></md:FullModel>"##;
+fn bare(body: &str) -> String {
+    format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="{NS}" xmlns:x="http://example.org/ext#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#">
+{body}
+</rdf:RDF>"##
+    )
+}
+fn file(body: &str) -> String {
+    bare(&format!("{HEADER}\n{body}"))
+}
+fn bytes(name: &str, data: impl Into<Vec<u8>>) -> Input {
+    Input::Bytes {
+        name: name.into(),
+        data: data.into(),
+    }
+}
+fn load(text: &str) -> Loaded {
+    read(
+        &registry(),
+        &[bytes("f.xml", text)],
+        &ReadOptions::default(),
+    )
+    .unwrap()
+}
+fn fail(data: impl Into<Vec<u8>>) -> String {
+    read(
+        &registry(),
+        &[bytes("f.xml", data)],
+        &ReadOptions::default(),
+    )
+    .unwrap_err()
+    .to_string()
+}
+/// Kind, line and count of the warnings.
+fn warnings(l: &Loaded) -> Vec<(WarningKind, u32, usize)> {
+    l.warnings
+        .iter()
+        .map(|w| (w.kind, w.location.line, w.count))
+        .collect()
+}
+fn attr(s: &ProfileSet, n: &str) -> AttrId {
+    match s.property_by_iri(&format!("{NS}{n}")) {
+        Some(PropertyId::Attribute(a)) => a,
+        x => panic!("{x:?}"),
+    }
+}
+/// Reads the body, compares it with a plain RDF parser, and returns it.
+fn same(body: &str) -> Loaded {
+    let text = file(body);
+    let l = load(&text);
+    compare(
+        "f.xml",
+        &expected(l.dataset.profile_set(), text.as_bytes()),
+        &loaded(&l.dataset)[0],
+    );
+    l
+}
+
+#[test]
+fn plain_forms() {
+    let l = same(&format!(
+        r##"<c:Line rdf:ID="_l"><c:Line.r>1.50</c:Line.r>
+          <c:Thing.name>a &lt;b&gt; &amp;&#233;<![CDATA[<c&]]><!-- no --> d</c:Thing.name>
+          <x:Thing.color rdf:resource="{NS}Color.red"/></c:Line>
+        <c:Pin rdf:about="#_p"><c:Pin.Line rdf:resource="#_l"></c:Pin.Line><c:Thing.name/></c:Pin>
+        <c:Pin rdf:about="urn:uuid:{U}"/>"##
+    ));
+    assert_eq!(warnings(&l), []);
+    let s = l.dataset.profile_set();
+    let o = l.dataset.object("_l").unwrap();
+    assert_eq!(
+        o.get(attr(s, "Thing.name")),
+        Some(Value::Text("a <b> &é<c& d"))
+    );
+    assert_eq!(
+        l.dataset.object("_p").unwrap().get(attr(s, "Thing.name")),
+        Some(Value::Text(""))
+    );
+    let spelled = |n: &str| {
+        l.dataset
+            .object(n)
+            .unwrap()
+            .fragments()
+            .next()
+            .unwrap()
+            .spelling()
+    };
+    assert_eq!(
+        [spelled("_l"), spelled("_p"), spelled(U)],
+        [Spelling::Id, Spelling::AboutFragment, Spelling::AboutUrn]
+    );
+    let i = l.dataset.instances().next().unwrap();
+    assert!(!i.info().urn_references);
+    assert_eq!(
+        i.info()
+            .prefixes
+            .iter()
+            .map(|p| p.0.as_str())
+            .collect::<Vec<_>>(),
+        ["rdf", "c", "x", "md"]
+    );
+    assert_eq!(
+        i.profiles().map(|p| p.keyword()).collect::<Vec<_>>(),
+        [Some("EQ")]
+    );
+}
+
+#[test]
+fn nested_forms() {
+    let l = same(&format!(
+        r##"<c:Line rdf:ID="_1"><c:Line.address><c:Address><c:Thing.name>typed</c:Thing.name></c:Address></c:Line.address></c:Line>
+        <c:Line rdf:ID="_2"><c:Line.address rdf:parseType="Resource"><c:Thing.name>untyped</c:Thing.name><x:deep rdf:parseType="Resource"><x:er>1</x:er></x:deep></c:Line.address></c:Line>
+        <rdf:Description rdf:about="#_3"><c:Thing.name>late</c:Thing.name><rdf:type rdf:resource="{NS}Line"/></rdf:Description>
+        <c:Pin rdf:ID="_4"><c:Pin.Line><c:Line rdf:ID="_5"><c:Line.r>5</c:Line.r></c:Line></c:Pin.Line></c:Pin>
+        <c:Line rdf:ID="_6" c:Line.r="6"><x:note><x:Note><x:by rdf:resource="#_1"/><x:see><c:Line rdf:about="#_7"/></x:see></x:Note></x:note></c:Line>
+        <c:Line rdf:ID="_8" xmlns:c="http://example.org/ext#"><c:Thing.color rdf:resource="{NS}Color.red"/></c:Line>
+        <c:Line rdf:ID="_9"><c:Line.r>9</c:Line.r><x:note xml:lang="de">Hallo</x:note></c:Line>"##
+    ));
+    let s = l.dataset.profile_set();
+    let get = |o: &str, a: &str| l.dataset.object(o).unwrap().get(attr(s, a));
+    let Some(Value::Compound(c)) = get("_2", "Line.address") else {
+        panic!()
+    };
+    assert_eq!(c.get(attr(s, "Thing.name")), Some(Value::Text("untyped")));
+    assert_eq!(
+        l.dataset
+            .object("_3")
+            .unwrap()
+            .class()
+            .unwrap()
+            .local_name(),
+        "Line"
+    );
+    assert_eq!(get("_5", "Line.r"), Some(Value::Float(5.0)));
+    assert_eq!(get("_6", "Line.r"), Some(Value::Float(6.0)));
+    // the prefix means something else inside object 8 only
+    assert_eq!(
+        l.dataset
+            .object("_8")
+            .unwrap()
+            .fragments()
+            .next()
+            .unwrap()
+            .class_iri(),
+        "http://example.org/ext#Line"
+    );
+    assert_eq!(get("_9", "Line.r"), Some(Value::Float(9.0)));
+    assert!(l.dataset.object("_7").unwrap().is_resolved());
+}
+
+#[test]
+fn repairs() {
+    let l = load(&file(&format!(
+        r##"<c:Line rdf:ID="_1"><c:Line.r>abc</c:Line.r></c:Line>
+<c:Line rdf:ID="_2"><c:Line.r>x</c:Line.r><c:Nothing>1</c:Nothing></c:Line>
+<c:Gadget rdf:ID="_3"><c:Nothing>2</c:Nothing></c:Gadget>
+<c:Pin rdf:ID="_4"><c:Line.r>1</c:Line.r></c:Pin>
+<c:Line rdf:ID="5"><c:Line.Pins rdf:resource="#_4"/></c:Line>
+<c:Pin rdf:about="urn:uuid:_{U}"><c:Pin.Line rdf:resource="urn:uuid:{U}"/></c:Pin>
+<c:Line><c:Line.r>7</c:Line.r></c:Line>
+<c:Line><c:Line.r>8</c:Line.r></c:Line>
+<c:Line rdf:ID="_9"><x:Thing.color>{NS}Color.red</x:Thing.color><x:Thing.color rdf:resource="{NS}Color.pink"/></c:Line>
+<c:Line rdf:ID="_10"><x:Thing.color>pink</x:Thing.color><c:Line.Pins rdf:resource="#_4#_11"/></c:Line>"##
+    )));
+    let ds = &l.dataset;
+    assert_eq!(
+        warnings(&l),
+        [
+            (InvalidValue, 4, 2),
+            (UndeclaredProperty, 5, 2),
+            (UnknownClass, 6, 1),
+            (WrongClass, 7, 1),
+            (OddIdentifier, 8, 1),
+            (WrongEnd, 8, 2),
+            (OddIdentifier, 9, 1),
+            (OddIdentifier, 9, 1),
+            (NoIdentifier, 10, 2),
+            (InvalidValue, 12, 3),
+            (JoinedReferences, 13, 1),
+        ]
+    );
+    let text = l.warnings[0].to_string();
+    assert_eq!(
+        text,
+        format!("f.xml:4: \"abc\" is not a valid value of {NS}Line.r (2 times)")
+    );
+    let s = ds.profile_set();
+    let color = match s.property_by_iri("http://example.org/ext#Thing.color") {
+        Some(PropertyId::Attribute(a)) => a,
+        _ => panic!(),
+    };
+    assert_eq!(
+        ds.object("_1").unwrap().get(attr(s, "Line.r")),
+        Some(Value::Invalid("abc"))
+    );
+    assert!(matches!(
+        ds.object("_9").unwrap().get(color),
+        Some(Value::Literal(_))
+    ));
+    let nine: Vec<_> = ds
+        .object("_9")
+        .unwrap()
+        .get_all(color)
+        .map(|v| v.1)
+        .collect();
+    assert_eq!(nine[1], Value::Invalid("http://example.org/cim#Color.pink"));
+    let ten = ds.object("_10").unwrap();
+    assert_eq!(ten.fragments().next().unwrap().undeclared().count(), 1);
+    let PropertyId::End(pins) = s.property_by_iri(&format!("{NS}Line.Pins")).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        ten.targets(pins).map(|o| o.iri()).collect::<Vec<_>>().len(),
+        2
+    );
+    // objects 7 and 8 exist, with the same identifiers each time
+    let sevens = |ds: &Dataset| {
+        ds.objects().filter(|o| matches!(o.get(attr(ds.profile_set(), "Line.r")), Some(Value::Float(x)) if x > 6.0)).map(|o| o.iri()).collect::<Vec<_>>()
+    };
+    assert_eq!(sevens(ds).len(), 2);
+}
+
+#[test]
+fn strict_mode_stops_at_the_first_repair() {
+    let o = ReadOptions {
+        mode: Mode::Strict,
+        ..ReadOptions::default()
+    };
+    let r = registry();
+    let good = file("<c:Line rdf:ID=\"_1\"/>");
+    assert!(read(&r, &[bytes("f.xml", good)], &o).is_ok());
+    let bad = file("<c:Line rdf:ID=\"_1\"/>\n<c:Line rdf:ID=\"1\"/><c:X rdf:ID=\"_2\"/>");
+    let e = read(&r, &[bytes("f.xml", bad)], &o).unwrap_err();
+    assert!(
+        matches!(&e, ReadError::Strict(w) if w.kind == OddIdentifier && w.location.line == 5),
+        "{e}"
+    );
+}
+
+#[test]
+fn headers() {
+    let text = file("<c:Line rdf:ID=\"_1\"/>").replace(
+        "</md:FullModel>",
+        "<md:Model.version> 001 </md:Model.version><md:Model.DependentOn rdf:resource=\"urn:uuid:_x\"/><x:mood>good</x:mood><md:Model.profile>http://nobody/1</md:Model.profile></md:FullModel>",
+    );
+    let check = |h: &Header<'_>| {
+        assert_eq!(h.id, "urn:uuid:aaaaaaaa-56ba-4979-b8de-064025a6b4da");
+        assert_eq!((h.version, h.created), (Some("001"), None));
+        assert_eq!(h.profiles, ["http://example.org/EQ/1.2", "http://nobody/1"]);
+        assert_eq!(h.dependent_on, ["urn:uuid:_x"]);
+        assert_eq!(h.other.len(), 1);
+    };
+    let l = load(&text);
+    assert_eq!(warnings(&l), [(UnknownProfile, 3, 1)]);
+    let i = l.dataset.instances().next().unwrap();
+    check(&Header::of(i).unwrap());
+    // the header is not an object
+    assert_eq!(l.dataset.objects().count(), 1);
+    let mut n = 0;
+    peek(&[bytes("a", text)], &mut |_, h| {
+        check(&h.unwrap());
+        n += 1;
+    })
+    .unwrap();
+    assert_eq!(n, 1);
+
+    let l = load(&bare("<c:Line rdf:ID=\"_1\"/>"));
+    assert_eq!(warnings(&l), [(NoHeader, 1, 1)]);
+    assert!(Header::of(l.dataset.instances().next().unwrap()).is_none());
+    // a header at the end is found, and a second one is kept as an object
+    let l = load(&bare(&format!(
+        "<c:Line rdf:ID=\"_1\"/>{HEADER}{}",
+        HEADER.replace("aaaaaaaa", "bbbbbbbb")
+    )));
+    assert_eq!(l.dataset.objects().count(), 2);
+    assert!(Header::of(l.dataset.instances().next().unwrap())
+        .unwrap()
+        .id
+        .contains("aaaaaaaa"));
+}
+
+#[test]
+fn choice_of_profile_set() {
+    let r = registry();
+    let a = file("<c:Line rdf:ID=\"_1\"/>");
+    let b = a
+        .replace("example.org/EQ/1.2", "example.org/EQ/2")
+        .replace("example.org/cim", "example.org/other");
+    let o = ReadOptions::default();
+    let set = |i: &[Input], o: &ReadOptions| {
+        read(&r, i, o).map(|l| l.dataset.profile_set().name().to_owned())
+    };
+    assert_eq!(set(&[bytes("a.xml", &*a)], &o).unwrap(), "test");
+    assert_eq!(set(&[bytes("b.xml", &*b)], &o).unwrap(), "other");
+    assert!(matches!(
+        set(&[bytes("a.xml", &*a), bytes("b.xml", &*b)], &o),
+        Err(ReadError::MixedProfileSets { .. })
+    ));
+    let silent = "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"/>";
+    assert_eq!(
+        set(&[bytes("s.xml", silent), bytes("b.xml", &*b)], &o).unwrap(),
+        "other"
+    );
+    assert!(matches!(
+        set(&[bytes("s.xml", silent)], &o),
+        Err(ReadError::ProfileSet { .. })
+    ));
+    let named = |n: &str| ReadOptions {
+        profile_set: Some(n.into()),
+        ..ReadOptions::default()
+    };
+    assert_eq!(
+        set(&[bytes("s.xml", silent)], &named("test")).unwrap(),
+        "test"
+    );
+    assert!(matches!(
+        set(&[bytes("s.xml", silent)], &named("no")),
+        Err(ReadError::UnknownProfileSet(_))
+    ));
+}
+
+#[test]
+fn aliases() {
+    let wrong = file(&format!("<c:Line rdf:ID=\"_1\"><c:Line.r>1</c:Line.r><x:Thing.color rdf:resource=\"{NS}Color.red\"/></c:Line>")).replace(NS, "http://wrong#");
+    let o = ReadOptions {
+        namespace_aliases: vec![("http://wrong#".into(), NS.into())],
+        ..ReadOptions::default()
+    };
+    let l = read(&registry(), &[bytes("f.xml", wrong)], &o).unwrap();
+    assert_eq!(warnings(&l), [(NamespaceAlias, 2, 1)]);
+    let s = l.dataset.profile_set();
+    let o = l.dataset.object("_1").unwrap();
+    assert_eq!(o.get(attr(s, "Line.r")), Some(Value::Float(1.0)));
+    assert!(o
+        .fragments()
+        .next()
+        .unwrap()
+        .attributes()
+        .any(|(_, v)| matches!(v, Value::Literal(_))));
+}
+
+#[test]
+fn broken_files() {
+    let line = "<c:Line rdf:ID=\"_1\"/>";
+    let in_name = |t: &str| {
+        file(&format!(
+            "<c:Line rdf:ID=\"_1\">\n<c:Thing.name>{t}</c:Thing.name></c:Line>"
+        ))
+    };
+    let cases = [
+        (&*file("<c:Li@ne rdf:ID='_1'/>"), "is not a valid name"),
+        ("", "no element"),
+        ("<a/>", "a has no namespace"),
+        ("<a xmlns='http://a'/>", "root element is http://aa"),
+        (&file(line).replace("</rdf:RDF>", ""), "f.xml:5: the file ends inside"),
+        (&(file(line) + "<rdf:RDF/>"), "rdf:RDF has no namespace"),
+        (&(file(line) + "<x xmlns='http://a#'/>"), "second root"),
+        (&(file(line) + "more"), "unexpected text \"more\""),
+        (&file("text <c:Line rdf:ID=\"_1\"/>"), "unexpected text \"text\""),
+        (&file("<c:Line rdf:ID='_1'>text</c:Line>"), "unexpected text"),
+        (&file("<q:Line rdf:ID='_1'/>"), "f.xml:4: q:Line has no namespace"),
+        (&file("<c:Line rdf:ID='_1' rdf:ID='_2'/>"), "f.xml:4"),
+        (&file("<c:Line rdf:ID='_\u{1}'/>"), "control character"),
+        (&in_name("a\u{1}"), "f.xml:5: control character"),
+        (&in_name("&#1;"), "control character"),
+        (&in_name("&boom;"), "entity &boom;"),
+        (&in_name("a <c:Line/> b"), "unexpected text"),
+        (&in_name("<c:Line/><c:Line/>"), "several values"),
+        (&file("<c:Line rdf:ID='_1'><c:Thing.name rdf:parseType='Literal'>a</c:Thing.name></c:Line>"), "Literal"),
+        (&file(&("<c:Line rdf:ID='_1'>".to_owned() + &"<x:a><x:B>".repeat(60))), "nested too deeply"),
+    ];
+    for (text, want) in cases {
+        let e = fail(text);
+        assert!(e.contains(want), "{e:?} for {want:?}");
+    }
+    assert!(fail(&b"<?xml version='1.0'?><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#' a='\xff'/>"[..]).contains("f.xml:1"));
+    let dm = bare("<dm:DifferenceModel xmlns:dm=\"http://iec.ch/TC57/61970-552/DifferenceModel/1#\" rdf:about=\"urn:uuid:a\"><dm:forwardDifferences rdf:parseType=\"Statements\"><c:Line rdf:ID=\"_1\"/></dm:forwardDifferences></dm:DifferenceModel>");
+    assert!(fail(dm).contains("difference model"));
+}
+
+#[test]
+fn encodings() {
+    let text = file("<c:Line rdf:ID=\"_1\"><c:Thing.name>Zürich</c:Thing.name></c:Line>");
+    let utf16: Vec<u8> = [0xFF, 0xFE]
+        .into_iter()
+        .chain(
+            text.replace("UTF-8", "UTF-16")
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        )
+        .collect();
+    let latin1: Vec<u8> = text
+        .replace("UTF-8", "ISO-8859-1")
+        .chars()
+        .map(|c| c as u8)
+        .collect();
+    let bom = [b"\xEF\xBB\xBF", text.as_bytes()].concat();
+    for data in [text.into_bytes(), bom, utf16, latin1] {
+        let l = read(&registry(), &[bytes("f", data)], &ReadOptions::default()).unwrap();
+        let o = l.dataset.object("_1").unwrap();
+        assert_eq!(
+            o.get(attr(l.dataset.profile_set(), "Thing.name")),
+            Some(Value::Text("Zürich"))
+        );
+        assert_eq!(l.warnings, []);
+    }
+}
+
+fn zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
+    for (n, d) in files {
+        z.start_file(*n, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(d).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+fn names(l: &Loaded) -> Vec<String> {
+    l.dataset
+        .instances()
+        .map(|i| i.info().name.clone())
+        .collect()
+}
+
+#[test]
+fn inputs() {
+    let r = registry();
+    let o = ReadOptions::default();
+    let f = |n: u32| file(&format!("<c:Line rdf:ID=\"_{n}\"/>")).into_bytes();
+    let inner = zip(&[("sub/c.XML", f(3))]);
+    let outer = zip(&[
+        ("b.xml", f(2)),
+        ("notes.txt", b"hi".to_vec()),
+        ("__MACOSX/._b.xml", b"junk".to_vec()),
+        ("in.zip", inner),
+    ]);
+    let l = read(&r, &[bytes("a", f(1)), bytes("o.zip", outer.clone())], &o).unwrap();
+    assert_eq!(names(&l), ["a", "o.zip/b.xml", "o.zip/in.zip/sub/c.XML"]);
+
+    let dir = std::env::temp_dir().join(format!("cimhare-io-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("deeper")).unwrap();
+    std::fs::write(dir.join("z.xml"), f(4)).unwrap();
+    std::fs::write(dir.join("o.zip"), &outer).unwrap();
+    std::fs::write(dir.join("readme.md"), "x").unwrap();
+    std::fs::write(dir.join("deeper/no.xml"), "x").unwrap();
+    let l = read(&r, &[Input::path(&dir)], &o).unwrap();
+    let readme = read(&r, &[Input::path(dir.join("readme.md"))], &o);
+    let empty = read(&r, &[Input::path(dir.join("deeper"))], &o);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        names(&l)
+            .iter()
+            .map(|n| n.trim_start_matches(dir.to_str().unwrap()))
+            .collect::<Vec<_>>(),
+        ["/o.zip/b.xml", "/o.zip/in.zip/sub/c.XML", "/z.xml"]
+    );
+    assert!(matches!(readme, Err(ReadError::UnknownFormat(_))));
+    assert!(matches!(empty, Err(ReadError::Syntax { .. })));
+    assert!(matches!(read(&r, &[], &o), Err(ReadError::NoModel)));
+    assert!(matches!(
+        read(&r, &[Input::path("/no/such")], &o),
+        Err(ReadError::Io { .. })
+    ));
+    assert!(matches!(
+        read(&r, &[bytes("x.zip", "PK nonsense")], &o),
+        Err(ReadError::Zip { .. })
+    ));
+    let mut damaged = zip(&[("b.xml", f(2).repeat(50))]);
+    let middle = 60;
+    damaged[middle..middle + 8].fill(0xAA);
+    assert!(matches!(
+        read(&r, &[bytes("x.zip", damaged)], &o),
+        Err(ReadError::Zip { .. } | ReadError::Syntax { .. })
+    ));
+}
+
+#[test]
+fn zip_bomb() {
+    let mut text = file("<c:Line rdf:ID=\"_1\"/>").into_bytes();
+    text.resize(text.len() + (300 << 20), b' ');
+    let z = zip(&[("b.xml", text)]);
+    assert!(z.len() < 1 << 20);
+    let e = read(&registry(), &[bytes("x.zip", z)], &ReadOptions::default()).unwrap_err();
+    assert!(
+        matches!(&e, ReadError::Zip { message, .. } if message.contains("implausible")),
+        "{e}"
+    );
+}
+
+#[test]
+fn more_files_and_threads() {
+    let r = registry();
+    let f = |n: u32| {
+        bytes(&format!("{n}.xml"), file(&format!("<c:Pin rdf:ID=\"_{n}\"><c:Pin.Line rdf:resource=\"#_{}\"/><c:Bad>1</c:Bad></c:Pin>", n / 2)))
+    };
+    let files: Vec<_> = (0..40).map(f).collect();
+    let dump = |threads| {
+        let o = ReadOptions {
+            threads,
+            ..ReadOptions::default()
+        };
+        let l = read(&r, &files, &o).unwrap();
+        (
+            names(&l),
+            l.warnings.clone(),
+            loaded(&l.dataset),
+            l.dataset.objects().map(|o| o.iri()).collect::<Vec<_>>(),
+        )
+    };
+    let one = dump(1);
+    assert!(one == dump(8) && one == dump(0));
+
+    let o = ReadOptions::default();
+    let first = read(&r, &files[..5], &o).unwrap().dataset;
+    let id = first.object("_3").unwrap().id();
+    let error = read_more(first, &[bytes("bad.xml", "<")], &o).unwrap_err();
+    let (first, e) = *error;
+    assert!(matches!(e, ReadError::Syntax { .. }));
+    let l = read_more(first, &files[5..7], &o).unwrap();
+    assert_eq!(
+        (
+            l.dataset.instances().count(),
+            l.warnings.len(),
+            l.dataset.objects().count()
+        ),
+        (7, 2, 7)
+    );
+    assert_eq!(l.dataset.object_by_id(id).iri(), "_3");
+}

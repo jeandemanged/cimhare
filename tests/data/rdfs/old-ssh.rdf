@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written fixture, CGMES 2.4 dialect: the profile is described by fixed values of a ...Version class. -->
+<rdf:RDF xmlns:cims="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+  xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xml:base="http://example.org/cim">
+<rdf:Description rdf:about="#Package_Ssh"><rdfs:label>SshProfile</rdfs:label><rdf:type rdf:resource="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#ClassCategory"/></rdf:Description>
+<rdf:Description rdf:about="#SshVersion"><rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/></rdf:Description>
+<rdf:Description rdf:about="#SshVersion.shortName"><rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+  <rdfs:domain rdf:resource="#SshVersion"/><cims:dataType rdf:resource="#String"/><cims:isFixed>SSH</cims:isFixed></rdf:Description>
+<rdf:Description rdf:about="#SshVersion.baseURI"><rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+  <rdfs:domain rdf:resource="#SshVersion"/><cims:dataType rdf:resource="#String"/><cims:isFixed> http://example.org/base/SSH/1</cims:isFixed></rdf:Description>
+<rdf:Description rdf:about="#SshVersion.entsoeURI"><rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+  <rdfs:domain rdf:resource="#SshVersion"/><cims:dataType rdf:resource="#String"/><cims:isFixed>http://example.org/SSH/1</cims:isFixed></rdf:Description>
+<rdf:Description rdf:about="#String"><rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/><cims:stereotype>Primitive</cims:stereotype></rdf:Description>
+<rdf:Description rdf:about="#Thing"><rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/></rdf:Description>
+<rdf:Description rdf:about="#Line"><rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/><rdfs:subClassOf rdf:resource="#Thing"/>
+  <cims:stereotype>Description</cims:stereotype><cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#concrete"/></rdf:Description>
+<rdf:Description rdf:about="#Thing.name"><rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+  <rdfs:domain rdf:resource="#Thing"/><cims:dataType rdf:resource="#String"/><cims:multiplicity rdf:resource="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#M:0..1"/></rdf:Description>
+</rdf:RDF>

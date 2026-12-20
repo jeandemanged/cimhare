@@ -1,0 +1,577 @@
+// SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+/* Calls every function of the C API. Run by c.rs: test <RDFS directory> <model> <new directory> */
+#include "cimhare.h"
+#include <math.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(x)                                                                                   \
+  do {                                                                                             \
+    if (!(x)) {                                                                                    \
+      cimhare_str e = cimhare_last_error();                                                        \
+      fprintf(stderr, "%s:%d: %s\nlast error: %.*s\n", __FILE__, __LINE__, #x, (int)e.len, e.ptr); \
+      exit(1);                                                                                     \
+    }                                                                                              \
+  } while (0)
+#define OK(x) CHECK((x) == CIMHARE_STATUS_OK)
+#define FAILS(x, status) CHECK((x) == CIMHARE_STATUS_ERROR_##status && cimhare_last_error().len > 0)
+
+static cimhare_str str(const char *s) { return (cimhare_str){s, strlen(s)}; }
+static int is(cimhare_str a, const char *b) {
+  return a.len == strlen(b) && memcmp(a.ptr, b, a.len) == 0;
+}
+static int has(cimhare_str a, const char *b) {
+  char *copy = calloc(a.len + 1, 1);
+  memcpy(copy, a.ptr, a.len);
+  int found = strstr(copy, b) != NULL;
+  free(copy);
+  return found;
+}
+static const uint32_t NONE = UINT32_MAX;
+
+static cimhare_dataset *ds;
+static uint32_t line_1, r_id;
+
+static void *read_many(void *arg) {
+  (void)arg;
+  cimhare_str path = str("r");
+  for (int i = 0; i < 2000; i++) {
+    cimhare_table *t;
+    cimhare_column c;
+    cimhare_value v;
+    OK(cimhare_table_new(ds, &line_1, 1, &path, 1, &t));
+    OK(cimhare_table_column(t, 0, &c));
+    OK(cimhare_get(ds, line_1, r_id, &v));
+    CHECK(c.numbers[0] >= 100 && v.number >= c.numbers[0]);
+    cimhare_table_free(t);
+  }
+  return NULL;
+}
+
+static int last_kind = -1;
+static size_t last_count = 0;
+static int last_named = 0;
+static void listen(void *user_data, const cimhare_event *e) {
+  (*(int *)user_data)++;
+  last_kind = (int)e->kind;
+  last_count = e->change_count;
+  last_named = is(e->message, "new name"); /* valid during the call only */
+  CHECK(e->change_count == 0 || e->changes != NULL);
+}
+
+int main(int argc, char **argv) {
+  CHECK(argc == 4);
+  CHECK(cimhare_abi_version() == CIMHARE_ABI_VERSION);
+  cimhare_str rdfs = str(argv[1]), model = str(argv[2]), none = {NULL, 0};
+
+  /* profiles */
+  cimhare_profiles *p = NULL;
+  OK(cimhare_profiles_load(none, &rdfs, 1, true, &p));
+  cimhare_profiles_free(p);
+  OK(cimhare_profiles_load(str("test"), &rdfs, 1, true, &p)); /* from the cache */
+  cimhare_profiles *q = NULL;
+  cimhare_str missing = str("/does/not/exist");
+  FAILS(cimhare_profiles_load(none, &missing, 1, false, &q), IO);
+  FAILS(cimhare_profiles_load(none, &model, 1, false, NULL), ARGUMENT);
+  FAILS(cimhare_profiles_load(none, NULL, 0, false, &q), ARGUMENT);
+  FAILS(cimhare_profiles_load(none, NULL, 1, false, &q), ARGUMENT);
+  cimhare_str bad = {"\xff", 1};
+  FAILS(cimhare_profiles_load(bad, &rdfs, 1, false, &q), ARGUMENT);
+  CHECK(q == NULL);
+
+  uint32_t line, pin, id, pins, pin_line, name_id, color, address;
+  OK(cimhare_class(p, str("Line"), &line));
+  OK(cimhare_class(p, str("Pin"), &pin));
+  FAILS(cimhare_class(p, str("Lime"), &id), NOT_FOUND);
+  CHECK(has(cimhare_last_error(), "Line"));
+  OK(cimhare_property(p, line, str("r"), &r_id));
+  OK(cimhare_property(p, line, str("Line.r"), &id));
+  CHECK(id == r_id);
+  OK(cimhare_property(p, line, str("Pins"), &pins));
+  OK(cimhare_property(p, line, str("name"), &name_id));
+  OK(cimhare_property(p, line, str("color"), &color));
+  OK(cimhare_property(p, line, str("address"), &address));
+  OK(cimhare_property(p, pin, str("Line"), &pin_line));
+  FAILS(cimhare_property(p, NONE, str("r"), &id), ARGUMENT);
+  FAILS(cimhare_property(p, pin, str("r"), &id), NOT_FOUND);
+  FAILS(cimhare_property(NULL, pin, str("r"), &id), ARGUMENT);
+
+  CHECK(cimhare_class_count(NULL) == 0);
+  uint32_t classes = cimhare_class_count(p);
+  size_t properties = 0;
+  for (uint32_t c = 0; c < classes; c++) {
+    cimhare_class_info info;
+    OK(cimhare_class_describe(p, c, &info));
+    CHECK(info.name.len > 0 && has(info.iri, "example.org"));
+    size_t n = info.properties.len;
+    uint32_t *copy = malloc((n + 1) * sizeof *copy); /* valid only until the next call */
+    if (n) memcpy(copy, info.properties.ptr, n * sizeof *copy);
+    for (size_t i = 0; i < n; i++) {
+      cimhare_property_info a;
+      OK(cimhare_property_describe(p, copy[i], &a));
+      CHECK(a.name.len > 0);
+      properties++;
+    }
+    free(copy);
+  }
+  CHECK(properties > 5);
+  cimhare_class_info info;
+  FAILS(cimhare_class_describe(p, classes, &info), ARGUMENT);
+  cimhare_property_info a;
+  OK(cimhare_property_describe(p, pins, &a));
+  CHECK(a.value_type == CIMHARE_TYPE_OBJECT && a.class_id == pin && a.is_many && !a.is_exchanged);
+  OK(cimhare_property_describe(p, r_id, &a));
+  CHECK(a.value_type == CIMHARE_TYPE_FLOAT && a.class_id == NONE && is(a.name, "r"));
+  FAILS(cimhare_property_describe(p, NONE, &a), ARGUMENT);
+
+  /* the profile model */
+  CHECK(cimhare_profile_count(p) >= 1 && cimhare_profile_count(NULL) == 0);
+  uint32_t eq, thing, e_color;
+  OK(cimhare_profile(p, str("EQ"), &eq));
+  FAILS(cimhare_profile(p, str("XX"), &id), NOT_FOUND);
+  cimhare_profile_info pi;
+  OK(cimhare_profile_describe(p, eq, &pi));
+  CHECK(is(pi.keyword, "EQ") && is(pi.title, "Equipment") && pi.uris.len >= 1 && pi.classes.len > 0);
+  /* without PROF: one vocabulary resource, under the profile's own name; read pi before the next call */
+  CHECK(pi.vocabularies.len == 1);
+  uint32_t vocabulary = pi.vocabularies.ptr[0];
+  CHECK(pi.iri.len > 0 && pi.resources.len == 1 && vocabulary == pi.resources.ptr[0]);
+  CHECK(pi.field_predicates.len == pi.field_values.len);
+  size_t iri_len = pi.iri.len;
+  OK(cimhare_profile(p, pi.uris.ptr[0], &id));
+  CHECK(id == eq);
+  CHECK(cimhare_resource_count(p) >= 1);
+  cimhare_resource_info ri;
+  OK(cimhare_resource_describe(p, vocabulary, &ri));
+  CHECK(ri.role == CIMHARE_ROLE_VOCABULARY && ri.role_iri.ptr != NULL && ri.profiles.len == 1 &&
+        ri.profiles.ptr[0] == eq && ri.iri.len == iri_len);
+  FAILS(cimhare_resource_describe(p, cimhare_resource_count(p), &ri), ARGUMENT);
+  FAILS(cimhare_profile_describe(p, cimhare_profile_count(p), &pi), ARGUMENT);
+  cimhare_class_usage usage;
+  OK(cimhare_profile_class_usage(p, eq, line, &usage));
+  CHECK(usage == CIMHARE_CLASS_USAGE_CONCRETE);
+  OK(cimhare_class(p, str("Thing"), &thing));
+  OK(cimhare_class_describe(p, thing, &info));
+  CHECK(is(info.documentation, "Root of everything.") && info.subclasses.len > 0 && info.profiles.len >= 1);
+  OK(cimhare_class_describe(p, line, &info));
+  CHECK(info.superclasses.len == 1 && info.superclasses.ptr[0] == thing && info.stereotypes.len == 0);
+  int own_r = 0;
+  for (size_t i = 0; i < info.own_properties.len; i++) own_r |= info.own_properties.ptr[i] == r_id;
+  CHECK(own_r && info.own_properties.len < info.properties.len);
+  OK(cimhare_property_describe(p, r_id, &a));
+  CHECK(a.declaring_class == line && a.enumeration == NONE && a.inverse == NONE && a.profiles.len >= 1);
+  CHECK(is(a.type_name, "Float"));
+  OK(cimhare_property_describe(p, pins, &a));
+  CHECK(a.inverse == pin_line && is(a.type_name, "Pin") && a.profiles.len >= 1);
+  OK(cimhare_property_describe(p, pin_line, &a));
+  CHECK(a.inverse == pins && a.declaring_class == pin);
+  uint32_t lo, hi;
+  bool in_eq;
+  OK(cimhare_property_multiplicity(p, pin_line, eq, &lo, &hi, &in_eq));
+  CHECK(in_eq && lo == 1 && hi == 1);
+  OK(cimhare_property_multiplicity(p, color, eq, &lo, &hi, &in_eq));
+  CHECK(in_eq && lo == 0 && hi == NONE);
+  OK(cimhare_property_multiplicity(p, pins, eq, &lo, &hi, &in_eq));
+  CHECK(in_eq && lo == 0 && hi == NONE);
+  FAILS(cimhare_property_multiplicity(p, r_id, NONE, &lo, &hi, &in_eq), ARGUMENT);
+  CHECK(cimhare_enumeration_count(p) >= 1);
+  OK(cimhare_enumeration(p, str("Color"), &e_color));
+  FAILS(cimhare_enumeration(p, str("Colour"), &id), NOT_FOUND);
+  CHECK(has(cimhare_last_error(), "Color"));
+  OK(cimhare_property_describe(p, color, &a));
+  CHECK(a.enumeration == e_color && a.value_type == CIMHARE_TYPE_ENUMERATION);
+  cimhare_enumeration_info ei;
+  OK(cimhare_enumeration_describe(p, e_color, &ei));
+  CHECK(is(ei.name, "Color") && ei.literals.len == 2);
+  uint32_t blue = ei.literals.ptr[1];
+  cimhare_literal_info li;
+  OK(cimhare_literal_describe(p, blue, &li));
+  CHECK(is(li.name, "blue") && has(li.iri, "Color.blue") && li.enumeration == e_color && li.documentation.ptr == NULL);
+  FAILS(cimhare_literal_describe(p, NONE, &li), ARGUMENT);
+  FAILS(cimhare_enumeration_describe(p, cimhare_enumeration_count(p), &ei), ARGUMENT);
+
+  /* reading */
+  const cimhare_profiles *sets[] = {p, p};
+  FAILS(cimhare_read(sets, 1, &missing, 1, NULL, &ds), IO);
+  FAILS(cimhare_read(sets, 1, &rdfs, 1, NULL, &ds), FORMAT);
+  cimhare_read_options strict = {.threads = 1, .strict = true};
+  FAILS(cimhare_read(sets, 1, &model, 1, &strict, &ds), FORMAT);
+  const cimhare_profiles *null_set[] = {NULL};
+  FAILS(cimhare_read(null_set, 1, &model, 1, NULL, &ds), ARGUMENT);
+  OK(cimhare_read(sets, 2, &model, 1, NULL, &ds));
+  cimhare_profiles_free(p); /* the dataset keeps them */
+  OK(cimhare_dataset_profiles(ds, &p));
+  CHECK(cimhare_class_count(p) == classes);
+
+  size_t warnings = cimhare_warning_count(ds);
+  CHECK(warnings > 0);
+  for (size_t i = 0; i < warnings; i++) {
+    cimhare_warning w;
+    OK(cimhare_warning_get(ds, i, &w));
+    CHECK(w.kind.len > 0 && w.message.len > 0 && w.count > 0 && has(w.file, "forms.xml"));
+  }
+  cimhare_warning w;
+  FAILS(cimhare_warning_get(ds, warnings, &w), ARGUMENT);
+  CHECK(cimhare_instance_count(ds) == 1 && cimhare_instance_count(NULL) == 0);
+  cimhare_str s;
+  OK(cimhare_instance_name(ds, 0, &s));
+  CHECK(has(s, "forms.xml"));
+  FAILS(cimhare_instance_name(ds, 1, &s), ARGUMENT);
+  /* a failed addition changes nothing */
+  FAILS(cimhare_dataset_add(ds, &missing, 1, NULL), IO);
+  CHECK(cimhare_instance_count(ds) == 1);
+
+  /* objects */
+  OK(cimhare_object_find(ds, str("_1"), &line_1));
+  OK(cimhare_object_find(ds, str("#_1"), &id));
+  CHECK(id == line_1);
+  FAILS(cimhare_object_find(ds, str("nothing"), &id), NOT_FOUND);
+  cimhare_object_info o;
+  OK(cimhare_object_describe(ds, line_1, &o));
+  CHECK(is(o.iri, "_1") && o.class_id == line && o.is_resolved);
+  FAILS(cimhare_object_describe(ds, NONE, &o), ARGUMENT);
+  uint32_t gone, line_5;
+  OK(cimhare_object_find(ds, str("_7"), &gone));
+  OK(cimhare_object_describe(ds, gone, &o));
+  CHECK(!o.is_resolved && o.class_id == NONE);
+  OK(cimhare_object_find(ds, str("_5"), &line_5));
+  cimhare_ids ids;
+  OK(cimhare_objects(ds, NONE, &ids));
+  size_t all = ids.len;
+  OK(cimhare_objects(ds, line, &ids));
+  size_t lines = ids.len;
+  CHECK(lines >= 5 && all == lines + 1);
+  FAILS(cimhare_objects(ds, classes, &ids), ARGUMENT);
+
+  cimhare_value v;
+  OK(cimhare_get(ds, line_1, r_id, &v));
+  CHECK(v.value_type == CIMHARE_TYPE_FLOAT && v.number == 1.5);
+  OK(cimhare_get(ds, line_1, name_id, &v));
+  CHECK(v.value_type == CIMHARE_TYPE_TEXT && is(v.text, "a <b> c") && v.language.ptr == NULL);
+  OK(cimhare_get(ds, line_1, color, &v));
+  CHECK(v.value_type == CIMHARE_TYPE_ENUMERATION && is(v.text, "Color.red"));
+  OK(cimhare_get(ds, line_1, address, &v));
+  CHECK(v.value_type == CIMHARE_TYPE_NONE);
+  FAILS(cimhare_get(ds, line_1, pins, &v), ARGUMENT);
+  FAILS(cimhare_get(ds, line_1, NONE, &v), ARGUMENT);
+  FAILS(cimhare_targets(ds, line_1, r_id, &ids), ARGUMENT);
+  OK(cimhare_targets(ds, line_1, pins, &ids));
+  CHECK(ids.len == 0 && ids.ptr == NULL);
+  OK(cimhare_targets(ds, line_5, pins, &ids));
+  CHECK(ids.len == 1);
+  uint32_t first_pin = ids.ptr[0]; /* results last until the next call */
+  OK(cimhare_get(ds, first_pin, pin_line, &v));
+  CHECK(v.value_type == CIMHARE_TYPE_OBJECT && v.object == line_5);
+
+  /* typed, for generated code */
+  double rv = -1;
+  bool present = true;
+  OK(cimhare_get_float(ds, line_1, r_id, &rv, &present));
+  CHECK(present && rv == 1.5);
+  rv = -1;
+  FAILS(cimhare_get_float(ds, line_5, address, &rv, &present), ARGUMENT); /* compound */
+  uint32_t target = 0;
+  OK(cimhare_get_object(ds, first_pin, pin_line, &target, &present));
+  CHECK(present && target == line_5);
+  OK(cimhare_get_object(ds, gone, pin_line, &target, &present)); /* the same as cimhare_get */
+  OK(cimhare_get(ds, gone, pin_line, &v));
+  CHECK(present == (v.value_type == CIMHARE_TYPE_OBJECT) && (!present || target == v.object));
+  FAILS(cimhare_get_object(ds, line_1, pins, &target, &present), ARGUMENT);
+  FAILS(cimhare_get_float(ds, line_1, name_id, &rv, &present), ARGUMENT);
+  FAILS(cimhare_get_float(ds, line_1, pins, &rv, &present), ARGUMENT);
+  int64_t i;
+  FAILS(cimhare_get_integer(ds, line_1, r_id, &i, &present), ARGUMENT);
+  FAILS(cimhare_get_float(ds, line_1, r_id, NULL, &present), ARGUMENT);
+
+  /* many objects; the result of one call is an argument of the next */
+  cimhare_ids sources, targets;
+  OK(cimhare_objects(ds, line, &ids));
+  OK(cimhare_follow(ds, ids.ptr, ids.len, str("Pins"), &sources, &targets));
+  CHECK(sources.len == targets.len && sources.len == 3);
+  FAILS(cimhare_follow(ds, &line_1, 1, str("r"), &sources, &targets), ARGUMENT);
+  cimhare_table *t = NULL;
+  cimhare_str paths[] = {str("r"), str("name"), str("color")};
+  OK(cimhare_objects(ds, line, &ids));
+  OK(cimhare_table_new(ds, ids.ptr, ids.len, paths, 3, &t));
+  cimhare_column r, n, c;
+  OK(cimhare_table_column(t, 0, &r));
+  OK(cimhare_table_column(t, 1, &n));
+  OK(cimhare_table_column(t, 2, &c));
+  FAILS(cimhare_table_column(t, 3, &c), ARGUMENT);
+  CHECK(r.len == lines && r.value_type == CIMHARE_TYPE_FLOAT && r.integers == NULL);
+  CHECK(c.value_type == CIMHARE_TYPE_ENUMERATION);
+  int found = 0;
+  for (size_t i = 0; i < lines; i++) {
+    int valid = r.validity[i / 8] >> (i % 8) & 1;
+    CHECK(valid == !isnan(r.numbers[i]));
+    cimhare_str text = {n.text + n.offsets[i], (size_t)(n.offsets[i + 1] - n.offsets[i])};
+    found += is(text, "a <b> c") && r.numbers[i] == 1.5;
+  }
+  CHECK(found == 1 && n.offsets[0] == 0);
+  cimhare_table_free(t);
+  cimhare_str many = str("Pins/name"), unknown = str("x");
+  FAILS(cimhare_table_new(ds, &line_1, 1, &many, 1, &t), ARGUMENT);
+  FAILS(cimhare_table_new(ds, &line_1, 1, &unknown, 1, &t), NOT_FOUND);
+  FAILS(cimhare_table_new(ds, &NONE, 1, paths, 1, &t), ARGUMENT);
+  FAILS(cimhare_table_new(ds, &line_1, SIZE_MAX, paths, 1, &t), ARGUMENT);
+  OK(cimhare_table_new(ds, NULL, 0, paths, 2, &t));
+  OK(cimhare_table_column(t, 1, &n));
+  CHECK(n.len == 0);
+  cimhare_table_free(t);
+
+  /* changes */
+  cimhare_edit *e = NULL;
+  OK(cimhare_edit_new(ds, &e));
+  cimhare_value x = {0};
+  x.value_type = CIMHARE_TYPE_FLOAT;
+  x.number = 7;
+  OK(cimhare_edit_set(e, line_1, r_id, &x, NONE));
+  OK(cimhare_get(ds, line_1, r_id, &v));
+  CHECK(v.number == 1.5); /* not before the commit */
+  x.value_type = CIMHARE_TYPE_TEXT;
+  x.text = str("new");
+  FAILS(cimhare_edit_set(e, line_1, r_id, &x, NONE), EDIT);
+  OK(cimhare_edit_set(e, line_1, name_id, &x, 0));
+  FAILS(cimhare_edit_set(e, line_1, name_id, &x, 1), ARGUMENT);
+  x.text = str("Color.blue");
+  OK(cimhare_edit_set(e, line_1, color, &x, NONE));
+  FAILS(cimhare_edit_set(e, line_1, pins, &x, NONE), ARGUMENT);
+  x.value_type = 99;
+  FAILS(cimhare_edit_set(e, line_1, r_id, &x, NONE), ARGUMENT);
+  OK(cimhare_edit_commit(e));
+  OK(cimhare_get(ds, line_1, r_id, &v));
+  CHECK(v.number == 7);
+  OK(cimhare_get(ds, line_1, name_id, &v));
+  CHECK(is(v.text, "new"));
+  OK(cimhare_get(ds, line_1, color, &v));
+  CHECK(is(v.text, "Color.blue"));
+
+  OK(cimhare_edit_new(ds, &e));
+  x.value_type = CIMHARE_TYPE_NONE;
+  OK(cimhare_edit_set(e, line_1, name_id, &x, NONE));
+  uint32_t two[] = {line_1, line_5};
+  double numbers[] = {100, NAN};
+  OK(cimhare_edit_set_numbers(e, two, numbers, 2, str("r")));
+  FAILS(cimhare_edit_set_numbers(e, two, numbers, 2, str("x")), NOT_FOUND);
+  OK(cimhare_edit_commit(e));
+  OK(cimhare_get(ds, line_1, r_id, &v));
+  CHECK(v.number == 100);
+  OK(cimhare_get(ds, line_5, r_id, &v));
+  CHECK(v.value_type == CIMHARE_TYPE_NONE);
+  rv = 42;
+  OK(cimhare_get_float(ds, line_5, r_id, &rv, &present));
+  CHECK(!present && rv == 42);
+  OK(cimhare_edit_new(ds, &e));
+  OK(cimhare_edit_set_float(e, line_5, r_id, 2.25));
+  FAILS(cimhare_edit_set_float(e, line_5, name_id, 1), ARGUMENT);
+  FAILS(cimhare_edit_set_integer(e, line_5, r_id, 1), ARGUMENT);
+  FAILS(cimhare_edit_set_boolean(e, line_5, r_id, true), ARGUMENT);
+  OK(cimhare_edit_commit(e));
+  OK(cimhare_get_float(ds, line_5, r_id, &rv, &present));
+  CHECK(present && rv == 2.25);
+  OK(cimhare_get(ds, line_1, name_id, &v));
+  CHECK(v.value_type == CIMHARE_TYPE_NONE);
+  FAILS(cimhare_edit_commit(NULL), ARGUMENT);
+
+  /* dropped */
+  OK(cimhare_edit_new(ds, &e));
+  x.value_type = CIMHARE_TYPE_INTEGER;
+  x.integer = 5;
+  OK(cimhare_edit_set(e, line_1, r_id, &x, NONE));
+  cimhare_edit_free(e);
+  OK(cimhare_get(ds, line_1, r_id, &v));
+  CHECK(v.number == 100);
+
+  /* links and new objects; a change can use what the edit created before */
+  OK(cimhare_targets(ds, line_5, pins, &ids));
+  uint32_t pin_5 = ids.ptr[0], new_line, new_pin;
+  OK(cimhare_edit_new(ds, &e));
+  x.value_type = CIMHARE_TYPE_OBJECT;
+  x.object = line_1;
+  OK(cimhare_edit_set(e, pin_5, pin_line, &x, NONE)); /* moves the pin */
+  FAILS(cimhare_edit_create(e, line, str("a b"), NONE, &id), EDIT);
+  FAILS(cimhare_edit_create(e, NONE, none, NONE, &id), ARGUMENT);
+  OK(cimhare_edit_create(e, line, str("_new"), NONE, &new_line));
+  OK(cimhare_edit_create(e, pin, none, NONE, &new_pin));
+  x.object = new_line;
+  OK(cimhare_edit_set(e, new_pin, pin_line, &x, NONE));
+  x.object = new_pin;
+  FAILS(cimhare_edit_set(e, new_pin, pin_line, &x, NONE), EDIT); /* a pin is no line */
+  OK(cimhare_edit_commit(e));
+  OK(cimhare_targets(ds, line_1, pins, &ids));
+  CHECK(ids.len == 1 && ids.ptr[0] == pin_5);
+  OK(cimhare_targets(ds, line_5, pins, &ids));
+  CHECK(ids.len == 0);
+  OK(cimhare_targets(ds, new_line, pins, &ids));
+  CHECK(ids.len == 1 && ids.ptr[0] == new_pin);
+  OK(cimhare_object_describe(ds, new_pin, &o));
+  CHECK(has(o.iri, "urn:uuid:") && o.class_id == pin && o.is_resolved);
+
+  /* a pin needs its line */
+  cimhare_ids deleted, refusing;
+  OK(cimhare_deletion(ds, &new_line, 1, false, &deleted, &refusing));
+  CHECK(deleted.len == 1 && refusing.len == 1 && refusing.ptr[0] == new_pin);
+  OK(cimhare_deletion(ds, &new_line, 1, true, &deleted, &refusing));
+  CHECK(deleted.len == 2 && deleted.ptr[0] == new_line && refusing.len == 0);
+  FAILS(cimhare_deletion(ds, &NONE, 1, true, &deleted, &refusing), ARGUMENT);
+  OK(cimhare_edit_new(ds, &e));
+  OK(cimhare_edit_delete(e, &new_line, 1, false));
+  FAILS(cimhare_edit_commit(e), EDIT);
+  OK(cimhare_edit_new(ds, &e));
+  OK(cimhare_edit_unlink(e, pin_5, pin_line, line_1));
+  FAILS(cimhare_edit_commit(e), EDIT);
+  OK(cimhare_edit_new(ds, &e));
+  x.value_type = CIMHARE_TYPE_NONE;
+  OK(cimhare_edit_set(e, pin_5, pin_line, &x, NONE));
+  x.value_type = CIMHARE_TYPE_OBJECT;
+  x.object = line_5;
+  OK(cimhare_edit_set(e, pin_5, pin_line, &x, NONE)); /* replaced in the same edit */
+  OK(cimhare_edit_delete(e, &new_line, 1, true));
+  FAILS(cimhare_edit_delete(e, &NONE, 1, true), ARGUMENT);
+  FAILS(cimhare_edit_unlink(e, pin_5, r_id, line_1), ARGUMENT);
+  OK(cimhare_edit_commit(e));
+  FAILS(cimhare_object_find(ds, str("_new"), &id), NOT_FOUND);
+  OK(cimhare_targets(ds, line_5, pins, &ids));
+  CHECK(ids.len == 1 && ids.ptr[0] == pin_5);
+
+  /* a new file, that adds to an object no loaded file defines */
+  uint32_t ssh, far;
+  cimhare_str keywords[] = {str("SSH")}, needs[] = {str("urn:uuid:a")}, wrong = str("XX");
+  FAILS(cimhare_new_file(ds, str("x.xml"), &wrong, 1, NULL, 0, none, &ssh), ARGUMENT);
+  OK(cimhare_new_file(ds, str("ssh.xml"), keywords, 1, needs, 1, none, &ssh));
+  CHECK(cimhare_instance_count(ds) == 2);
+  OK(cimhare_edit_new(ds, &e));
+  FAILS(cimhare_edit_describe(e, ssh, str("_far"), pin, &far), EDIT); /* not in SSH */
+  OK(cimhare_edit_describe(e, ssh, str("_far"), line, &far));
+  x.value_type = CIMHARE_TYPE_TEXT;
+  x.text = str("far");
+  OK(cimhare_edit_set(e, far, name_id, &x, NONE));
+  OK(cimhare_edit_commit(e));
+  OK(cimhare_get(ds, far, name_id, &v));
+  CHECK(is(v.text, "far"));
+  OK(cimhare_edit_new(ds, &e));
+  x.value_type = CIMHARE_TYPE_FLOAT;
+  FAILS(cimhare_edit_set(e, far, r_id, &x, NONE), EDIT); /* r is in EQ, which does not define it */
+  OK(cimhare_edit_commit(e));
+
+  /* journal: messages, history, net effect, undo, listeners */
+  cimhare_checkpoint *cp = NULL;
+  OK(cimhare_checkpoint_new(ds, str("start"), &cp));
+  int calls = 0;
+  uint64_t listener;
+  OK(cimhare_subscribe(ds, listen, &calls, &listener));
+  FAILS(cimhare_subscribe(ds, NULL, NULL, &listener), ARGUMENT);
+  OK(cimhare_edit_new(ds, &e));
+  OK(cimhare_edit_message(e, str("new name")));
+  x.value_type = CIMHARE_TYPE_TEXT;
+  x.text = str("named");
+  OK(cimhare_edit_set(e, line_1, name_id, &x, NONE));
+  OK(cimhare_edit_commit(e));
+  CHECK(calls == 1 && last_kind == CIMHARE_EVENT_KIND_COMMIT && last_count == 1);
+  CHECK(last_named);
+  const cimhare_commit *commits;
+  size_t count;
+  OK(cimhare_history(cp, &commits, &count));
+  CHECK(count == 1 && is(commits[0].message, "new name") && !commits[0].is_load);
+  CHECK(commits[0].time > 1700000000 && commits[0].change_count == 1);
+  FAILS(cimhare_history(NULL, &commits, &count), ARGUMENT);
+  const cimhare_change *changes;
+  OK(cimhare_changes(cp, &changes, &count));
+  CHECK(count == 1 && changes[0].kind == CIMHARE_CHANGE_KIND_SET && changes[0].object == line_1);
+  CHECK(changes[0].property == name_id && is(changes[0].after.text, "named"));
+  CHECK(changes[0].before.value_type == CIMHARE_TYPE_NONE);
+  bool done;
+  OK(cimhare_undo(ds, &done));
+  CHECK(done && calls == 2 && last_kind == CIMHARE_EVENT_KIND_UNDO);
+  OK(cimhare_get(ds, line_1, name_id, &v));
+  CHECK(v.value_type == CIMHARE_TYPE_NONE);
+  OK(cimhare_undo(ds, &done));
+  CHECK(!done);
+  OK(cimhare_redo(ds, &done));
+  CHECK(done && last_kind == CIMHARE_EVENT_KIND_REDO);
+  OK(cimhare_get(ds, line_1, name_id, &v));
+  CHECK(is(v.text, "named"));
+  OK(cimhare_undo_to(cp));
+  CHECK(calls == 4);
+  OK(cimhare_unsubscribe(ds, listener));
+  cimhare_checkpoint_free(cp);
+  cimhare_checkpoint_free(NULL);
+  OK(cimhare_redo(ds, &done));
+  CHECK(!done); /* released: nothing is kept */
+
+  /* threads: the value only grows, so a later read never sees less */
+  pthread_t threads[4];
+  for (int i = 0; i < 4; i++) CHECK(pthread_create(&threads[i], NULL, read_many, NULL) == 0);
+  for (int i = 1; i <= 500; i++) {
+    double next = 100 + i;
+    OK(cimhare_edit_new(ds, &e));
+    OK(cimhare_edit_set_numbers(e, &line_1, &next, 1, str("r")));
+    OK(cimhare_edit_commit(e));
+  }
+  for (int i = 0; i < 4; i++) CHECK(pthread_join(threads[i], NULL) == 0);
+
+  /* writing with options: the reference check, and a new header after a header edit */
+  {
+    char path[4096];
+    cimhare_write_options wo = {0};
+    cimhare_write_report report;
+    snprintf(path, sizeof path, "%s-warn", argv[3]);
+    OK(cimhare_write_files(ds, str(path), &wo, &report));
+    CHECK(report.file_count >= 1 && report.stale.len == 0);
+    size_t missing = report.missing_count;
+    CHECK(missing > 0 && report.missing[0].instance == 0); /* #_7#_8 is defined nowhere */
+    wo.check = CIMHARE_CHECK_FAIL;
+    snprintf(path, sizeof path, "%s-fail", argv[3]);
+    FAILS(cimhare_write_files(ds, str(path), &wo, &report), FORMAT);
+    CHECK(report.missing_count == missing && report.file_count == 0);
+    wo.check = 7;
+    FAILS(cimhare_write_files(ds, str(path), &wo, NULL), ARGUMENT);
+    OK(cimhare_edit_new(ds, &e));
+    cimhare_str text = str("edited in C");
+    OK(cimhare_edit_header(e, 0, CIMHARE_HEADER_FIELD_DESCRIPTION, &text, 1));
+    FAILS(cimhare_edit_header(e, 0, 9, &text, 1), ARGUMENT);
+    OK(cimhare_edit_commit(e));
+    wo.check = CIMHARE_CHECK_OFF;
+    cimhare_str ssh = str("EQ");
+    wo.profiles = &ssh;
+    wo.profile_count = 1;
+    snprintf(path, sizeof path, "%s-header", argv[3]);
+    OK(cimhare_write_files(ds, str(path), &wo, &report));
+    CHECK(report.file_count == 1 && report.missing_count == 0);
+    char file[4200];
+    snprintf(file, sizeof file, "%s/forms.xml", path);
+    FILE *f = fopen(file, "rb");
+    CHECK(f != NULL);
+    static char written[1 << 16];
+    size_t n = fread(written, 1, sizeof written - 1, f);
+    fclose(f);
+    written[n] = 0;
+    CHECK(strstr(written, "edited in C") != NULL);
+    CHECK(strstr(written, "Model.Supersedes rdf:resource=\"urn:uuid:") != NULL); /* the id of the first write */
+  }
+
+  /* writing, and an edit that outlives its dataset */
+  cimhare_str out = str(argv[3]);
+  OK(cimhare_write(ds, out, true));
+  FAILS(cimhare_write(ds, out, true), IO);
+  OK(cimhare_edit_new(ds, &e));
+  cimhare_dataset_free(ds);
+  OK(cimhare_edit_commit(e));
+  FAILS(cimhare_read(sets, 0, &out, 1, NULL, &ds), FORMAT);
+  sets[0] = p;
+  OK(cimhare_read(sets, 1, &out, 1, NULL, &ds));
+  OK(cimhare_object_find(ds, str("_1"), &line_1));
+  OK(cimhare_get(ds, line_1, r_id, &v));
+  CHECK(v.number == 600);
+  cimhare_dataset_free(ds);
+  cimhare_profiles_free(p);
+  cimhare_profiles_free(NULL);
+  cimhare_dataset_free(NULL);
+  cimhare_edit_free(NULL);
+  cimhare_table_free(NULL);
+  puts("ok");
+  return 0;
+}
