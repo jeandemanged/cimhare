@@ -96,6 +96,7 @@ def test_objects(ds, profiles):
     C = profiles.classes
     line = ds["_1"]
     assert line == ds["#_1"] == ds.get("_1") and hash(line) == hash(ds["_1"]) and line != ds["_2"]
+    assert line.iri == "_1" and line.mrid == "1"
     assert (line.r, line.name, line.color) == (1.5, "één", "Color.red")
     assert line["r"] == line["Line.r"] == line[NS + "Line.r"] == line[C.Line.r] == 1.5
     assert line.address is None and ds["_2"].name is None

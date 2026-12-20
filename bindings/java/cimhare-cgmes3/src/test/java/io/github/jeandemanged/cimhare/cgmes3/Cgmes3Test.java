@@ -42,6 +42,8 @@ class Cgmes3Test {
                 assertEquals(other.get("r"), line.r());
                 assertEquals(other.get("x"), line.x());
                 assertEquals(other.get("name"), line.name());
+                assertEquals(line.mRID(), line.mrid());
+                assertEquals(line.mRID(), other.mrid());
                 assertEquals(other.has("r"), line.hasR());
                 assertEquals(other.targets("Terminals").size(), line.terminals().size());
                 for (Terminal t : line.terminals()) {

@@ -735,6 +735,11 @@ class Object:
     def iri(self) -> str:
         """`urn:uuid:…` for UUIDs, otherwise the identifier as written, without `#`."""
     @property
+    def mrid(self) -> str:
+        """The CIM mRID: the `IdentifiedObject.mRID` value if a file gives one, otherwise the
+        identifier without `urn:uuid:` and a leading `_`. CGMES 2.4.15 files usually carry the mRID
+        only in `rdf:ID`, as `_` and the mRID."""
+    @property
     def class_name(self) -> str | None:
         """Most specific class. `None` if no file describes the object, or if the profiles do not have
         the class."""

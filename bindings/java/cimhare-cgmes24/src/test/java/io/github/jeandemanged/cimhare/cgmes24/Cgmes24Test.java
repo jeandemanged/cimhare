@@ -23,6 +23,9 @@ class Cgmes24Test {
             for (ACLineSegment line : ds.acLineSegments()) {
                 assertTrue(line.hasR());
                 assertFalse(line.terminals().isEmpty());
+                // 2.4.15 gives the mRID only in rdf:ID: _ and the mRID
+                assertFalse(line.hasMRID());
+                assertEquals(line.iri().replaceFirst("^(urn:uuid:|_)", ""), line.mrid());
             }
             assertEquals("ACLineSegment", ACLineSegment.info().name());
         }

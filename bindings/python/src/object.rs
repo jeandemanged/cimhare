@@ -162,8 +162,9 @@ pub(crate) fn links(data: &Shared<Data>, all: &[store::Link]) -> Vec<(Object, St
 }
 
 /// Members of [`Object`] that are not from the profiles.
-const OWN: [&str; 9] = [
+const OWN: [&str; 10] = [
     "iri",
+    "mrid",
     "class_name",
     "is_resolved",
     "instances",
@@ -295,6 +296,12 @@ impl Object {
     #[getter]
     fn iri(&self, py: Python<'_>) -> PyResult<String> {
         self.with(py, |_, o| o.iri())
+    }
+    /// The CIM mRID: the IdentifiedObject.mRID value if a file gives one, otherwise the identifier
+    /// without urn:uuid: and a leading _.
+    #[getter]
+    fn mrid(&self, py: Python<'_>) -> PyResult<String> {
+        self.with(py, |_, o| o.mrid())
     }
     /// Most specific class, or None.
     #[getter]

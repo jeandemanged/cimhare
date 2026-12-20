@@ -629,6 +629,11 @@ typedef struct cimhare_object_info {
    * Whether some file describes it, and not only refers to it.
    */
   bool is_resolved;
+  /**
+   * The CIM mRID: the `IdentifiedObject.mRID` value if a file gives one, otherwise the identifier
+   * without `urn:uuid:` and a leading `_`.
+   */
+  struct cimhare_str mrid;
 } cimhare_object_info;
 
 /**

@@ -45,6 +45,16 @@ public class CimObject {
             return Native.textAt(describe(arena), 0);
         }
     }
+    /**
+     * The CIM mRID: the {@code IdentifiedObject.mRID} value if a file gives one, otherwise the identifier
+     * without {@code urn:uuid:} and a leading {@code _}. CGMES 2.4.15 files usually carry the mRID only in
+     * {@code rdf:ID}, as {@code _} and the mRID.
+     */
+    public final String mrid() {
+        try (var arena = Arena.ofConfined()) {
+            return Native.textAt(describe(arena), 24);
+        }
+    }
     /** Id of its most specific class; -1 if unresolved. */
     public final int classId() {
         try (var arena = Arena.ofConfined()) {

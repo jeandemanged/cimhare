@@ -110,6 +110,25 @@ impl<'d> Object<'d> {
     pub fn iri(self) -> String {
         self.ds.core.ids.iri(self.id)
     }
+    /// The CIM mRID: the `IdentifiedObject.mRID` value if a file gives one, otherwise the identifier
+    /// without `urn:uuid:` and a leading `_`. CGMES 2.4.15 files usually carry the mRID only in
+    /// `rdf:ID`, as `_` and the mRID.
+    pub fn mrid(self) -> String {
+        let attribute = self.class().and_then(|c| {
+            c.all_attributes()
+                .find(|a| a.local_name() == "IdentifiedObject.mRID")
+        });
+        let given = attribute.and_then(|a| match self.get(a.id()) {
+            Some(crate::Value::Text(t)) => Some(t.to_owned()),
+            Some(crate::Value::LangText { text, .. }) => Some(text.to_owned()),
+            _ => None,
+        });
+        given.unwrap_or_else(|| {
+            let iri = self.iri();
+            let bare = iri.strip_prefix("urn:uuid:").unwrap_or(&iri);
+            bare.strip_prefix('_').unwrap_or(bare).to_owned()
+        })
+    }
     /// The class. If instances give different classes, the most specific one.
     ///
     /// `None` if the object is unresolved or the profile set does not have its class. In that case

@@ -231,7 +231,7 @@ int main(int argc, char **argv) {
   FAILS(cimhare_object_find(ds, str("nothing"), &id), NOT_FOUND);
   cimhare_object_info o;
   OK(cimhare_object_describe(ds, line_1, &o));
-  CHECK(is(o.iri, "_1") && o.class_id == line && o.is_resolved);
+  CHECK(is(o.iri, "_1") && is(o.mrid, "1") && o.class_id == line && o.is_resolved);
   FAILS(cimhare_object_describe(ds, NONE, &o), ARGUMENT);
   uint32_t gone, line_5;
   OK(cimhare_object_find(ds, str("_7"), &gone));

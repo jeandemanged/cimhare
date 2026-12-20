@@ -23,6 +23,8 @@ def test_cgmes24() -> None:
     if MICRO24.exists():
         lines = p.read(MICRO24).ac_line_segments()
         assert len(lines) > 0 and all(line.has_r() for line in lines)
+        # 2.4.15 gives the mRID only in rdf:ID: _ and the mRID
+        assert all(not line.has_m_rid() and line.mrid == line.iri.removeprefix("urn:uuid:") for line in lines)
 
 
 def test_cgmes3() -> None:
@@ -30,7 +32,8 @@ def test_cgmes3() -> None:
 
     assert p.ACLineSegment.info().name == "ACLineSegment"
     if BE30.exists():
-        assert len(p.read(BE30).ac_line_segments()) > 0
+        lines = p.read(BE30).ac_line_segments()
+        assert len(lines) > 0 and all(line.mrid == line.m_rid for line in lines)
 
 
 def test_nc25() -> None:

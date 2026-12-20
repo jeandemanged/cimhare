@@ -810,6 +810,9 @@ pub struct cimhare_object_info {
     pub class_id: u32,
     /// Whether some file describes it, and not only refers to it.
     pub is_resolved: bool,
+    /// The CIM mRID: the `IdentifiedObject.mRID` value if a file gives one, otherwise the identifier
+    /// without `urn:uuid:` and a leading `_`.
+    pub mrid: cimhare_str,
 }
 /// Describes an object.
 #[no_mangle]
@@ -827,6 +830,7 @@ pub unsafe extern "C" fn cimhare_object_describe(
                 iri: keep.text(&o.iri()),
                 class_id: o.class().map_or(NO_ID, |c| c.id().index()),
                 is_resolved: o.is_resolved(),
+                mrid: keep.text(&o.mrid()),
             });
             Ok(())
         })

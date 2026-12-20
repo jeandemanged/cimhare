@@ -83,6 +83,7 @@ const JAVA_OBJECT: &[&str] = &[
     "dataset",
     "id",
     "iri",
+    "mrid",
     "classId",
     "className",
     "isResolved",
@@ -288,6 +289,7 @@ pub(crate) fn reserved(lang: Lang) -> &'static [&'static str] {
             "_",
             // members of cimhare.Object
             "iri",
+            "mrid",
             "info",
             "class_name",
             "is_resolved",

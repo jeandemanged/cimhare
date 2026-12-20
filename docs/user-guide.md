@@ -93,6 +93,11 @@ for region in ds.objects("GeographicalRegion"):
 ```
 
 Properties are attributes of the object, by their CIM name; `line["r"]` and `line["ACLineSegment.r"]` work too.
+
+`line.iri` is the identifier as cimhare keeps it: `urn:uuid:…` for UUIDs, however the file writes
+them (`rdf:ID="_…"`, `#_…` or `urn:uuid:…`). `line.mrid` (`mrid()` in Java) is the CIM mRID: the
+`IdentifiedObject.mRID` value if a file gives one, as CGMES 3.0 files do, otherwise the identifier
+without `urn:uuid:` and a leading `_`, which is where CGMES 2.4.15 files carry it.
 An association gives its target, or for a "many" end a list of targets. Inverse ends work as well
 (`station.VoltageLevels`), whether or not the files write them. `line.referrers()` lists what points to an
 object.

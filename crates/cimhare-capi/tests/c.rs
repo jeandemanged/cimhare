@@ -68,6 +68,9 @@ fn every_function_from_c() {
         .arg(data.join("rdfs"))
         .arg(data.join("cimxml/forms.xml"))
         .arg(temp.join("out"))
+        // cargo puts its own target directory first on these, which would beat the rpath
+        .env("LD_LIBRARY_PATH", &library)
+        .env("DYLD_LIBRARY_PATH", &library)
         .env("XDG_CACHE_HOME", temp.join("cache"))
         .env("HOME", &temp)
         .output()
