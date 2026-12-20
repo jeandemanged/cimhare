@@ -31,7 +31,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release -p cimhare-capi -p cimhare-cli
       - name: Archive
@@ -45,11 +45,11 @@ jobs:
           cp LICENSE NOTICE README.md $d/
           if [ "${{ runner.os }}" = Windows ]; then 7z a -bd $d.zip $d >/dev/null; else tar czf $d.tar.gz $d; fi
           mkdir -p native/${{ matrix.key }} && cp target/release/${{ matrix.lib }} native/${{ matrix.key }}/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: archive-${{ matrix.key }}
           path: cimhare-*.*z*
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: native-${{ matrix.key }}
           path: native
@@ -64,8 +64,8 @@ jobs:
           - { os: macos-15, target: aarch64, manylinux: "" }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - uses: PyO3/maturin-action@v1
@@ -74,7 +74,7 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux || 'auto' }}
           args: --release --out dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wheels-${{ matrix.os }}
           path: bindings/python/dist
@@ -82,13 +82,13 @@ jobs:
   sdist:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: PyO3/maturin-action@v1
         with:
           working-directory: bindings/python
           command: sdist
           args: --out dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wheels-sdist
           path: bindings/python/dist
@@ -96,15 +96,15 @@ jobs:
   typed-python:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: ENTSOE/fetch
       - run: cargo build --release -p cimhare-cli
       - run: bindings/python/packages/generate
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Build
         run: for d in bindings/python/packages/cimhare-*/; do uv build --out-dir dist "$d"; done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wheels-typed
           path: dist
@@ -116,7 +116,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           pattern: wheels-*
           merge-multiple: true
@@ -128,16 +128,16 @@ jobs:
     runs-on: ubuntu-24.04
     environment: central
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: ENTSOE/fetch
       - run: cargo build --release -p cimhare-capi -p cimhare-cli
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           pattern: native-*
           merge-multiple: true
           path: bindings/java/cimhare/native-libraries/native
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
@@ -161,12 +161,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           pattern: archive-*
           merge-multiple: true
           path: archives
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: archives/*
           generate_release_notes: true
