@@ -93,7 +93,8 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
             e.name
         );
         let local = e.iri.rsplit(['#', '/']).next().unwrap_or(&e.iri);
-        for (i, (cim, name)) in e.literals.iter().enumerate() {
+        for (i, (cim, name, d)) in e.literals.iter().enumerate() {
+            doc(&mut w, "    ", d.as_deref(), None);
             let end = if i + 1 == e.literals.len() { ";" } else { "," };
             let _ = writeln!(w, "    {name}({}){end}", quote(&format!("{local}.{cim}")));
         }
@@ -292,8 +293,104 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
             .replace("SLOTS", &slot.to_string()),
     );
     files.push((format!("{dir}/{bindings}.java"), w));
+
+    // simple names and imports in place of the full names written above
+    let enums_pkg = format!("{pkg}.enums");
+    let packages = [
+        enums_pkg.as_str(),
+        "io.github.jeandemanged.cimhare",
+        "java.util.concurrent",
+        "java.lang.invoke",
+        "java.nio.charset",
+        "java.nio.file",
+        "java.lang",
+        "java.util",
+        "java.io",
+    ];
+    let classes: HashSet<String> = model
+        .classes
+        .iter()
+        .map(|c| c.name.clone())
+        .chain([dataset.clone(), bindings.to_owned()])
+        .collect();
+    let enums: HashSet<String> = model.enums.iter().map(|e| e.name.clone()).collect();
+    for (path, text) in &mut files {
+        let local = match path.starts_with(&format!("{dir}/enums/")) {
+            true => &enums,
+            false => &classes,
+        };
+        *text = with_imports(text, &packages, local);
+    }
     files.push((format!("{res}/cimhare-model.tsv"), table));
     Ok(files)
+}
+
+/// Replaces the full names of types in `packages` by simple names, importing those not in `java.lang`.
+/// A name stays in full where the simple name is ambiguous: a type of the file's own package
+/// (`local`), or types of the same simple name in two packages.
+fn with_imports(src: &str, packages: &[&str], local: &HashSet<String>) -> String {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+    // (start, end of the package and its dot, end of the simple name, package)
+    let mut found = vec![];
+    let bytes = src.as_bytes();
+    let mut i = 0;
+    while i < src.len() {
+        let after_ident = i > 0 && (ident(bytes[i - 1] as char) || bytes[i - 1] == b'.');
+        let hit = (!after_ident)
+            .then(|| {
+                packages.iter().find(|p| {
+                    src[i..].starts_with(*p)
+                        && src[i + p.len()..].starts_with('.')
+                        && src[i + p.len() + 1..].starts_with(|c: char| c.is_ascii_uppercase())
+                })
+            })
+            .flatten();
+        match hit {
+            Some(p) => {
+                let from = i + p.len() + 1;
+                let to = from
+                    + src[from..]
+                        .find(|c: char| !ident(c))
+                        .unwrap_or(src.len() - from);
+                found.push((i, from, to, *p));
+                i = to;
+            }
+            None => i += src[i..].chars().next().map_or(1, char::len_utf8),
+        }
+    }
+    let mut by_name: std::collections::HashMap<&str, HashSet<&str>> = Default::default();
+    for &(_, from, to, p) in &found {
+        by_name.entry(&src[from..to]).or_default().insert(p);
+    }
+    let simple = |name: &str| by_name[name].len() == 1 && !local.contains(name);
+    let mut imports: Vec<String> = vec![];
+    let mut out = String::with_capacity(src.len());
+    let mut at = 0;
+    for &(start, from, to, p) in &found {
+        let name = &src[from..to];
+        if !simple(name) {
+            continue;
+        }
+        out.push_str(&src[at..start]);
+        at = from;
+        if p != "java.lang" {
+            imports.push(format!("import {p}.{name};"));
+        }
+    }
+    out.push_str(&src[at..]);
+    imports.sort();
+    imports.dedup();
+    if imports.is_empty() {
+        return out;
+    }
+    let block = imports.join("\n");
+    match out
+        .find("\npackage ")
+        .and_then(|p| out[p..].find(";\n").map(|e| p + e + 2))
+    {
+        Some(end) => format!("{}\n{block}\n{}", &out[..end], &out[end..]),
+        None => out,
+    }
 }
 
 /// A Java string literal: ASCII, with escapes.

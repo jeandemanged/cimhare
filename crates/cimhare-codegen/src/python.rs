@@ -59,8 +59,9 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
         }
         // values as the core gives them: `UnitSymbol.s`
         let local = e.iri.rsplit(['#', '/']).next().unwrap_or(&e.iri);
-        for (cim, name) in &e.literals {
+        for (cim, name, d) in &e.literals {
             let _ = writeln!(w, "    {name} = {}", quote(&format!("{local}.{cim}")));
+            doc(w, "    ", d.as_deref(), None);
         }
         let _ = writeln!(
             w,

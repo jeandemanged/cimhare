@@ -36,13 +36,22 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
         return Err("codegen takes one profile set: give one --profiles".into());
     };
     let sources: Vec<PathBuf> = common.profiles.iter().flat_map(|t| split(t).1).collect();
+    // the code names its profiles by file name and its set by package name: no path of this machine
+    let mut files = vec![];
+    for s in &sources {
+        collect(s, &mut files)?;
+    }
+    let file_names: Vec<String> = files
+        .iter()
+        .filter_map(|f| f.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
     for lang in &o.lang {
         match lang.as_str() {
             "python" => {
                 let model = Model::new(set, Lang::Python, !o.no_docs)?;
-                let mut options = python::Options::new(&o.name, set.name());
+                let mut options = python::Options::new(&o.name, &o.name);
                 options.version = env!("CARGO_PKG_VERSION").into();
-                options.sources = sources.iter().map(|p| p.display().to_string()).collect();
+                options.sources = file_names.clone();
                 let dir = o.out.join("python");
                 for (path, text) in python::generate(&model, &options) {
                     let p = dir.join(path);
@@ -72,7 +81,7 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
                     true => vec![],
                     false => copy_profiles(&sources, &dir.join(java::profiles_dir(package)))?,
                 };
-                let mut options = java::Options::new(package, &o.name, set.name());
+                let mut options = java::Options::new(package, &o.name, &o.name);
                 options.version = env!("CARGO_PKG_VERSION").into();
                 options.profile_files = copied;
                 for (path, text) in java::generate(&model, &options)? {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What every language needs from a profile set, with names already chosen for one language.
 
-use crate::names::{plural, safe, snake, Lang, Style};
+use crate::names::{camel, plural, safe, snake, upper_first, Lang, Style};
 use crate::Error;
 use cimhare::meta::{ClassId, Datatype, EnumId, Primitive, ProfileSet, PropertyId};
 use cimhare::names;
@@ -104,8 +104,9 @@ pub struct Enum {
     pub iri: String,
     /// Name in the language.
     pub name: String,
-    /// Literals: name as in the files, and in the language. Case is kept.
-    pub literals: Vec<(String, String)>,
+    /// Literals: name as in the files, name in the language, and text from the RDFS files. Case is
+    /// kept.
+    pub literals: Vec<(String, String, Option<String>)>,
     /// From the RDFS files.
     pub doc: Option<String>,
 }
@@ -180,7 +181,7 @@ impl Model {
                         e.iri()
                     )));
                 }
-                literals.push((cim, name));
+                literals.push((cim, name, doc(l.documentation())));
             }
             enum_pos.insert(e.id(), enums.len());
             enums.push(Enum {
@@ -206,7 +207,20 @@ impl Model {
         }
         let base_name = |p: PropertyId| {
             let iri = names::iri(set, p);
-            let n = snake(names::short(iri));
+            let short = names::short(iri);
+            // Java keeps a CIM name that is already a member name, such as `mRID`, rather than
+            // going through snake case (`mRid`)
+            let own = matches!(style.0, Lang::Java)
+                && short.starts_with(|c: char| c.is_ascii_lowercase())
+                && short.chars().all(|c| c.is_ascii_alphanumeric());
+            if own {
+                let n = match prefixed.contains(&p) {
+                    true => format!("{}{}", camel(&prefix_of(iri)), upper_first(short)),
+                    false => short.to_owned(),
+                };
+                return safe(&n, &members);
+            }
+            let n = snake(short);
             let n = match prefixed.contains(&p) {
                 true => format!("{}_{n}", prefix_of(iri)),
                 false => n,
