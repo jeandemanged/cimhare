@@ -91,8 +91,10 @@ jobs:
           pytest -q
 
       - name: Java tests
+        # the same arguments as the Rust tests, so nothing is compiled again: the library and the
+        # program they built are the ones the Java build and the typed packages use
         run: |
-          cargo build --release -p cimhare-capi -p cimhare-cli
+          cargo build --release --workspace --all-features --exclude cimhare-python --tests
           cd bindings/java && mvn -B -q test
 
       - name: Typed Python packages
