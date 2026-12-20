@@ -14,7 +14,7 @@ env:
 
 jobs:
   slow-tests:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -31,7 +31,7 @@ jobs:
       - run: cargo test --release --workspace --all-features --exclude cimhare-python -- --ignored
 
   fuzz:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
