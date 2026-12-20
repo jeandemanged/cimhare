@@ -70,7 +70,7 @@ jobs:
       - name: ENTSO-E test data
         run: ENTSOE/fetch
       - name: Rust tests
-        run: cargo test --release --workspace --all-features --exclude cimhare-python
+        run: cargo test --release --workspace --all-features --exclude cimhare-python --no-fail-fast
       - name: C tests with sanitizers
         if: runner.os == 'Linux'
         run: cargo test --release -p cimhare-capi --test c
