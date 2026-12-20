@@ -53,6 +53,12 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # before the Rust tests: they compile generated Java code with the JDK of JAVA_HOME
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
       - uses: actions/cache@v4
         with:
           path: |
@@ -84,11 +90,6 @@ jobs:
           maturin develop --release
           pytest -q
 
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "25"
-          cache: maven
       - name: Java tests
         run: |
           cargo build --release -p cimhare-capi -p cimhare-cli

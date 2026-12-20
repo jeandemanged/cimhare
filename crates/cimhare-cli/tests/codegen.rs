@@ -94,8 +94,8 @@ fn published() {
     for (name, rdfs) in sets {
         codegen(&data.join(rdfs), name, &out.join(name), dir.path());
     }
-    // the Java code compiles with the core, every warning an error, if a JDK is there
-    if let Some(javac) = std::env::var_os("JAVA_HOME").map(|h| PathBuf::from(h).join("bin/javac")) {
+    // the Java code compiles with the core, every warning an error, if a JDK 25 or newer is there
+    if let Some(javac) = javac_25() {
         let core = Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../bindings/java/cimhare/src/main/java/io/github/jeandemanged/cimhare"
@@ -162,6 +162,32 @@ fn published() {
         .unwrap();
     let said = String::from_utf8_lossy(&run.stderr);
     assert_eq!(String::from_utf8_lossy(&run.stdout), "ok\n", "{said}");
+}
+
+/// `javac` of `JAVA_HOME`, if it is there and of Java 25 or newer: the binding needs the foreign
+/// function API. CI runners set `JAVA_HOME` to an older JDK of their own.
+fn javac_25() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("JAVA_HOME")?);
+    let javac = home.join(format!("bin/javac{}", std::env::consts::EXE_SUFFIX));
+    let out = Command::new(&javac).arg("-version").output().ok()?;
+    // "javac 25.0.1", on stdout or stderr depending on the version
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let major: u32 = said
+        .split_whitespace()
+        .nth(1)?
+        .split(['.', '-', '+'])
+        .next()?
+        .parse()
+        .ok()?;
+    if major < 25 {
+        eprintln!("skipped Java: {} is older than 25", said.trim());
+        return None;
+    }
+    Some(javac)
 }
 
 fn collect_java(dir: &Path, out: &mut Vec<PathBuf>) {
