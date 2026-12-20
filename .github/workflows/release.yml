@@ -22,10 +22,10 @@ jobs:
     strategy:
       matrix:
         include:
-          - { os: ubuntu-22.04, key: linux-x86_64, lib: libcimhare.so, exe: "" }
-          - { os: ubuntu-22.04-arm, key: linux-aarch64, lib: libcimhare.so, exe: "" }
-          - { os: windows-2025, key: windows-x86_64, lib: cimhare.dll, exe: .exe }
-          - { os: macos-15, key: macos-aarch64, lib: libcimhare.dylib, exe: "" }
+          - { os: ubuntu-22.04, key: linux-x86_64, lib: libcimhare_c.so, exe: "" }
+          - { os: ubuntu-22.04-arm, key: linux-aarch64, lib: libcimhare_c.so, exe: "" }
+          - { os: windows-2025, key: windows-x86_64, lib: cimhare_c.dll, exe: .exe }
+          - { os: macos-15, key: macos-aarch64, lib: libcimhare_c.dylib, exe: "" }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -40,7 +40,7 @@ jobs:
           mkdir -p $d/include $d/lib $d/bin
           cp crates/cimhare-capi/include/cimhare.h $d/include/
           cp target/release/${{ matrix.lib }} $d/lib/
-          if [ "${{ runner.os }}" = Windows ]; then cp target/release/cimhare.dll.lib $d/lib/ 2>/dev/null || true; fi
+          if [ "${{ runner.os }}" = Windows ]; then cp target/release/cimhare_c.dll.lib $d/lib/ 2>/dev/null || true; fi
           cp target/release/cimhare${{ matrix.exe }} $d/bin/
           cp LICENSE NOTICE README.md $d/
           if [ "${{ runner.os }}" = Windows ]; then 7z a -bd $d.zip $d >/dev/null; else tar czf $d.tar.gz $d; fi

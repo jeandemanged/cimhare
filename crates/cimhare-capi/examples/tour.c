@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 /* A tour of the C API.
-   cc -Iinclude examples/tour.c -lcimhare */
+   cc -Iinclude examples/tour.c -lcimhare_c */
 #include "cimhare.h"
 #include <stdio.h>
 #include <string.h>

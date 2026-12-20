@@ -328,7 +328,7 @@ and `Edit` are closeable; resources forgotten are freed by the garbage collector
 
 ## C
 
-The C library (`libcimhare.so`, `cimhare.dll`, `libcimhare.dylib`) and its header `cimhare.h` come in the
+The C library (`libcimhare_c.so`, `cimhare_c.dll`, `libcimhare_c.dylib`) and its header `cimhare.h` come in the
 archives of the GitHub releases. `crates/cimhare-capi/examples/tour.c` walks through the API. Rules:
 
 - Every function returns a status (`CIMHARE_OK`, …); `cimhare_last_error()` describes the last failure on the

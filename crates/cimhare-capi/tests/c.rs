@@ -53,7 +53,7 @@ fn every_function_from_c() {
     .arg(&program)
     .arg("-L")
     .arg(&library)
-    .args(["-lcimhare", "-lm", "-lpthread"])
+    .args(["-lcimhare_c", "-lm", "-lpthread"])
     .arg(format!("-Wl,-rpath,{}", library.display()));
     // finds wrong memory accesses, and what is never freed
     if std::env::var_os("CIMHARE_SANITIZE").is_some() {

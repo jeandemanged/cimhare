@@ -121,17 +121,17 @@
     <profile>
       <id>linux</id>
       <activation><os><family>unix</family><name>Linux</name></os></activation>
-      <properties><native.file>libcimhare.so</native.file><exe/></properties>
+      <properties><native.file>libcimhare_c.so</native.file><exe/></properties>
     </profile>
     <profile>
       <id>macos</id>
       <activation><os><family>mac</family></os></activation>
-      <properties><native.file>libcimhare.dylib</native.file><exe/></properties>
+      <properties><native.file>libcimhare_c.dylib</native.file><exe/></properties>
     </profile>
     <profile>
       <id>windows</id>
       <activation><os><family>windows</family></os></activation>
-      <properties><native.file>cimhare.dll</native.file><exe>.exe</exe></properties>
+      <properties><native.file>cimhare_c.dll</native.file><exe>.exe</exe></properties>
     </profile>
     <!-- mvn -Prelease deploy: sources, javadoc, signatures, and upload to the Central Portal -->
     <profile>

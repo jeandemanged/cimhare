@@ -49,7 +49,7 @@ final class Native {
         }
         Path bundled = bundled();
         if (bundled != null) return SymbolLookup.libraryLookup(bundled, Arena.global());
-        System.loadLibrary("cimhare");
+        System.loadLibrary("cimhare_c");
         return SymbolLookup.loaderLookup();
     }
 
@@ -63,7 +63,7 @@ final class Native {
             case "aarch64", "arm64" -> "aarch64";
             default -> arch;
         };
-        String file = System.mapLibraryName("cimhare");
+        String file = System.mapLibraryName("cimhare_c");
         try (var in = Native.class.getResourceAsStream("/native/" + os + "-" + arch + "/" + file)) {
             if (in == null) return null;
             Path dir = Files.createTempDirectory("cimhare");

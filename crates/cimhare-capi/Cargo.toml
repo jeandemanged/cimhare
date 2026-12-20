@@ -12,8 +12,8 @@ authors.workspace = true
 repository.workspace = true
 
 [lib]
-name = "cimhare"
-# no "lib": the Rust crate `cimhare` has the same name, and Rust programs use that one
+name = "cimhare_c"
+# not "cimhare": the Rust crate and the program have that name (on Windows their .pdb would collide)
 crate-type = ["cdylib", "staticlib"]
 doc = false
 
