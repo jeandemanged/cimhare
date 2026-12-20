@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
 # Fetches the ENTSO-E test data into this folder, pinned by ENTSOE/lock. Run it once; the tests that need
-# the data skip without it. Needs bash, git, curl and unzip.
+# the data skip without it. Needs bash, git, curl, and unzip, 7-Zip or Python to unpack.
 #
 #   conformity/  CGMES 2.4.15 and 3.0 conformity assessment test configurations  CC BY-SA 4.0, (c) ENTSO-E
 #   profiles/    RDFS, PROF and SHACL of CGMES 2.4.15, 3.0 and NC 2.5            Apache-2.0, (c) ENTSO-E
@@ -16,6 +16,13 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 lock="$here/lock"
 want() { awk -v n="$1" '$2==n{print $1}' "$lock"; }
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+unpack() { # zip dest-dir: with unzip, or 7-Zip or Python where unzip is missing (Windows)
+  if command -v unzip >/dev/null; then unzip -q -o "$1" -d "$2"
+  elif command -v 7z >/dev/null; then 7z x -y -bd -o"$2" "$1" >/dev/null
+  elif command -v python3 >/dev/null; then python3 -m zipfile -e "$1" "$2"
+  elif command -v python >/dev/null; then python -m zipfile -e "$1" "$2"
+  else echo "cannot unpack $1: install unzip, 7-Zip or Python" >&2; exit 1; fi
+}
 
 download() { # url dest-dir
   local name f pin; name="$(basename "$1")"; f="$here/downloads/$name"; pin="$(want "$name")"
@@ -27,7 +34,7 @@ download() { # url dest-dir
   fi
   [ "$(sha256 "$f")" = "$pin" ] || { echo "checksum mismatch: $f" >&2; exit 1; }
   if [ ! -d "$here/$2" ]; then
-    mkdir -p "$here/$2.part"; unzip -q -o "$f" -d "$here/$2.part"; mv "$here/$2.part" "$here/$2"
+    mkdir -p "$here/$2.part"; unpack "$f" "$here/$2.part"; mv "$here/$2.part" "$here/$2"
   fi
 }
 
