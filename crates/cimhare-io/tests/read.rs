@@ -489,7 +489,10 @@ fn inputs() {
     assert_eq!(
         names(&l)
             .iter()
-            .map(|n| n.trim_start_matches(dir.to_str().unwrap()))
+            // the file part is a native path (`\` on Windows); names inside zips use `/`
+            .map(|n| n
+                .trim_start_matches(dir.to_str().unwrap())
+                .replace('\\', "/"))
             .collect::<Vec<_>>(),
         ["/o.zip/b.xml", "/o.zip/in.zip/sub/c.XML", "/z.xml"]
     );
