@@ -133,6 +133,27 @@
       <activation><os><family>windows</family></os></activation>
       <properties><native.file>cimhare_c.dll</native.file><exe>.exe</exe></properties>
     </profile>
+    <!-- mvn -Pgithub deploy: sources, javadoc, and upload to this repository's GitHub Packages
+         (the pre-release; the server id github takes the GitHub user and token) -->
+    <profile>
+      <id>github</id>
+      <build>
+        <plugins>
+          <plugin><artifactId>maven-source-plugin</artifactId></plugin>
+          <plugin><artifactId>maven-javadoc-plugin</artifactId></plugin>
+        </plugins>
+      </build>
+      <distributionManagement>
+        <repository>
+          <id>github</id>
+          <url>https://maven.pkg.github.com/jeandemanged/cimhare</url>
+        </repository>
+        <snapshotRepository>
+          <id>github</id>
+          <url>https://maven.pkg.github.com/jeandemanged/cimhare</url>
+        </snapshotRepository>
+      </distributionManagement>
+    </profile>
     <!-- mvn -Prelease deploy: sources, javadoc, signatures, and upload to the Central Portal -->
     <profile>
       <id>release</id>

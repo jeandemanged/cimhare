@@ -9,109 +9,21 @@ name: Release
 #     cimhare, cimhare-cgmes24, cimhare-cgmes3, cimhare-nc25;
 #   - Maven Central: the secrets CENTRAL_USERNAME and CENTRAL_PASSWORD (a Central Portal token) and
 #     GPG_PRIVATE_KEY and GPG_PASSPHRASE, in the environment `central`.
+# Only on a tag: there is no manual run, so nothing is published by mistake (prerelease.yml is the trial).
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  native:
-    strategy:
-      matrix:
-        include:
-          - { os: ubuntu-22.04, key: linux-x86_64, lib: libcimhare_c.so, exe: "" }
-          - { os: ubuntu-22.04-arm, key: linux-aarch64, lib: libcimhare_c.so, exe: "" }
-          - { os: windows-2025, key: windows-x86_64, lib: cimhare_c.dll, exe: .exe }
-          - { os: macos-15, key: macos-aarch64, lib: libcimhare_c.dylib, exe: "" }
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release -p cimhare-capi -p cimhare-cli
-      - name: Archive
-        run: |
-          d=cimhare-${GITHUB_REF_NAME}-${{ matrix.key }}
-          mkdir -p $d/include $d/lib $d/bin
-          cp crates/cimhare-capi/include/cimhare.h $d/include/
-          cp target/release/${{ matrix.lib }} $d/lib/
-          if [ "${{ runner.os }}" = Windows ]; then cp target/release/cimhare_c.dll.lib $d/lib/ 2>/dev/null || true; fi
-          cp target/release/cimhare${{ matrix.exe }} $d/bin/
-          cp LICENSE NOTICE README.md $d/
-          if [ "${{ runner.os }}" = Windows ]; then 7z a -bd $d.zip $d >/dev/null; else tar czf $d.tar.gz $d; fi
-          mkdir -p native/${{ matrix.key }} && cp target/release/${{ matrix.lib }} native/${{ matrix.key }}/
-      - uses: actions/upload-artifact@v7
-        with:
-          name: archive-${{ matrix.key }}
-          path: cimhare-*.*z*
-      - uses: actions/upload-artifact@v7
-        with:
-          name: native-${{ matrix.key }}
-          path: native
-
-  wheels:
-    strategy:
-      matrix:
-        include:
-          - { os: ubuntu-24.04, target: x86_64, manylinux: "2_28" }
-          - { os: ubuntu-24.04-arm, target: aarch64, manylinux: "2_28" }
-          - { os: windows-2025, target: x64, manylinux: "" }
-          - { os: macos-15, target: aarch64, manylinux: "" }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - uses: PyO3/maturin-action@v1
-        with:
-          working-directory: bindings/python
-          target: ${{ matrix.target }}
-          manylinux: ${{ matrix.manylinux || 'auto' }}
-          args: --release --out dist
-      - uses: actions/upload-artifact@v7
-        with:
-          name: wheels-${{ matrix.os }}
-          path: bindings/python/dist
-
-  sdist:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: PyO3/maturin-action@v1
-        with:
-          working-directory: bindings/python
-          command: sdist
-          args: --out dist
-      - uses: actions/upload-artifact@v7
-        with:
-          name: wheels-sdist
-          path: bindings/python/dist
-
-  typed-python:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - run: ENTSOE/fetch
-      - run: cargo build --release -p cimhare-cli
-      - run: bindings/python/packages/generate
-      - uses: astral-sh/setup-uv@v10.4.2
-      - name: Build
-        run: for d in bindings/python/packages/cimhare-*/; do uv build --out-dir dist "$d"; done
-      - uses: actions/upload-artifact@v7
-        with:
-          name: wheels-typed
-          path: dist
+  build:
+    uses: ./.github/workflows/build.yml
 
   pypi:
-    needs: [wheels, sdist, typed-python, native]
-    runs-on: ubuntu-24.04
+    needs: build
+    runs-on: ubuntu-latest
     environment: pypi
     permissions:
       id-token: write
@@ -124,8 +36,8 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
 
   maven:
-    needs: native
-    runs-on: ubuntu-24.04
+    needs: build
+    runs-on: ubuntu-latest
     environment: central
     steps:
       - uses: actions/checkout@v7
@@ -157,7 +69,7 @@ jobs:
 
   github:
     needs: [pypi, maven]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
