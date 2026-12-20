@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+name: Pre-release
+
+# A trial of the release, by hand and from the branch init only: everything release.yml builds, kept as
+# artifacts of the run (the Python wheels and the C archives, to download from the run's page), and the
+# Java jars published as snapshots to this repository's GitHub Packages. Nothing goes to PyPI or Maven
+# Central.
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  branch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only from init
+        if: github.ref != 'refs/heads/init'
+        run: |
+          echo "::error::the pre-release runs from the branch init only, not ${GITHUB_REF_NAME}"
+          exit 1
+
+  build:
+    needs: branch
+    uses: ./.github/workflows/build.yml
+
+  maven:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: ENTSOE/fetch
+      - run: cargo build --release -p cimhare-capi -p cimhare-cli
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: bindings/java/cimhare/native-libraries/native
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          server-id: github
+      - name: Test and publish to GitHub Packages
+        working-directory: bindings/java
+        run: mvn -B -Pgithub deploy
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

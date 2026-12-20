@@ -1,0 +1,108 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+name: Build
+
+# What every release publishes, built for each platform and kept as artifacts of the run:
+#   archive-<platform>  the C library, its header and the program
+#   native-<platform>   the C library alone, for the Java jar
+#   wheels-*            the core wheels (one per platform), its sdist, and the typed packages' wheels
+# Called by release.yml and prerelease.yml.
+on:
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  native:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, key: linux-x86_64, lib: libcimhare_c.so, exe: "" }
+          - { os: ubuntu-26.04-arm, key: linux-aarch64, lib: libcimhare_c.so, exe: "" }
+          - { os: windows-latest, key: windows-x86_64, lib: cimhare_c.dll, exe: .exe }
+          - { os: macos-latest, key: macos-aarch64, lib: libcimhare_c.dylib, exe: "" }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release -p cimhare-capi -p cimhare-cli
+      - name: Archive
+        run: |
+          d=cimhare-${GITHUB_REF_NAME}-${{ matrix.key }}
+          mkdir -p $d/include $d/lib $d/bin
+          cp crates/cimhare-capi/include/cimhare.h $d/include/
+          cp target/release/${{ matrix.lib }} $d/lib/
+          if [ "${{ runner.os }}" = Windows ]; then cp target/release/cimhare_c.dll.lib $d/lib/ 2>/dev/null || true; fi
+          cp target/release/cimhare${{ matrix.exe }} $d/bin/
+          cp LICENSE NOTICE README.md $d/
+          if [ "${{ runner.os }}" = Windows ]; then 7z a -bd $d.zip $d >/dev/null; else tar czf $d.tar.gz $d; fi
+          mkdir -p native/${{ matrix.key }} && cp target/release/${{ matrix.lib }} native/${{ matrix.key }}/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-${{ matrix.key }}
+          path: cimhare-*.*z*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ matrix.key }}
+          path: native
+
+  wheels:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64, manylinux: "2_28" }
+          - { os: ubuntu-26.04-arm, target: aarch64, manylinux: "2_28" }
+          - { os: windows-latest, target: x64, manylinux: "" }
+          - { os: macos-latest, target: aarch64, manylinux: "" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: bindings/python
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux || 'auto' }}
+          args: --release --out dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.os }}
+          path: bindings/python/dist
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: bindings/python
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-sdist
+          path: bindings/python/dist
+
+  typed-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: ENTSOE/fetch
+      - run: cargo build --release -p cimhare-cli
+      - run: bindings/python/packages/generate
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Build
+        run: for d in bindings/python/packages/cimhare-*/; do uv build --out-dir dist "$d"; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-typed
+          path: dist
+
