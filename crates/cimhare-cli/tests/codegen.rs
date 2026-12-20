@@ -107,10 +107,18 @@ fn published() {
         for (name, _) in sets {
             let mut all = sources.clone();
             collect_java(&out.join(name).join("java"), &mut all);
+            // hundreds of files: in an argument file, as Windows limits the command line; quoted,
+            // with forward slashes, as javac reads backslashes there as escapes
+            let list: String = all
+                .iter()
+                .map(|p| format!("\"{}\"\n", p.display().to_string().replace('\\', "/")))
+                .collect();
+            let argfile = dir.path().join(format!("{name}-sources.txt"));
+            std::fs::write(&argfile, list).unwrap();
             let run = Command::new(&javac)
                 .args(["-Xlint:all,-restricted", "-Werror", "-d"])
                 .arg(dir.path().join("classes").join(name))
-                .args(&all)
+                .arg(format!("@{}", argfile.display()))
                 .output()
                 .unwrap();
             assert!(
