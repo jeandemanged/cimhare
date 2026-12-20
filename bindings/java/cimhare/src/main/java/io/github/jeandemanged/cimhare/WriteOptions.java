@@ -27,7 +27,13 @@ public record WriteOptions(boolean canonical, Headers headers, Check check, List
         /** Turtle, {@code .ttl}. */
         TURTLE,
         /** TriG, {@code .trig}: one named graph per file. */
-        TRIG
+        TRIG,
+        /**
+         * The binary format of cimhare, {@code .chb}: the whole dataset in one file, for caching. Only cimhare
+         * reads it, with the same profiles. Headers stay as they are, the other options do not apply, and the
+         * report lists no files. A path ending in {@code .chb} gives it whatever the format.
+         */
+        BINARY
     }
     /** Which files get a new header. */
     public enum Headers {

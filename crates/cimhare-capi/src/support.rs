@@ -107,6 +107,20 @@ impl From<ModelError> for Failure {
         }
     }
 }
+impl From<cimhare::arrow::ExportError> for Failure {
+    fn from(e: cimhare::arrow::ExportError) -> Self {
+        use cimhare::arrow::ExportError;
+        let status = match e {
+            ExportError::Name(e) => return e.into(),
+            ExportError::Io { .. } => cimhare_status::ErrorIo,
+            _ => cimhare_status::ErrorFormat,
+        };
+        Failure {
+            status,
+            message: message(&e),
+        }
+    }
+}
 impl From<NameError> for Failure {
     fn from(e: NameError) -> Self {
         let status = match e {
@@ -362,6 +376,13 @@ impl Keep {
             len: all.len(),
         };
         self.strs.push(all);
+        view
+    }
+    /// A list of texts made for the result.
+    pub(crate) fn owned_strs(&mut self, all: Vec<String>) -> crate::cimhare_strs {
+        let view = self.strs(all.iter().map(String::as_str));
+        // moving the strings keeps their bytes where they are
+        self.texts.extend(all);
         view
     }
     pub(crate) fn text(&mut self, s: &str) -> cimhare_str {

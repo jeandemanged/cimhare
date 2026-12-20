@@ -102,6 +102,22 @@ class Cgmes3Test {
                     assertArrayEquals(Files.readAllBytes(f), Files.readAllBytes(dir.resolve("dynamic").resolve(f.getFileName())),
                             f.getFileName().toString());
             }
+
+            // the binary format, by option or by extension, reads back typed
+            var report = typed.write(dir.resolve("whole.bin"), WriteOptions.defaults().withFormat(WriteOptions.Format.BINARY));
+            assertEquals(0, report.fileCount());
+            Files.copy(dir.resolve("whole.bin"), dir.resolve("whole.chb"));
+            typed.write(dir.resolve("again.chb"));
+            assertArrayEquals(Files.readAllBytes(dir.resolve("whole.chb")), Files.readAllBytes(dir.resolve("again.chb")));
+            try (var back = Cgmes3Dataset.read(dir.resolve("whole.chb"))) {
+                assertEquals(typed.acLineSegments().size(), back.acLineSegments().size());
+                assertEquals(typed.synchronousMachines().get(0).operatingMode(), back.synchronousMachines().get(0).operatingMode());
+            }
+
+            // Arrow: one file per class
+            var arrows = typed.toArrow(dir.resolve("arrow"));
+            assertTrue(arrows.contains(dir.resolve("arrow").resolve("ACLineSegment.arrow")), arrows.toString());
+            assertThrows(java.io.UncheckedIOException.class, () -> typed.toArrow(dir.resolve("arrow"))); // never overwrites
         }
     }
 

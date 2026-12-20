@@ -214,7 +214,12 @@ public class Dataset implements AutoCloseable {
         }
     }
 
-    /** Writes the files of the dataset, as {@link WriteOptions} says. Renewing headers is one commit. */
+    /**
+     * Writes the files of the dataset, as {@link WriteOptions} says: into a directory, or a zip if the path ends
+     * in {@code .zip}. Renewing headers is one commit.
+     * <p>With {@link WriteOptions.Format#BINARY}, or a path ending in {@code .chb}, the whole dataset goes into
+     * one file in the binary format of cimhare, for caching; read it back with {@link #read}.
+     */
     public WriteReport write(Path path, WriteOptions options) {
         try (var arena = Arena.ofConfined()) {
             var report = arena.allocate(Native.WRITE_REPORT);
@@ -241,9 +246,27 @@ public class Dataset implements AutoCloseable {
             return new WriteReport(files, missing, stale);
         }
     }
-    /** Writes all files with renewed headers where they changed, and the reference check as a warning. */
+    /**
+     * Writes all files with renewed headers where they changed, and the reference check as a warning. A path
+     * ending in {@code .chb} writes the binary format.
+     */
     public WriteReport write(Path path) {
         return write(path, WriteOptions.defaults());
+    }
+
+    /**
+     * Writes one Arrow IPC file per class with objects into a directory, made if needed: {@code ACLineSegment.arrow},
+     * … with one row per object and one column per property, for analysis with DuckDB, Polars, pandas or Arrow
+     * Java. It cannot be read back: values are merged across files. Existing files are not overwritten.
+     *
+     * @return the files written, sorted
+     */
+    public List<Path> toArrow(Path directory) {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(16, 8);
+            Native.invoke(Native.write_arrow, pointer(), Native.str(arena, directory.toString()), out);
+            return Native.textsAt(out, 0).stream().map(Path::of).toList();
+        }
     }
 
     /** Records commits from now on, while the checkpoint is held. */

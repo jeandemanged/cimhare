@@ -551,6 +551,22 @@ int main(int argc, char **argv) {
     written[n] = 0;
     CHECK(strstr(written, "edited in C") != NULL);
     CHECK(strstr(written, "Model.Supersedes rdf:resource=\"urn:uuid:") != NULL); /* the id of the first write */
+    /* the binary format by option, whatever the extension */
+    wo.format = CIMHARE_FORMAT_BINARY;
+    snprintf(path, sizeof path, "%s-whole.bin", argv[3]);
+    OK(cimhare_write_files(ds, str(path), &wo, &report));
+    CHECK(report.file_count == 0 && report.missing_count == 0);
+    f = fopen(path, "rb");
+    CHECK(f != NULL);
+    fclose(f);
+    wo.format = 9;
+    FAILS(cimhare_write_files(ds, str(path), &wo, NULL), ARGUMENT);
+    /* Arrow: one file per class */
+    cimhare_strs arrows;
+    snprintf(path, sizeof path, "%s-arrow", argv[3]);
+    OK(cimhare_write_arrow(ds, str(path), &arrows));
+    CHECK(arrows.len >= 1 && has(arrows.ptr[0], ".arrow"));
+    FAILS(cimhare_write_arrow(ds, str(path), NULL), IO); /* never overwrites */
   }
 
   /* writing, and an edit that outlives its dataset */

@@ -571,7 +571,7 @@ class Dataset:
         self,
         path: Path,
         *,
-        format: Literal["cimxml", "turtle", "trig"] = "cimxml",
+        format: Literal["cimxml", "turtle", "trig", "binary"] = "cimxml",
         canonical: bool = False,
         instances: Sequence[Instance] | None = None,
         profiles: Sequence[str] | None = None,
@@ -595,7 +595,7 @@ class Dataset:
         References that neither the file nor a file it depends on defines are in `report.missing`;
         with `check="error"` nothing is written and `WriteError` has them in `.missing`.
 
-        If `path` ends in `.chb`, the whole dataset goes into one file in the binary format of
+        With `format="binary"`, or if `path` ends in `.chb`, the whole dataset goes into one file in the binary format of
         cimhare, for caching: about ten times faster to read than CIM/XML, but only cimhare reads it,
         with the same profiles. It is a copy, not a new model: headers stay as they are, the other
         options do not apply, and the report lists no files. The journal is not saved.

@@ -479,7 +479,12 @@ impl Dataset {
                 "cimxml" => io::Format::CimXml,
                 "turtle" => io::Format::Turtle,
                 "trig" => io::Format::TriG,
-                _ => return Err(PyValueError::new_err("format is cimxml, turtle or trig")),
+                "binary" => io::Format::Binary,
+                _ => {
+                    return Err(PyValueError::new_err(
+                        "format is cimxml, turtle, trig or binary",
+                    ))
+                }
             },
             style: match canonical {
                 true => io::Style::Canonical,

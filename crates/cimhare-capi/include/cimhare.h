@@ -309,6 +309,12 @@ typedef enum cimhare_format {
    * TriG, `.trig`: one named graph per file.
    */
   CIMHARE_FORMAT_TRIG = 2,
+  /**
+   * The binary format of cimhare, `.chb`: the whole dataset in one file, for caching. Only cimhare
+   * reads it, with the same profiles. Headers stay as they are, the other options do not apply,
+   * and the report lists no files. A path ending in `.chb` gives it whatever the format.
+   */
+  CIMHARE_FORMAT_BINARY = 3,
 } cimhare_format;
 
 /**
@@ -1068,6 +1074,15 @@ enum cimhare_status cimhare_warning_get(const struct cimhare_dataset *dataset,
 enum cimhare_status cimhare_write(const struct cimhare_dataset *dataset,
                                   struct cimhare_str path,
                                   bool canonical);
+
+/**
+ * Writes one Arrow IPC file per class with objects into a directory, made if needed:
+ * `ACLineSegment.arrow`, … with one row per object, for analysis; it cannot be read back. Existing
+ * files are not overwritten. `files`, if not NULL, gets the paths written, sorted.
+ */
+enum cimhare_status cimhare_write_arrow(const struct cimhare_dataset *dataset,
+                                        struct cimhare_str path,
+                                        struct cimhare_strs *files);
 
 /**
  * Writes as `cimhare_write`, choosing files and headers, and checking references. `options` and

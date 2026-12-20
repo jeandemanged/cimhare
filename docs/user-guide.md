@@ -140,8 +140,8 @@ leave the object as it is.
 **Arrow.** `lines.to_arrow()` gives a `pyarrow.Table` (install `cimhare[arrow]`) with `iri`, `class`, and every
 attribute and single-valued association of the class, typed by the profiles: `float64`, `int64`, `bool`,
 `large_string`, and dictionaries for enumerations and references. Absent values are nulls. The data is handed
-over without copying the numbers. `ds.to_arrow("out/")` writes one `.arrow` file per class, which DuckDB,
-Polars, R or Julia read directly.
+over without copying the numbers. `ds.to_arrow("out/")` (`toArrow(Path)` in Java) writes one `.arrow` file
+per class, which DuckDB, Polars, R, Julia or Arrow Java read directly.
 
 ## Editing
 
@@ -249,10 +249,11 @@ With `check="error"`, nothing is written if something is missing, and `WriteErro
 | cimhare binary (`.chb`) | yes | yes | whole dataset, for caching |
 | Arrow IPC (`.arrow`) | | export | one table per class, for analysis; cannot be read back |
 
-The format of an input is recognised from its content. For writing, `format="cimxml" | "turtle" | "trig"`.
+The format of an input is recognised from its content. For writing, `format="cimxml" | "turtle" | "trig" |
+"binary"` (`WriteOptions.Format` in Java); a path ending in `.chb` writes the binary format whatever the option.
 
-**Binary format.** `ds.write("grid.chb")` saves the whole dataset in one file, which reads back about ten times
-faster than CIM/XML: `cimhare.read("grid.chb", profiles=cgmes)`. It is a cache, not an exchange format: only
+**Binary format.** `ds.write("grid.chb")` (`ds.write(Path.of("grid.chb"))` in Java) saves the whole dataset in
+one file, which reads back about ten times faster than CIM/XML: `cimhare.read("grid.chb", profiles=cgmes)`. It is a cache, not an exchange format: only
 cimhare reads it, with the same profiles (checked by a fingerprint), and the file format may change between
 beta versions. The journal is not saved.
 

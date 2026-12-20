@@ -550,6 +550,10 @@ pub enum cimhare_format {
     Turtle = 1,
     /// TriG, `.trig`: one named graph per file.
     Trig = 2,
+    /// The binary format of cimhare, `.chb`: the whole dataset in one file, for caching. Only cimhare
+    /// reads it, with the same profiles. Headers stay as they are, the other options do not apply,
+    /// and the report lists no files. A path ending in `.chb` gives it whatever the format.
+    Binary = 3,
 }
 /// Options of `cimhare_write_files`. Fill with zeros for the defaults.
 #[repr(C)]
@@ -598,6 +602,28 @@ pub struct cimhare_write_report {
     /// Files not written that name a model by an id it no longer has.
     pub stale: cimhare_ids,
 }
+/// Writes one Arrow IPC file per class with objects into a directory, made if needed:
+/// `ACLineSegment.arrow`, … with one row per object, for analysis; it cannot be read back. Existing
+/// files are not overwritten. `files`, if not NULL, gets the paths written, sorted.
+#[no_mangle]
+pub unsafe extern "C" fn cimhare_write_arrow(
+    dataset: *const cimhare_dataset,
+    path: cimhare_str,
+    files: *mut cimhare_strs,
+) -> cimhare_status {
+    call(|keep| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (d, path) = unsafe { (get(dataset)?, text(path)?) };
+        let written = d
+            .model
+            .with(|ds, _| cimhare::arrow::write_dir(ds, Path::new(path)))??;
+        // SAFETY: as above; NULL means no list
+        if let Some(out) = unsafe { files.as_mut() } {
+            *out = keep.owned_strs(written.iter().map(|p| p.display().to_string()).collect());
+        }
+        Ok(())
+    })
+}
 /// Writes as `cimhare_write`, choosing files and headers, and checking references. `options` and
 /// `report` can be NULL. With `CIMHARE_CHECK_FAIL` and references missing, nothing is written, the status
 /// is `CIMHARE_STATUS_ERROR_FORMAT`, and the report has them.
@@ -638,6 +664,7 @@ pub unsafe extern "C" fn cimhare_write_files(
                 0 => io::Format::CimXml,
                 1 => io::Format::Turtle,
                 2 => io::Format::TriG,
+                3 => io::Format::Binary,
                 _ => return Err(argument("unknown cimhare_format")),
             };
             // SAFETY: as above

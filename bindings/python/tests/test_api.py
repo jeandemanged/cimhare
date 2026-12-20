@@ -462,6 +462,9 @@ def test_binary(ds, profiles, tmp_path):
     assert again["_1"].r == 2.5
     with pytest.raises(FileExistsError):
         ds.write(tmp_path / "all.chb")
+    # by option, whatever the extension: the same bytes
+    assert ds.write(tmp_path / "all.bin", format="binary").files == []
+    assert (tmp_path / "all.bin").read_bytes() == (tmp_path / "all.chb").read_bytes()
     other = cimhare.load_profiles(RDFS / "old-ssh.rdf", name="other")
     with pytest.raises(cimhare.ReadError, match="other profiles"):
         cimhare.read(tmp_path / "all.chb", profiles=other)
