@@ -5,8 +5,8 @@ name: Release
 
 # On a tag v*: the C library and the program for each platform (GitHub release), the Python wheels (PyPI),
 # and the Java jars (Maven Central). Publishing needs:
-#   - PyPI: trusted publishing for this repository and workflow, environment `pypi`, for the four projects
-#     cimhare, cimhare-cgmes24, cimhare-cgmes3, cimhare-nc25;
+#   - PyPI: trusted publishing for this repository and workflow, one environment per project:
+#     pypi-cimhare, pypi-cimhare-cgmes24, pypi-cimhare-cgmes3, pypi-cimhare-nc25;
 #   - Maven Central: the secrets CENTRAL_USERNAME and CENTRAL_PASSWORD (a Central Portal token) and
 #     GPG_PRIVATE_KEY and GPG_PASSPHRASE, in the environment `central`.
 # Only on a tag: there is no manual run, so nothing is published by mistake (prerelease.yml is the trial).
@@ -23,8 +23,13 @@ jobs:
 
   pypi:
     needs: build
+    # one environment per project: PyPI takes a pending trusted publisher only once per
+    # repository, workflow and environment
+    strategy:
+      matrix:
+        project: [cimhare, cimhare-cgmes24, cimhare-cgmes3, cimhare-nc25]
     runs-on: ubuntu-latest
-    environment: pypi
+    environment: pypi-${{ matrix.project }}
     permissions:
       id-token: write
     steps:
@@ -32,7 +37,14 @@ jobs:
         with:
           pattern: wheels-*
           merge-multiple: true
-          path: dist
+          path: all
+      - name: The files of ${{ matrix.project }}
+        run: |
+          mkdir dist
+          # file names spell the project with _ ; cimhare-* is the core only (the others are cimhare_*)
+          name=$(echo "${{ matrix.project }}" | tr - _)
+          mv all/"$name"-* dist/
+          ls dist
       - uses: pypa/gh-action-pypi-publish@release/v1
 
   maven:

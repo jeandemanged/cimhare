@@ -140,7 +140,7 @@ The release workflow then builds:
 
 - the C library, its header and the program for the four platforms, as archives of the GitHub release;
 - the Python wheels (abi3, Python 3.11+; manylinux 2.28 on Linux) and the sdist, and the typed packages;
-  published to PyPI by trusted publishing (environment `pypi`);
+  published to PyPI by trusted publishing (one environment per project, `pypi-<project>`);
 - the Java jars, the core with the C library of every platform inside, and the typed jars; signed and
   published to Maven Central (environment `central`, secrets `CENTRAL_USERNAME`, `CENTRAL_PASSWORD`,
   `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE`).
