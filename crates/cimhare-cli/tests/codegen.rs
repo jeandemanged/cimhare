@@ -48,12 +48,16 @@ fn small() {
         "{said}"
     );
     let pkg = dir.path().join("out/python/small");
-    let text = std::fs::read_to_string(pkg.join("__init__.py")).unwrap();
+    // one module per class, re-exported by the package
+    let read = |f: &str| std::fs::read_to_string(pkg.join(f)).unwrap();
+    let text = read("__init__.py");
     assert!(
-        text.contains("class Line(") && text.contains("class Pin("),
+        text.contains("from .classes.line import Line as Line")
+            && text.contains("from .classes.pin import Pin as Pin"),
         "{text}"
     );
-    assert!(text.contains("def lines(self) -> cimhare.Objects[Line]:"));
+    assert!(read("classes/line.py").contains("class Line("));
+    assert!(read("dataset.py").contains("def lines(self) -> cimhare.Objects[Line]:"));
     assert!(pkg.join("py.typed").exists());
     assert_eq!(std::fs::read_dir(pkg.join("profiles")).unwrap().count(), 2);
     // java needs its package

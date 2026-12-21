@@ -29,9 +29,15 @@ impl Options {
     }
 }
 
-/// The files of the package, by path relative to the output directory. The profiles themselves are
-/// copied by the caller into `<name>/profiles/`.
+/// The files of the package, by path relative to the output directory: one module per class, so
+/// that editors read them; the package re-exports everything. The profiles themselves are copied by
+/// the caller into `<name>/profiles/`.
 pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
+    let dir = &options.name;
+    let mut files = vec![];
+    let module = |c: &crate::model::Class| c.singular.clone();
+
+    // the package: what users import
     let mut s = String::new();
     let w = &mut s;
     let _ = writeln!(
@@ -48,8 +54,39 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
     for src in &options.sources {
         let _ = writeln!(w, "    {}", text(src));
     }
-    let _ = writeln!(w, "\"\"\"");
-    w.push_str(PRELUDE);
+    let _ = writeln!(w, "\"\"\"\n");
+    let _ = writeln!(
+        w,
+        "from ._api import check as check, read as read, wrap as wrap"
+    );
+    let _ = writeln!(w, "from ._profiles import profile_set as profile_set");
+    let _ = writeln!(w, "from .dataset import Dataset as Dataset");
+    for e in &model.enums {
+        let _ = writeln!(w, "from .enums import {0} as {0}", e.name);
+    }
+    for c in &model.classes {
+        let _ = writeln!(w, "from .classes.{} import {1} as {1}", module(c), c.name);
+    }
+    let mut all: Vec<&str> = vec!["Dataset", "check", "profile_set", "read", "wrap"];
+    all.extend(model.enums.iter().map(|e| e.name.as_str()));
+    all.extend(model.classes.iter().map(|c| c.name.as_str()));
+    let _ = writeln!(w, "\n__all__ = [");
+    for n in all {
+        let _ = writeln!(w, "    {},", quote(n));
+    }
+    let _ = writeln!(w, "]");
+    files.push((format!("{dir}/__init__.py"), s));
+    files.push((format!("{dir}/py.typed"), String::new()));
+
+    // the profiles that come with the package
+    files.push((
+        format!("{dir}/_profiles.py"),
+        PROFILES.replace("{SET_NAME}", &quote(&options.set_name)),
+    ));
+
+    // enumerations
+    let mut s = String::from(ENUMS);
+    let w = &mut s;
     for e in &model.enums {
         let _ = writeln!(w, "\n\nclass {}(enum.Enum):", e.name);
         let none = format!(
@@ -75,127 +112,25 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
             e.name
         );
     }
+    files.push((format!("{dir}/enums.py"), s));
+
+    // one module per class
+    files.push((
+        format!("{dir}/classes/__init__.py"),
+        "\"\"\"One module per class; the package re-exports them all.\"\"\"\n".to_owned(),
+    ));
     for c in &model.classes {
-        let supers: Vec<&str> = match c.supers.is_empty() {
-            true => vec!["cimhare.Object"],
-            false => c
-                .supers
-                .iter()
-                .map(|s| model.classes[*s].name.as_str())
-                .collect(),
-        };
-        let _ = writeln!(w, "\n\nclass {}({}):", c.name, supers.join(", "));
-        let none = format!("The class {}; the profiles do not describe it.", c.name);
-        doc(w, "    ", Some(c.doc.as_deref().unwrap_or(&none)), None);
-        let _ = writeln!(
-            w,
-            "    __slots__ = ()\n    IRI: ClassVar[str] = {}\n    \"\"\"IRI of the class.\"\"\"",
-            quote(&c.iri)
-        );
-        let _ = writeln!(
-            w,
-            "\n    @classmethod\n    def info(cls, profiles: cimhare.ProfileSet | None = None) -> cimhare.ClassInfo:\n        \"\"\"This class in the profiles of the package, or in `profiles`.\"\"\"\n        return (profiles or profile_set()).class_info(cls.IRI)\n"
-        );
-        for (n, iri) in c
-            .attrs
-            .iter()
-            .map(|a| (&a.name, &a.iri))
-            .chain(c.ends.iter().map(|e| (&e.name, &e.iri)))
-        {
-            let upper = n.to_uppercase();
-            let _ = writeln!(
-                w,
-                "    {upper}: ClassVar[str] = {}\n    \"\"\"IRI of `{n}`.\"\"\"",
-                quote(iri)
-            );
-        }
-        for a in &c.attrs {
-            let (ty, get, set) = match a.kind {
-                AttrKind::Float => ("float".to_owned(), "v".to_owned(), "value"),
-                AttrKind::Integer => ("int".to_owned(), "v".to_owned(), "value"),
-                AttrKind::Boolean => ("bool".to_owned(), "v".to_owned(), "value"),
-                AttrKind::Text => ("str".to_owned(), "v".to_owned(), "value"),
-                AttrKind::Enum(i) => {
-                    let n = &model.enums[i].name;
-                    (n.clone(), format!("{n}(v)"), "value.value")
-                }
-                AttrKind::Compound => ("cimhare.Compound".to_owned(), "v".to_owned(), "value"),
-            };
-            let (n, iri) = (&a.name, quote(&a.iri));
-            let _ = writeln!(w, "\n    @property\n    def {n}(self) -> {ty} | None:");
-            let none = format!("`{}`; the profiles do not describe it.", a.name);
-            doc(
-                w,
-                "        ",
-                Some(a.doc.as_deref().unwrap_or(&none)),
-                a.unit.as_deref(),
-            );
-            let _ = writeln!(
-                w,
-                "        v = self[{iri}]\n        return None if v is None else {get}"
-            );
-            let _ = writeln!(
-                w,
-                "\n    def has_{n}(self) -> bool:\n        \"\"\"Whether a file gives `{n}`.\"\"\"\n        return self[{iri}] is not None"
-            );
-            let _ = writeln!(
-                w,
-                "\n    def set_{n}(self, value: {ty}) -> None:\n        \"\"\"Sets `{n}`: one commit.\"\"\"\n        self[{iri}] = {set}"
-            );
-            let _ = writeln!(
-                w,
-                "\n    def unset_{n}(self) -> None:\n        \"\"\"Removes `{n}`: one commit.\"\"\"\n        del self[{iri}]"
-            );
-        }
-        for e in &c.ends {
-            let target = match e.target {
-                Some(t) => model.classes[t].name.as_str(),
-                None => "cimhare.Object",
-            };
-            let (n, iri) = (&e.name, quote(&e.iri));
-            if e.many {
-                let _ = writeln!(
-                    w,
-                    "\n    @property\n    def {n}(self) -> cimhare.Targets[{target}]:"
-                );
-                let none = format!("`{}`; the profiles do not describe it.", e.name);
-                doc(w, "        ", Some(e.doc.as_deref().unwrap_or(&none)), None);
-                let _ = writeln!(
-                    w,
-                    "        return self[{iri}]  # type: ignore[no-any-return]"
-                );
-                let _ = writeln!(
-                    w,
-                    "\n    def has_{n}(self) -> bool:\n        \"\"\"Whether `{n}` has a target.\"\"\"\n        return len(self[{iri}]) > 0"
-                );
-                let _ = writeln!(
-                    w,
-                    "\n    def set_{n}(self, value: Sequence[{target}]) -> None:\n        \"\"\"Replaces the targets of `{n}`: one commit.\"\"\"\n        self[{iri}] = list(value)"
-                );
-            } else {
-                let _ = writeln!(w, "\n    @property\n    def {n}(self) -> {target} | None:");
-                let none = format!("`{}`; the profiles do not describe it.", e.name);
-                doc(w, "        ", Some(e.doc.as_deref().unwrap_or(&none)), None);
-                let _ = writeln!(
-                    w,
-                    "        return self[{iri}]  # type: ignore[no-any-return]"
-                );
-                let _ = writeln!(
-                    w,
-                    "\n    def has_{n}(self) -> bool:\n        \"\"\"Whether `{n}` has a target.\"\"\"\n        return self[{iri}] is not None"
-                );
-                let _ = writeln!(
-                    w,
-                    "\n    def set_{n}(self, value: {target} | None) -> None:\n        \"\"\"Links `{n}`; None removes: one commit.\"\"\"\n        self[{iri}] = value"
-                );
-            }
-            let _ = writeln!(
-                w,
-                "\n    def unset_{n}(self) -> None:\n        \"\"\"Removes the links of `{n}`: one commit.\"\"\"\n        del self[{iri}]"
-            );
-        }
+        let mut s = String::new();
+        class_module(&mut s, model, c);
+        files.push((format!("{dir}/classes/{}.py", module(c)), s));
     }
+
     // the dataset
+    let mut s = String::from(DATASET);
+    let w = &mut s;
+    for c in &model.classes {
+        let _ = writeln!(w, "from .classes.{} import {}", module(c), c.name);
+    }
     let _ = writeln!(w, "\n\nclass Dataset(cimhare.Dataset):");
     let _ = writeln!(
         w,
@@ -211,6 +146,14 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
             w,
             "    def {s}(self, iri: str) -> {n} | None:\n        \"\"\"The {n} with this IRI; None if there is none, or it is of another class.\"\"\"\n        o = self.get(iri)\n        return o if isinstance(o, {n}) else None\n"
         );
+    }
+    files.push((format!("{dir}/dataset.py"), s));
+
+    // reading, and the check of the profiles
+    let mut s = String::from(API_HEAD);
+    let w = &mut s;
+    for c in &model.classes {
+        let _ = writeln!(w, "from .classes.{} import {}", module(c), c.name);
     }
     // what the check compares
     let _ = writeln!(w, "\n_CLASSES: dict[str, type[cimhare.Object]] = {{");
@@ -242,13 +185,178 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
         }
         let _ = writeln!(w, "    }},");
     }
-    let _ = writeln!(w, "}}\n_SET_NAME = {}", quote(&options.set_name));
+    let _ = writeln!(w, "}}");
     w.push_str(FUNCTIONS);
-    let dir = &options.name;
-    vec![
-        (format!("{dir}/__init__.py"), s),
-        (format!("{dir}/py.typed"), String::new()),
-    ]
+    files.push((format!("{dir}/_api.py"), s));
+    files
+}
+
+/// The module of one class: its superclasses and enumerations imported, its association targets
+/// imported for type checkers only.
+fn class_module(w: &mut String, model: &Model, c: &crate::model::Class) {
+    let _ = writeln!(w, "\"\"\"The class {}.\"\"\"\n", c.name);
+    let _ = writeln!(w, "from __future__ import annotations\n");
+    if c.ends.iter().any(|e| e.many) {
+        let _ = writeln!(w, "from collections.abc import Sequence");
+    }
+    let _ = writeln!(w, "from typing import TYPE_CHECKING, ClassVar\n");
+    let _ = writeln!(w, "import cimhare\n");
+    let _ = writeln!(w, "from .._profiles import profile_set");
+    let mut enums: Vec<&str> = c
+        .attrs
+        .iter()
+        .filter_map(|a| match a.kind {
+            AttrKind::Enum(i) => Some(model.enums[i].name.as_str()),
+            _ => None,
+        })
+        .collect();
+    enums.sort();
+    enums.dedup();
+    if !enums.is_empty() {
+        let _ = writeln!(w, "from ..enums import {}", enums.join(", "));
+    }
+    for s in &c.supers {
+        let s = &model.classes[*s];
+        let _ = writeln!(w, "from .{} import {}", s.singular, s.name);
+    }
+    let mut targets: Vec<usize> = c
+        .ends
+        .iter()
+        .filter_map(|e| e.target)
+        .filter(|t| model.classes[*t].iri != c.iri && !c.supers.contains(t))
+        .collect();
+    targets.sort();
+    targets.dedup();
+    let _ = writeln!(w, "\nif TYPE_CHECKING:");
+    match targets.is_empty() {
+        true => {
+            let _ = writeln!(w, "    pass");
+        }
+        false => {
+            for t in targets {
+                let t = &model.classes[t];
+                let _ = writeln!(w, "    from .{} import {}", t.singular, t.name);
+            }
+        }
+    }
+    let supers: Vec<&str> = match c.supers.is_empty() {
+        true => vec!["cimhare.Object"],
+        false => c
+            .supers
+            .iter()
+            .map(|s| model.classes[*s].name.as_str())
+            .collect(),
+    };
+    let _ = writeln!(w, "\n\nclass {}({}):", c.name, supers.join(", "));
+    let none = format!("The class {}; the profiles do not describe it.", c.name);
+    doc(w, "    ", Some(c.doc.as_deref().unwrap_or(&none)), None);
+    let _ = writeln!(
+        w,
+        "    __slots__ = ()\n    IRI: ClassVar[str] = {}\n    \"\"\"IRI of the class.\"\"\"",
+        quote(&c.iri)
+    );
+    let _ = writeln!(
+        w,
+        "\n    @classmethod\n    def info(cls, profiles: cimhare.ProfileSet | None = None) -> cimhare.ClassInfo:\n        \"\"\"This class in the profiles of the package, or in `profiles`.\"\"\"\n        return (profiles or profile_set()).class_info(cls.IRI)\n"
+    );
+    for (n, iri) in c
+        .attrs
+        .iter()
+        .map(|a| (&a.name, &a.iri))
+        .chain(c.ends.iter().map(|e| (&e.name, &e.iri)))
+    {
+        let upper = n.to_uppercase();
+        let _ = writeln!(
+            w,
+            "    {upper}: ClassVar[str] = {}\n    \"\"\"IRI of `{n}`.\"\"\"",
+            quote(iri)
+        );
+    }
+    for a in &c.attrs {
+        let (ty, get, set) = match a.kind {
+            AttrKind::Float => ("float".to_owned(), "v".to_owned(), "value"),
+            AttrKind::Integer => ("int".to_owned(), "v".to_owned(), "value"),
+            AttrKind::Boolean => ("bool".to_owned(), "v".to_owned(), "value"),
+            AttrKind::Text => ("str".to_owned(), "v".to_owned(), "value"),
+            AttrKind::Enum(i) => {
+                let n = &model.enums[i].name;
+                (n.clone(), format!("{n}(v)"), "value.value")
+            }
+            AttrKind::Compound => ("cimhare.Compound".to_owned(), "v".to_owned(), "value"),
+        };
+        let (n, iri) = (&a.name, quote(&a.iri));
+        let _ = writeln!(w, "\n    @property\n    def {n}(self) -> {ty} | None:");
+        let none = format!("`{}`; the profiles do not describe it.", a.name);
+        doc(
+            w,
+            "        ",
+            Some(a.doc.as_deref().unwrap_or(&none)),
+            a.unit.as_deref(),
+        );
+        let _ = writeln!(
+            w,
+            "        v = self[{iri}]\n        return None if v is None else {get}"
+        );
+        let _ = writeln!(
+            w,
+            "\n    def has_{n}(self) -> bool:\n        \"\"\"Whether a file gives `{n}`.\"\"\"\n        return self[{iri}] is not None"
+        );
+        let _ = writeln!(
+            w,
+            "\n    def set_{n}(self, value: {ty}) -> None:\n        \"\"\"Sets `{n}`: one commit.\"\"\"\n        self[{iri}] = {set}"
+        );
+        let _ = writeln!(
+            w,
+            "\n    def unset_{n}(self) -> None:\n        \"\"\"Removes `{n}`: one commit.\"\"\"\n        del self[{iri}]"
+        );
+    }
+    for e in &c.ends {
+        let target = match e.target {
+            Some(t) => model.classes[t].name.as_str(),
+            None => "cimhare.Object",
+        };
+        let (n, iri) = (&e.name, quote(&e.iri));
+        if e.many {
+            let _ = writeln!(
+                w,
+                "\n    @property\n    def {n}(self) -> cimhare.Targets[{target}]:"
+            );
+            let none = format!("`{}`; the profiles do not describe it.", e.name);
+            doc(w, "        ", Some(e.doc.as_deref().unwrap_or(&none)), None);
+            let _ = writeln!(
+                w,
+                "        return self[{iri}]  # type: ignore[no-any-return]"
+            );
+            let _ = writeln!(
+                w,
+                "\n    def has_{n}(self) -> bool:\n        \"\"\"Whether `{n}` has a target.\"\"\"\n        return len(self[{iri}]) > 0"
+            );
+            let _ = writeln!(
+                w,
+                "\n    def set_{n}(self, value: Sequence[{target}]) -> None:\n        \"\"\"Replaces the targets of `{n}`: one commit.\"\"\"\n        self[{iri}] = list(value)"
+            );
+        } else {
+            let _ = writeln!(w, "\n    @property\n    def {n}(self) -> {target} | None:");
+            let none = format!("`{}`; the profiles do not describe it.", e.name);
+            doc(w, "        ", Some(e.doc.as_deref().unwrap_or(&none)), None);
+            let _ = writeln!(
+                w,
+                "        return self[{iri}]  # type: ignore[no-any-return]"
+            );
+            let _ = writeln!(
+                w,
+                "\n    def has_{n}(self) -> bool:\n        \"\"\"Whether `{n}` has a target.\"\"\"\n        return self[{iri}] is not None"
+            );
+            let _ = writeln!(
+                w,
+                "\n    def set_{n}(self, value: {target} | None) -> None:\n        \"\"\"Links `{n}`; None removes: one commit.\"\"\"\n        self[{iri}] = value"
+            );
+        }
+        let _ = writeln!(
+            w,
+            "\n    def unset_{n}(self) -> None:\n        \"\"\"Removes the links of `{n}`: one commit.\"\"\"\n        del self[{iri}]"
+        );
+    }
 }
 
 /// A Python string literal.
@@ -287,21 +395,24 @@ fn doc(w: &mut String, indent: &str, d: Option<&str>, unit: Option<&str>) {
     let _ = writeln!(w, "{indent}\"\"\"");
 }
 
-const PRELUDE: &str = r#"
+const ENUMS: &str = r#""""The enumerations of the profiles."""
+
 from __future__ import annotations
 
 import enum
-import pathlib
-from collections.abc import Mapping, Sequence
-from typing import Any, ClassVar
-
-import cimhare
 "#;
 
-const FUNCTIONS: &str = r#"
+const PROFILES: &str = r#""""The profiles that come with the package."""
+
+from __future__ import annotations
+
+import pathlib
+
+import cimhare
+
 _HERE = pathlib.Path(__file__).parent / "profiles"
+_SET_NAME = {SET_NAME}
 _PROFILES: list[cimhare.ProfileSet] = []
-_CHECKED: dict[int, cimhare.ProfileSet] = {}
 
 
 def profile_set() -> cimhare.ProfileSet:
@@ -311,7 +422,32 @@ def profile_set() -> cimhare.ProfileSet:
             raise cimhare.ProfileError("the package was generated without its profiles: give profiles= to read")
         _PROFILES.append(cimhare.load_profiles(*sorted(_HERE.iterdir()), name=_SET_NAME))
     return _PROFILES[0]
+"#;
 
+const DATASET: &str = r#""""The dataset, with a collection and a lookup per class."""
+
+from __future__ import annotations
+
+import cimhare
+
+"#;
+
+const API_HEAD: &str = r#""""Reading, and the check of the profiles."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+import cimhare
+
+from ._profiles import profile_set
+from .dataset import Dataset
+
+_CHECKED: dict[int, cimhare.ProfileSet] = {}
+
+"#;
+
+const FUNCTIONS: &str = r#"
 
 def check(ds: cimhare.Dataset) -> None:
     """Raises `ProfileError` if the profiles of the dataset lack a class or property of this package, or

@@ -278,6 +278,11 @@ line = ds.ac_line_segment("_L1")             # by IRI
 print(cgmes3.ACLineSegment.info().documentation)
 ```
 
+Everything is importable from the package (`cgmes3.ACLineSegment`, `cgmes3.UnitSymbol`); inside, each class
+has its own module (`cimhare_cgmes3/classes/ac_line_segment.py`), with the enumerations in `enums.py` and the
+dataset in `dataset.py`, so that editors read and complete them. Collections are typed for type checkers:
+`ds.ac_line_segments()` is an `Objects[ACLineSegment]`.
+
 The typed dataset is a `cimhare.Dataset`: editing, journal and writing are the same. `cgmes3.wrap(ds)` adds typed
 access to a dataset read with the core API, and `cgmes3.check(ds)` verifies its profiles match the package.
 
