@@ -6,7 +6,9 @@ the C ABI and the binary format.
 
 ## Unreleased
 
-First beta release, to be 0.1.0.
+## 0.1.0 – 2026-12-21
+
+First beta release.
 
 - Profiles: import of RDFS and PROF files, cached; the profile model (profiles and their resources, classes,
   properties, enumerations, multiplicities per profile) in Rust, Python, Java and C.
@@ -23,5 +25,9 @@ First beta release, to be 0.1.0.
 - A binary format for caching whole datasets.
 - Typed classes generated for any profile set (`cimhare codegen`), in Python and Java; packages for CGMES
   2.4.15, CGMES 3.0 and NC 2.5.
+- Object identity: `rdf:ID`, `rdf:about` and `urn:uuid:` spellings of one object merged; `mrid()` gives the
+  mRID in CGMES 2.4.15 and 3.0 alike.
 - Python, Java (25+) and C interfaces, and the program `cimhare` (`inspect`, `roundtrip`, `profiles`,
-  `codegen`).
+  `codegen`); docstrings and type hints throughout the Python packages.
+- Builds for Linux (x86_64, aarch64), Windows (x86_64) and macOS (Apple silicon): Python wheels (abi3,
+  3.11+), Java jars with the native library inside, and C archives; each with its third-party licences.

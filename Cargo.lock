@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "cimhare"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -252,14 +252,14 @@ dependencies = [
 
 [[package]]
 name = "cimhare-capi"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "cimhare",
 ]
 
 [[package]]
 name = "cimhare-cli"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "cimhare",
  "cimhare-codegen",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "cimhare-codegen"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "cimhare",
  "thiserror",
@@ -278,7 +278,7 @@ dependencies = [
 
 [[package]]
 name = "cimhare-io"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "cimhare-meta",
  "cimhare-store",
@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "cimhare-meta"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "oxrdf",
  "oxrdfxml",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "cimhare-python"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -317,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "cimhare-store"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
