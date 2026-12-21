@@ -123,18 +123,27 @@ nightly workflow fuzzes each target for five minutes.
 - `ci.yml`, on every push and pull request: formatting, clippy, docs, MSRV, and on Linux x86_64 and aarch64,
   Windows x86_64 and macOS arm64 the Rust, C, Python and Java tests and the typed packages.
 - `nightly.yml`: the slow tests and fuzzing.
-- `release.yml`, on a tag `v*`: see below.
+- `prerelease.yml`, by hand (from `init` for now): a development build, see below.
+- `release.yml`, on a tag `vX.Y.Z`: see below.
 
 ## Releasing
 
 Between releases the versions are development versions: `X.Y.Z-dev` in `Cargo.toml` (the Python package
 gets it as `X.Y.Z.dev0`), `X.Y.Z-SNAPSHOT` in the Maven poms, and `X.Y.Z.dev0` in the typed Python packages.
 
-1. Set the release version `X.Y.Z` in `Cargo.toml` (workspace), `bindings/java/**/pom.xml`, and
-   `bindings/python/packages/*/pyproject.toml` (also their dependency on `cimhare`).
+`scripts/set-version.py` sets all of them at once.
+
+Development builds: run the Pre-release workflow by hand. It publishes the Python packages to TestPyPI as
+`X.Y.Z.devN`, `N` being the run number (environments `testpypi-<project>`), and the Java jars to the Maven
+Central snapshots as `X.Y.Z-SNAPSHOT` (environment `central`). It refuses to run unless the files hold a
+development version.
+
+A release:
+
+1. `scripts/set-version.py X.Y.Z`.
 2. Move the changelog's entries under the new version.
-3. Commit, tag `vX.Y.Z` and push the tag.
-4. Set the next development versions (`X.Y.(Z+1)-dev`, `-SNAPSHOT`, `.dev0`).
+3. Commit, tag `vX.Y.Z` and push the tag. The workflow checks that the tag is the version in the files.
+4. `scripts/set-version.py X.Y.(Z+1)-dev` and commit.
 
 The release workflow then builds:
 

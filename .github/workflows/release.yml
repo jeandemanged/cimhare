@@ -3,22 +3,31 @@
 
 name: Release
 
-# On a tag v*: the C library and the program for each platform (GitHub release), the Python wheels (PyPI),
-# and the Java jars (Maven Central). Publishing needs:
+# On a tag vX.Y.Z, which must be the version in the files (scripts/set-version.py X.Y.Z): the C library
+# and the program for each platform (GitHub release), the Python wheels (PyPI), and the Java jars
+# (Maven Central). Publishing needs:
 #   - PyPI: trusted publishing for this repository and workflow, one environment per project:
 #     pypi-cimhare, pypi-cimhare-cgmes24, pypi-cimhare-cgmes3, pypi-cimhare-nc25;
 #   - Maven Central: the secrets CENTRAL_USERNAME and CENTRAL_PASSWORD (a Central Portal token) and
 #     GPG_PRIVATE_KEY and GPG_PASSPHRASE, in the environment `central`.
-# Only on a tag: there is no manual run, so nothing is published by mistake (prerelease.yml is the trial).
+# Only on a tag: there is no manual run, so nothing is published by mistake (prerelease.yml publishes the development builds).
 on:
   push:
-    tags: ["v*"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is the version in the files
+        run: python3 scripts/set-version.py --check "${GITHUB_REF_NAME#v}"
+
   build:
+    needs: check
     uses: ./.github/workflows/build.yml
 
   pypi:

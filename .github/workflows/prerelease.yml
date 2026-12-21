@@ -3,10 +3,15 @@
 
 name: Pre-release
 
-# A trial of the release, by hand and from the branch init only: everything release.yml builds, kept as
-# artifacts of the run (the Python wheels and the C archives, to download from the run's page), and the
-# Java jars published as snapshots to this repository's GitHub Packages. Nothing goes to PyPI or Maven
-# Central.
+# A development build, by hand, from the branch init only for now:
+#   - the Python packages to TestPyPI, as X.Y.Z.devN where N is the run number;
+#   - the Java jars to the Maven Central snapshots, as X.Y.Z-SNAPSHOT;
+#   - the C archives as artifacts of the run.
+# The version in the files must be a development one (X.Y.Z-dev); release.yml publishes releases.
+# Publishing needs:
+#   - TestPyPI: trusted publishing for this repository and workflow, one environment per project:
+#     testpypi-cimhare, testpypi-cimhare-cgmes24, testpypi-cimhare-cgmes3, testpypi-cimhare-nc25;
+#   - Maven Central: the environment `central` (see release.yml), and snapshots enabled for the namespace.
 on:
   workflow_dispatch:
 
@@ -14,7 +19,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  branch:
+  check:
     runs-on: ubuntu-latest
     steps:
       - name: Only from init
@@ -22,17 +27,53 @@ jobs:
         run: |
           echo "::error::the pre-release runs from the branch init only, not ${GITHUB_REF_NAME}"
           exit 1
+      - uses: actions/checkout@v7
+      - name: A development version
+        run: |
+          v=$(python3 scripts/set-version.py --current)
+          case "$v" in
+            *-dev) python3 scripts/set-version.py --check "$v" ;;
+            *) echo "::error::the version is $v, not a development version X.Y.Z-dev"; exit 1 ;;
+          esac
 
   build:
-    needs: branch
+    needs: check
     uses: ./.github/workflows/build.yml
+    with:
+      dev-number: ${{ github.run_number }}
+
+  testpypi:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [cimhare, cimhare-cgmes24, cimhare-cgmes3, cimhare-nc25]
+    runs-on: ubuntu-latest
+    environment: testpypi-${{ matrix.project }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheels-*
+          merge-multiple: true
+          path: all
+      - name: The files of ${{ matrix.project }}
+        run: |
+          mkdir dist
+          name=$(echo "${{ matrix.project }}" | tr - _)
+          mv all/"$name"-* dist/
+          ls dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          # a re-run of the same run has the same version
+          skip-existing: true
 
   maven:
     needs: build
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+    environment: central
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -48,9 +89,13 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
-          server-id: github
-      - name: Test and publish to GitHub Packages
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+      - name: Test and publish the snapshot
         working-directory: bindings/java
-        run: mvn -B -Pgithub deploy
+        # snapshots need no signature
+        run: mvn -B -Prelease -Dgpg.skip deploy
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
