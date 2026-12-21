@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/jeandemanged/cimhare/main/assets/brand/logo/cimhare-logo.png" alt="cimhare" width="240"></p>
+
 # cimhare-nc25
 
 Typed classes of [cimhare](https://github.com/jeandemanged/cimhare) for the ENTSO-E NC 2.5 profiles. The

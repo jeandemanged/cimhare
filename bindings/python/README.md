@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/jeandemanged/cimhare/main/assets/brand/logo/cimhare-logo.png" alt="cimhare" width="240"></p>
+
 # cimhare for Python
 
 Read, edit and write IEC CIM models: CGMES, NC and any other profile with RDFS files.
