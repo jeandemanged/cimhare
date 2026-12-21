@@ -1,5 +1,21 @@
 <p align="center"><img src="assets/brand/logo/cimhare-logo.svg" alt="cimhare" width="240"></p>
 
+<p align="center">
+  <a href="https://github.com/jeandemanged/cimhare/actions/workflows/ci.yml"><img src="https://github.com/jeandemanged/cimhare/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/jeandemanged/cimhare/releases"><img src="https://img.shields.io/github/v/release/jeandemanged/cimhare?sort=semver&amp;color=EA6B1F" alt="Release"></a>
+  <a href="https://pypi.org/project/cimhare/"><img src="https://img.shields.io/pypi/v/cimhare?color=17364F&amp;label=PyPI" alt="PyPI"></a>
+  <a href="https://central.sonatype.com/artifact/io.github.jeandemanged/cimhare"><img src="https://img.shields.io/maven-central/v/io.github.jeandemanged/cimhare?color=17364F&amp;label=Maven%20Central" alt="Maven Central"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Licence: Apache-2.0"></a>
+</p>
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-1.88%2B-17364F?logo=rust" alt="Rust 1.88+">
+  <img src="https://img.shields.io/badge/Python-3.11%2B-17364F?logo=python&amp;logoColor=white" alt="Python 3.11+">
+  <img src="https://img.shields.io/badge/Java-25%2B-17364F?logo=openjdk&amp;logoColor=white" alt="Java 25+">
+  <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-EA6B1F" alt="Linux, Windows, macOS">
+  <img src="https://img.shields.io/badge/CGMES-2.4.15%20%7C%203.0-EA6B1F" alt="CGMES 2.4.15 and 3.0">
+  <img src="https://img.shields.io/badge/NC-2.5-EA6B1F" alt="NC 2.5">
+</p>
+
 Read, edit and write IEC CIM models: CGMES 2.4.15 and 3.0, the ENTSO-E Network Codes profiles (NC), and any
 other profile published as RDFS. One engine written in Rust, with Python, Java and C interfaces.
 
