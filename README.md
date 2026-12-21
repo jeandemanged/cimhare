@@ -55,12 +55,73 @@ other profile published as RDFS. One engine written in Rust, with Python, Java a
 
 | Language | Core | Typed classes |
 | --- | --- | --- |
-| Python 3.11+ | `pip install cimhare` | `pip install cimhare-cgmes24`, `cimhare-cgmes3`, `cimhare-nc25` |
+| Python 3.11+ | `cimhare` | `cimhare-cgmes24`, `cimhare-cgmes3`, `cimhare-nc25` |
 | Java 25+ | `io.github.jeandemanged:cimhare` | `io.github.jeandemanged:cimhare-cgmes24`, `-cgmes3`, `-nc25` |
 | C, command line | archives of the [GitHub releases](https://github.com/jeandemanged/cimhare/releases) | |
 
-Python wheels and the Java jar include the compiled library for Linux (x86_64, aarch64), Windows (x86_64)
-and macOS (Apple silicon).
+The Python wheels and the Java jar include the compiled library for Linux (x86_64, aarch64), Windows
+(x86_64) and macOS (Apple silicon). A typed package brings the core with it.
+
+### Stable releases
+
+Releases (`X.Y.Z`) are on PyPI and Maven Central, with nothing to configure.
+
+```sh
+pip install cimhare-cgmes3            # or cimhare alone, for the core
+pip install "cimhare[arrow]"          # with pyarrow, for the Arrow export
+```
+
+```xml
+<dependency>
+  <groupId>io.github.jeandemanged</groupId>
+  <artifactId>cimhare-cgmes3</artifactId>
+  <version>X.Y.Z</version>
+</dependency>
+```
+
+### Development builds
+
+Development builds of the next version are published from time to time, to try changes before a release.
+They can change or break at any time.
+
+**Python**, on TestPyPI, as `X.Y.Z.devN`. The other dependencies (numpy, pyarrow) come from PyPI. The
+`.dev0` in the version asks for development builds of cimhare only, so they are not taken for the
+dependencies too (as `--pre` would):
+
+```sh
+pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ "cimhare-cgmes3>=0.0.0.dev0"
+```
+
+With uv:
+
+```sh
+uv pip install --index https://test.pypi.org/simple/ --index-strategy unsafe-best-match "cimhare-cgmes3>=0.0.0.dev0"
+```
+
+Give a version instead to pin one build: `"cimhare-cgmes3==0.1.0.dev4"`.
+
+**Java**, on the Maven Central snapshots, as `X.Y.Z-SNAPSHOT`. Add the repository to the project's
+`pom.xml`, or to a profile of `~/.m2/settings.xml` for every project:
+
+```xml
+<repositories>
+  <repository>
+    <id>central-snapshots</id>
+    <url>https://central.sonatype.com/repository/maven-snapshots/</url>
+    <releases><enabled>false</enabled></releases>
+    <snapshots><enabled>true</enabled></snapshots>
+  </repository>
+</repositories>
+
+<dependency>
+  <groupId>io.github.jeandemanged</groupId>
+  <artifactId>cimhare-cgmes3</artifactId>
+  <version>X.Y.Z-SNAPSHOT</version>
+</dependency>
+```
+
+Gradle: `maven { url = uri("https://central.sonatype.com/repository/maven-snapshots/") }` in `repositories`.
+Snapshots are kept about 90 days.
 
 ## Python
 
