@@ -7,14 +7,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cimhare-cgmes3"
-version = "0.1.0"
+version = "0.2.0.dev0"
 description = "Typed classes of cimhare for CGMES 3.0, generated from the ENTSO-E profiles, which come with them"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 authors = [{ name = "Damien Jeandemange", email = "damien.jeandemange@gmail.com" }]
 license-files = ["LICENSE", "NOTICE", "NOTICE-ENTSOE"]
-dependencies = ["cimhare==0.1.0"]
+dependencies = ["cimhare==0.2.0.dev0"]
 
 [project.urls]
 Homepage = "https://github.com/jeandemanged/cimhare"
