@@ -26,6 +26,8 @@ jobs:
     # one environment per project: PyPI takes a pending trusted publisher only once per
     # repository, workflow and environment
     strategy:
+      # each project on its own: one that PyPI refuses does not stop the others, and its job can be run again
+      fail-fast: false
       matrix:
         project: [cimhare, cimhare-cgmes24, cimhare-cgmes3, cimhare-nc25]
     runs-on: ubuntu-latest
