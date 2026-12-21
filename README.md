@@ -1,9 +1,4 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo/cimhare-logo-white.svg">
-    <img src="assets/brand/logo/cimhare-logo.svg" alt="cimhare" width="240">
-  </picture>
-</h1>
+<p align="center"><img src="assets/brand/logo/cimhare-logo.svg" alt="cimhare" width="240"></p>
 
 Read, edit and write IEC CIM models: CGMES 2.4.15 and 3.0, the ENTSO-E Network Codes profiles (NC), and any
 other profile published as RDFS. One engine written in Rust, with Python, Java and C interfaces.
