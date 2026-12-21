@@ -2,7 +2,8 @@
 <!-- SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com> -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd"
+         child.project.url.inherit.append.path="false">
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.jeandemanged</groupId>
   <artifactId>cimhare-parent</artifactId>
@@ -25,9 +26,12 @@
       <url>https://github.com/jeandemanged</url>
     </developer>
   </developers>
-  <scm>
+  <!-- the modules keep these as they are, without their artifactId appended -->
+  <scm child.scm.connection.inherit.append.path="false" child.scm.developerConnection.inherit.append.path="false"
+       child.scm.url.inherit.append.path="false">
     <url>https://github.com/jeandemanged/cimhare</url>
     <connection>scm:git:https://github.com/jeandemanged/cimhare.git</connection>
+    <developerConnection>scm:git:git@github.com:jeandemanged/cimhare.git</developerConnection>
   </scm>
 
   <modules>
