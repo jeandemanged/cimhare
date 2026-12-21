@@ -114,7 +114,7 @@ pub fn follow(
                 return Err(NameError::WrongKind {
                     name: name.into(),
                     expected: "an association",
-                })
+                });
             }
         }
     }
@@ -236,7 +236,7 @@ impl Path {
                     }
                     PropertyId::Attribute(a) => kinds.push(match set.attribute(*a).datatype() {
                         Datatype::Compound(_) if rest.is_none() => {
-                            return Err(wrong("a single value; add one of its parts to the path"))
+                            return Err(wrong("a single value; add one of its parts to the path"));
                         }
                         Datatype::Compound(c) => {
                             classes.push(c);
@@ -292,7 +292,7 @@ impl Path {
         };
         /// Collects the matching values, and a filler for the others.
         macro_rules! collect {
-            ($missing:expr, $($pattern:pat => $value:expr),+) => {{
+            ($missing:expr_2021, $($pattern:pat => $value:expr_2021),+) => {{
                 let mut out = Vec::with_capacity(n);
                 each(&mut |v| {
                     let (value, fits) = match v {

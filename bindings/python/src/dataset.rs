@@ -4,8 +4,8 @@
 
 use crate::errors;
 use crate::journal::{Changes, Checkpoint, Commit, Subscription};
-use crate::object::{apply, changes_for, links, model_error, object_id, Object, Objects};
-use crate::profiles::{class_id, Profile, ProfileSet, Property};
+use crate::object::{Object, Objects, apply, changes_for, links, model_error, object_id};
+use crate::profiles::{Profile, ProfileSet, Property, class_id};
 use crate::shared::{Data, Shared};
 use cimhare::binding::{Change, Model, Notice};
 use cimhare::io::{self, Input, Mode, ReadOptions};
@@ -484,7 +484,7 @@ impl Dataset {
                 _ => {
                     return Err(PyValueError::new_err(
                         "format is cimxml, turtle, trig or binary",
-                    ))
+                    ));
                 }
             },
             style: match canonical {

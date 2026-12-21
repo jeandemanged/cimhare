@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cimhare inspect`
 
-use crate::show::{self, count, number, SHOWN};
+use crate::show::{self, SHOWN, count, number};
 use crate::{Common, Failure, Outcome};
 use cimhare::columns::{self, Column, Values};
 use cimhare::io::{self, Header, Input, Loaded};
@@ -10,7 +10,7 @@ use cimhare::meta::{ClassId, PropertyId};
 use cimhare::names;
 use cimhare::store::{Dataset, ObjectId};
 use clap::Args;
-use serde_json::{json, Map, Value as Json};
+use serde_json::{Map, Value as Json, json};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;

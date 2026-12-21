@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
-use crate::core::{parse, Cell, Core, Stmt, Tab};
-use crate::dataset::{each_reference, InstanceData};
+use crate::core::{Cell, Core, Stmt, Tab, parse};
+use crate::dataset::{InstanceData, each_reference};
 use crate::{Dataset, InstanceId, InstanceInfo, Journal, Object, ObjectId, StatementValue};
 use cimhare_meta::{AttrId, Class, ClassId, Datatype, EndId, ProfileSet, PropertyId};
 use std::collections::{HashMap, HashSet};
@@ -376,16 +376,16 @@ fn problems(ds: &Dataset, first_new: u32) -> Vec<Problem> {
                 instance,
                 message,
             };
-            if let (Some(c), Some(best)) = (f.class(), best) {
-                if !best.is_a(c.id()) {
-                    let m = format!(
-                        "{} is a {} here, but a {} elsewhere",
-                        object(o).iri(),
-                        c.iri(),
-                        best.iri()
-                    );
-                    found.push(problem(ProblemKind::ClassMismatch, m));
-                }
+            if let (Some(c), Some(best)) = (f.class(), best)
+                && !best.is_a(c.id())
+            {
+                let m = format!(
+                    "{} is a {} here, but a {} elsewhere",
+                    object(o).iri(),
+                    c.iri(),
+                    best.iri()
+                );
+                found.push(problem(ProblemKind::ClassMismatch, m));
             }
             if f.spelling() == Spelling::Id && ids.insert(instance) && ids.len() > 1 {
                 let m = format!(

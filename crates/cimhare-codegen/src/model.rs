@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What every language needs from a profile set, with names already chosen for one language.
 
-use crate::names::{camel, plural, safe, snake, upper_first, Lang, Style};
 use crate::Error;
+use crate::names::{Lang, Style, camel, plural, safe, snake, upper_first};
 use cimhare::meta::{ClassId, Datatype, EnumId, Primitive, ProfileSet, PropertyId};
 use cimhare::names;
 use std::collections::{HashMap, HashSet};
@@ -338,13 +338,13 @@ impl Model {
             for (name, iri) in own {
                 let helpers = Style(self.lang).helpers(name);
                 for n in std::iter::once(name.clone()).chain(helpers) {
-                    if let Some(other) = names.insert(n.clone(), iri.clone()) {
-                        if other != *iri {
-                            return Err(Error::Collision(format!(
-                                "{}: {n} is for {other} and {iri}",
-                                c.iri
-                            )));
-                        }
+                    if let Some(other) = names.insert(n.clone(), iri.clone())
+                        && other != *iri
+                    {
+                        return Err(Error::Collision(format!(
+                            "{}: {n} is for {other} and {iri}",
+                            c.iri
+                        )));
                     }
                 }
             }

@@ -11,7 +11,7 @@ use cimhare::store::{Dataset, InstanceId, ObjectId, Value};
 use std::cell::RefCell;
 use std::error::Error;
 use std::mem::MaybeUninit;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Stands for no class, instance or object.
 pub(crate) const NO_ID: u32 = u32::MAX;

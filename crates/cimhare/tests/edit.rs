@@ -3,7 +3,7 @@
 //! Edits of published models survive writing and reading. Skipped if not fetched.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use cimhare::io::{add_model, read, write_instance, Input, NewModel, ReadOptions, WriteOptions};
+use cimhare::io::{Input, NewModel, ReadOptions, WriteOptions, add_model, read, write_instance};
 use cimhare::meta::*;
 use cimhare::names;
 use cimhare::store::*;
@@ -355,7 +355,7 @@ fn ssh_without_eq() {
 /// Write only SSH, or only SV, of an edited model; the headers follow.
 #[test]
 fn write_by_profile() {
-    use cimhare::io::{plan, write_dir, Check, Header, Headers};
+    use cimhare::io::{Check, Header, Headers, plan, write_dir};
     let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ENTSOE"));
     let base = root.join("conformity/3.0/casv3/CGMES_ConformityAssessmentScheme_TestConfigurations_v3-0-3/v3.0/MicroGrid/MicroGid-BaseCase");
     let be = base.join("MicroGrid-BE-MAS");

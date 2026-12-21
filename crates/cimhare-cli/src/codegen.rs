@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cimhare codegen`
 
-use crate::{split, Common, Failure, Outcome};
-use cimhare_codegen::{java, python, Lang, Model};
+use crate::{Common, Failure, Outcome, split};
+use cimhare_codegen::{Lang, Model, java, python};
 use clap::Args;
 use std::io::Write;
 use std::path::{Path, PathBuf};

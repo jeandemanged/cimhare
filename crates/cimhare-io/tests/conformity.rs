@@ -248,7 +248,9 @@ fn check(dirs: Vec<PathBuf>, keep: &dyn Fn(&str) -> bool) {
             e.0 += w.count;
         }
     }
-    println!("{files} files, {triples} triples, {differences} inputs with difference models, {changed} files with repaired identifiers; warnings {kinds:#?}");
+    println!(
+        "{files} files, {triples} triples, {differences} inputs with difference models, {changed} files with repaired identifiers; warnings {kinds:#?}"
+    );
     assert!(files > 0);
 }
 

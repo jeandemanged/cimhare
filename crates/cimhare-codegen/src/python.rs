@@ -92,7 +92,10 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
             "    __slots__ = ()\n    IRI: ClassVar[str] = {}\n    \"\"\"IRI of the class.\"\"\"",
             quote(&c.iri)
         );
-        let _ = writeln!(w, "\n    @classmethod\n    def info(cls, profiles: cimhare.ProfileSet | None = None) -> cimhare.ClassInfo:\n        \"\"\"This class in the profiles of the package, or in `profiles`.\"\"\"\n        return (profiles or profile_set()).class_info(cls.IRI)\n");
+        let _ = writeln!(
+            w,
+            "\n    @classmethod\n    def info(cls, profiles: cimhare.ProfileSet | None = None) -> cimhare.ClassInfo:\n        \"\"\"This class in the profiles of the package, or in `profiles`.\"\"\"\n        return (profiles or profile_set()).class_info(cls.IRI)\n"
+        );
         for (n, iri) in c
             .attrs
             .iter()
@@ -194,7 +197,10 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
     }
     // the dataset
     let _ = writeln!(w, "\n\nclass Dataset(cimhare.Dataset):");
-    let _ = writeln!(w, "    \"\"\"A dataset with typed access by class. Read it with `read`, or `wrap` one.\"\"\"\n");
+    let _ = writeln!(
+        w,
+        "    \"\"\"A dataset with typed access by class. Read it with `read`, or `wrap` one.\"\"\"\n"
+    );
     for c in &model.classes {
         let (n, p, s) = (&c.name, &c.plural, &c.singular);
         let _ = writeln!(

@@ -216,9 +216,10 @@ fn columns() {
         b"last"
     );
     assert_eq!(indices.len(), n);
-    assert!(t
-        .column(PropertyId::Attribute(attr(&p, "Thing.color")))
-        .is_none());
+    assert!(
+        t.column(PropertyId::Attribute(attr(&p, "Thing.color")))
+            .is_none()
+    );
     assert_eq!(t.fragment(1).object().iri(), "_l1");
 }
 

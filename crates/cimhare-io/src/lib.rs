@@ -30,11 +30,11 @@ mod write;
 mod xml_write;
 
 pub use format::Format;
-pub use header::{add_model, peek, set_header_field, Header, HeaderField, NewModel};
+pub use header::{Header, HeaderField, NewModel, add_model, peek, set_header_field};
 pub use read::{
-    read, read_more, Input, Loaded, Mode, ReadError, ReadOptions, Warning, WarningKind,
+    Input, Loaded, Mode, ReadError, ReadOptions, Warning, WarningKind, read, read_more,
 };
 pub use write::{
-    plan, write_dir, write_file, write_instance, write_zip, Check, Headers, Missing, Style,
-    WriteError, WriteOptions, WriteReport, Written,
+    Check, Headers, Missing, Style, WriteError, WriteOptions, WriteReport, Written, plan,
+    write_dir, write_file, write_instance, write_zip,
 };

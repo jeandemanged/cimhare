@@ -9,10 +9,10 @@ use cimhare::binding::NewValue;
 use cimhare::meta::{AttrId, ClassId, EndId, ProfileSet};
 use cimhare::names::{self, NameError};
 use cimhare::store::{self, ObjectId, StatementValue, Value};
+use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyOverflowError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString};
-use pyo3::IntoPyObjectExt;
 
 /// A copy of something in a dataset, made while the dataset is locked.
 #[derive(Clone)]
@@ -285,7 +285,7 @@ pub(crate) fn new_value(v: &Bound<'_, PyAny>) -> PyResult<NewValue> {
     match v.extract::<i64>() {
         Ok(x) => return Ok(NewValue::Integer(x)),
         Err(e) if v.is_instance_of::<PyInt>() && e.is_instance_of::<PyOverflowError>(v.py()) => {
-            return Err(e)
+            return Err(e);
         }
         Err(_) => {}
     }

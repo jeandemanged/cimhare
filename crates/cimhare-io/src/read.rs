@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::fill::{Fill, Head, Id};
 use crate::input::{self, Source};
-use crate::{cimxml, ttl, Format};
+use crate::{Format, cimxml, ttl};
 use cimhare_meta::{ProfileSet, Registry, SourceLocation};
 use cimhare_store::{BinaryError, Dataset, InstanceBuilder, InstanceId, Loader, Problem};
 use std::fmt;
@@ -171,9 +171,11 @@ fn read_whole(
 ) -> Result<Dataset, ReadError> {
     let bytes = source.bytes()?;
     let sets: Vec<&Arc<ProfileSet>> = match &options.profile_set {
-        Some(n) => vec![registry
-            .get(n)
-            .ok_or_else(|| ReadError::UnknownProfileSet(n.clone()))?],
+        Some(n) => vec![
+            registry
+                .get(n)
+                .ok_or_else(|| ReadError::UnknownProfileSet(n.clone()))?,
+        ],
         None => registry.profile_sets().collect(),
     };
     let mut last = BinaryError::Profiles("any profile set loaded".into());

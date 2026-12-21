@@ -234,9 +234,16 @@ fn compounds_and_repairs() {
         w[start..w.len() - 11].to_owned()
     };
     let line = |inner: &str| format!("  <c:Line rdf:ID=\"_1\">\n{inner}  </c:Line>\n");
-    let typed = line("    <c:Line.address>\n      <c:Address>\n        <c:Thing.name>n</c:Thing.name>\n      </c:Address>\n    </c:Line.address>\n");
+    let typed = line(
+        "    <c:Line.address>\n      <c:Address>\n        <c:Thing.name>n</c:Thing.name>\n      </c:Address>\n    </c:Line.address>\n",
+    );
     assert_eq!(get(&typed), typed);
-    assert_eq!(get(&line("<c:Line.address rdf:parseType=\"Resource\"><c:Thing.name>n</c:Thing.name></c:Line.address>")), typed);
+    assert_eq!(
+        get(&line(
+            "<c:Line.address rdf:parseType=\"Resource\"><c:Thing.name>n</c:Thing.name></c:Line.address>"
+        )),
+        typed
+    );
     // another class than declared, and a nested value where text belongs
     let odd = typed.replace("c:Address>", "x:Place>");
     assert_eq!(get(&odd), odd);

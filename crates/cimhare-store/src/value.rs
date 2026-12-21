@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
-use crate::core::{of_row, Cell, Stmt, StmtValue, Tab};
+use crate::core::{Cell, Stmt, StmtValue, Tab, of_row};
 use crate::{Dataset, ObjectId};
 use cimhare_meta::{AttrId, ClassId, EndId, LiteralId, PropertyId};
 use std::fmt;

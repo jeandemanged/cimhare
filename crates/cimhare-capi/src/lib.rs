@@ -28,7 +28,7 @@ use support::*;
 pub const CIMHARE_ABI_VERSION: u32 = 0;
 
 /// Version of the library in use.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn cimhare_abi_version() -> u32 {
     CIMHARE_ABI_VERSION
 }
@@ -102,7 +102,7 @@ pub struct cimhare_table {
 }
 
 /// Why the last call on this thread failed. Does not count as a call itself.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn cimhare_last_error() -> cimhare_str {
     let found = LAST_ERROR.try_with(|e| cimhare_str::of(&e.borrow()));
     found.unwrap_or(cimhare_str::NONE)
@@ -115,7 +115,7 @@ pub extern "C" fn cimhare_last_error() -> cimhare_str {
 ///
 /// With `cache`, the result is kept in the cache directory of the user, keyed by the content of the
 /// files and the version of cimhare.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_profiles_load(
     name: cimhare_str,
     paths: *const cimhare_str,
@@ -142,13 +142,13 @@ pub unsafe extern "C" fn cimhare_profiles_load(
     })
 }
 /// Frees the handle. Datasets that use the profiles stay valid.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_profiles_free(profiles: *mut cimhare_profiles) {
     // SAFETY: the caller follows the rules at the top of the header
     unsafe { free(profiles) }
 }
 /// Finds a class by local name, or by IRI if several have the same local name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_class(
     profiles: *const cimhare_profiles,
     name: cimhare_str,
@@ -163,7 +163,7 @@ pub unsafe extern "C" fn cimhare_class(
 }
 /// Finds a property of a class, also an inherited one, by short name (`r`), qualified name
 /// (`ACLineSegment.r`) or IRI.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_property(
     profiles: *const cimhare_profiles,
     class_id: u32,
@@ -261,14 +261,14 @@ pub struct cimhare_property_info {
     pub stereotypes: cimhare_strs,
 }
 /// Number of classes. Their ids are `0` to the number minus 1.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_class_count(profiles: *const cimhare_profiles) -> u32 {
     // SAFETY: the caller follows the rules at the top of the header
     let found = unsafe { get(profiles) };
     found.map_or(0, |p| p.set.classes().len() as u32)
 }
 /// Describes a class.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_class_describe(
     profiles: *const cimhare_profiles,
     class_id: u32,
@@ -301,7 +301,7 @@ pub unsafe extern "C" fn cimhare_class_describe(
     })
 }
 /// Describes a property.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_property_describe(
     profiles: *const cimhare_profiles,
     property: u32,
@@ -382,7 +382,7 @@ pub struct cimhare_read_options {
 }
 /// Reads files, zips and directories into one dataset. If several profile sets are given, the headers
 /// decide which one is used. `options` can be NULL.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_read(
     profiles: *const *const cimhare_profiles,
     profiles_count: usize,
@@ -412,7 +412,7 @@ pub unsafe extern "C" fn cimhare_read(
     })
 }
 /// Adds files to a dataset. If it fails, the dataset is unchanged.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_dataset_add(
     dataset: *mut cimhare_dataset,
     paths: *const cimhare_str,
@@ -432,13 +432,13 @@ pub unsafe extern "C" fn cimhare_dataset_add(
     })
 }
 /// Frees a dataset.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_dataset_free(dataset: *mut cimhare_dataset) {
     // SAFETY: the caller follows the rules at the top of the header
     unsafe { free(dataset) }
 }
 /// The profiles of a dataset, as a new handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_dataset_profiles(
     dataset: *const cimhare_dataset,
     out: *mut *mut cimhare_profiles,
@@ -467,7 +467,7 @@ pub struct cimhare_warning {
     pub line: u32,
 }
 /// Number of warnings.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_warning_count(dataset: *const cimhare_dataset) -> usize {
     // SAFETY: the caller follows the rules at the top of the header
     let found = unsafe { get(dataset) };
@@ -475,7 +475,7 @@ pub unsafe extern "C" fn cimhare_warning_count(dataset: *const cimhare_dataset) 
     found.map_or(0, count)
 }
 /// One warning.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_warning_get(
     dataset: *const cimhare_dataset,
     index: usize,
@@ -498,7 +498,7 @@ pub unsafe extern "C" fn cimhare_warning_get(
 }
 /// Writes one file per instance into a directory, or into a zip if `path` ends in `.zip`. Existing
 /// files are never overwritten. `canonical` gives the same bytes for the same content.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_write(
     dataset: *const cimhare_dataset,
     path: cimhare_str,
@@ -605,7 +605,7 @@ pub struct cimhare_write_report {
 /// Writes one Arrow IPC file per class with objects into a directory, made if needed:
 /// `ACLineSegment.arrow`, … with one row per object, for analysis; it cannot be read back. Existing
 /// files are not overwritten. `files`, if not NULL, gets the paths written, sorted.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_write_arrow(
     dataset: *const cimhare_dataset,
     path: cimhare_str,
@@ -627,7 +627,7 @@ pub unsafe extern "C" fn cimhare_write_arrow(
 /// Writes as `cimhare_write`, choosing files and headers, and checking references. `options` and
 /// `report` can be NULL. With `CIMHARE_CHECK_FAIL` and references missing, nothing is written, the status
 /// is `CIMHARE_STATUS_ERROR_FORMAT`, and the report has them.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_write_files(
     dataset: *const cimhare_dataset,
     path: cimhare_str,
@@ -750,7 +750,7 @@ pub enum cimhare_header_field {
 }
 /// Replaces a field of the header of a file; no value removes it. A text field takes at most one. The
 /// file then counts as changed, and gets a new header when written.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_header(
     edit: *mut cimhare_edit,
     instance: u32,
@@ -780,7 +780,7 @@ pub unsafe extern "C" fn cimhare_edit_header(
     })
 }
 /// Number of instances (files). Their ids are `0` to the number minus 1, in load order.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_instance_count(dataset: *const cimhare_dataset) -> u32 {
     // SAFETY: the caller follows the rules at the top of the header
     let found = unsafe { get(dataset) };
@@ -788,7 +788,7 @@ pub unsafe extern "C" fn cimhare_instance_count(dataset: *const cimhare_dataset)
     found.map_or(0, count) as u32
 }
 /// Name of an instance: the path of its file.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_instance_name(
     dataset: *const cimhare_dataset,
     instance: u32,
@@ -808,7 +808,7 @@ pub unsafe extern "C" fn cimhare_instance_name(
 // --- objects
 
 /// Finds an object. `_x`, `#_x` and `urn:uuid:x` name the same one.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_object_find(
     dataset: *const cimhare_dataset,
     iri: cimhare_str,
@@ -842,7 +842,7 @@ pub struct cimhare_object_info {
     pub mrid: cimhare_str,
 }
 /// Describes an object.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_object_describe(
     dataset: *const cimhare_dataset,
     object: u32,
@@ -864,7 +864,7 @@ pub unsafe extern "C" fn cimhare_object_describe(
     })
 }
 /// Objects of a class and its subclasses, in load order. `UINT32_MAX` gives all.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_objects(
     dataset: *const cimhare_dataset,
     class_id: u32,
@@ -909,7 +909,7 @@ pub struct cimhare_value {
 /// The value of an attribute, or the target of an association. If files disagree, the first in load
 /// order. No value is not an error, but gives the type `NONE`. An association that allows several targets
 /// is an error: use `cimhare_targets`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_get(
     dataset: *const cimhare_dataset,
     object: u32,
@@ -927,7 +927,7 @@ pub unsafe extern "C" fn cimhare_get(
                 PropertyId::End(e) if names::is_many(set, e) => {
                     return Err(argument(
                         "the association can have several targets: use cimhare_targets",
-                    ))
+                    ));
                 }
                 PropertyId::End(e) => {
                     if let Some(t) = o.target(e) {
@@ -947,7 +947,7 @@ pub unsafe extern "C" fn cimhare_get(
     })
 }
 /// All targets of an association, in either direction, each once.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_targets(
     dataset: *const cimhare_dataset,
     object: u32,
@@ -972,7 +972,7 @@ pub unsafe extern "C" fn cimhare_targets(
 
 /// Follows an association for many objects. There is one entry per link: `targets[i]` is a target of
 /// `objects[sources[i]]`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_follow(
     dataset: *const cimhare_dataset,
     objects: *const u32,
@@ -1005,7 +1005,7 @@ pub unsafe extern "C" fn cimhare_follow(
 ///
 /// A path is a property name, or associations and a property separated by `/`, such as
 /// `Region/Region/name`. It cannot go through an association that allows several targets.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_table_new(
     dataset: *const cimhare_dataset,
     objects: *const u32,
@@ -1036,7 +1036,7 @@ pub unsafe extern "C" fn cimhare_table_new(
     })
 }
 /// Frees a table and its arrays.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_table_free(table: *mut cimhare_table) {
     // SAFETY: the caller follows the rules at the top of the header
     unsafe { free(table) }
@@ -1068,7 +1068,7 @@ pub struct cimhare_column {
     pub invalid_count: usize,
 }
 /// One column, in the order of the paths.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_table_column(
     table: *const cimhare_table,
     index: usize,
@@ -1089,7 +1089,7 @@ pub unsafe extern "C" fn cimhare_table_column(
 // --- changes
 
 /// Starts a group of changes. The dataset changes at `cimhare_edit_commit`, not before.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_new(
     dataset: *mut cimhare_dataset,
     out: *mut *mut cimhare_edit,
@@ -1113,7 +1113,7 @@ pub unsafe extern "C" fn cimhare_edit_new(
 /// mandatory link that is removed is checked by `cimhare_edit_commit`. For a Float, an Integer is fine
 /// too; a literal can be given as `TEXT` or `ENUMERATION`. An association takes `OBJECT`; where it allows
 /// one target, it replaces the old one, and where it allows several, it is added.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_set(
     edit: *mut cimhare_edit,
     object: u32,
@@ -1165,7 +1165,7 @@ pub unsafe extern "C" fn cimhare_edit_set(
     })
 }
 /// Sets a Float attribute of many objects. NaN leaves the object as it is.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_set_numbers(
     edit: *mut cimhare_edit,
     objects: *const u32,
@@ -1210,7 +1210,7 @@ pub unsafe extern "C" fn cimhare_edit_set_numbers(
     })
 }
 /// Removes a link.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_unlink(
     edit: *mut cimhare_edit,
     object: u32,
@@ -1236,7 +1236,7 @@ pub unsafe extern "C" fn cimhare_edit_unlink(
 /// Creates an object of a class and gives its id, which can be used in this edit at once. Without `iri`
 /// (its `ptr` NULL) it gets a new `urn:uuid:`. `instance` says which file defines it; `UINT32_MAX`
 /// chooses the only one whose profile defines the class.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_create(
     edit: *mut cimhare_edit,
     class_id: u32,
@@ -1266,7 +1266,7 @@ pub unsafe extern "C" fn cimhare_edit_create(
 }
 /// Adds an object to a file without defining it (`rdf:about`), as SSH adds to what EQ defines, also when
 /// the file that defines it is not loaded. Gives its id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_describe(
     edit: *mut cimhare_edit,
     instance: u32,
@@ -1296,7 +1296,7 @@ pub unsafe extern "C" fn cimhare_edit_describe(
 /// Deletes objects from all files. References to them that are optional are removed. Objects that need
 /// them through a mandatory reference make `cimhare_edit_commit` fail, unless the edit changes or deletes
 /// them too, or `cascade` deletes them, and so on. See `cimhare_deletion` for a dry run.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_delete(
     edit: *mut cimhare_edit,
     objects: *const u32,
@@ -1312,7 +1312,7 @@ pub unsafe extern "C" fn cimhare_edit_delete(
 }
 /// What deleting objects would do, without changing anything: the objects that would be deleted (those
 /// given, then the cascade), and the objects that refuse it (none with `cascade`).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_deletion(
     dataset: *const cimhare_dataset,
     objects: *const u32,
@@ -1342,7 +1342,7 @@ pub unsafe extern "C" fn cimhare_deletion(
 /// Adds an empty file at once, for example an SSH file, with a header that names its profiles (by
 /// keyword, such as `SSH`) and the models it depends on, which do not have to be loaded. `scenario_time`
 /// can be empty. Gives the id of the instance.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_new_file(
     dataset: *mut cimhare_dataset,
     name: cimhare_str,
@@ -1392,7 +1392,7 @@ pub unsafe extern "C" fn cimhare_new_file(
     })
 }
 /// Applies all changes, or none if it fails, and frees the edit in both cases.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_commit(edit: *mut cimhare_edit) -> cimhare_status {
     call(|_| {
         if edit.is_null() {
@@ -1407,7 +1407,7 @@ pub unsafe extern "C" fn cimhare_edit_commit(edit: *mut cimhare_edit) -> cimhare
     })
 }
 /// Drops the changes. Not needed after `cimhare_edit_commit`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_free(edit: *mut cimhare_edit) {
     // SAFETY: the caller follows the rules at the top of the header
     unsafe { free(edit) }

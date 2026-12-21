@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
-use crate::header::{Field, Vocabulary, DCT};
+use crate::header::{DCT, Field, Vocabulary};
 use crate::read::parallel;
-use crate::{ttl_write, xml_write, Format};
+use crate::{Format, ttl_write, xml_write};
 use cimhare_meta::{EndId, ProfileId};
 use cimhare_store::{Dataset, InstanceId, ObjectId, Spelling, StatementValue};
 use std::collections::{HashMap, HashSet};
@@ -285,16 +285,15 @@ fn names(
         if !seen.insert(i) {
             continue;
         }
-        if let Some(p) = &options.profiles {
-            if !dataset
+        if let Some(p) = &options.profiles
+            && !dataset
                 .instance(i)
                 .info()
                 .profiles
                 .iter()
                 .any(|x| p.contains(x))
-            {
-                continue;
-            }
+        {
+            continue;
         }
         let name = file_name(&dataset.instance(i).info().name, i.index(), options.format);
         // many file systems do not distinguish case

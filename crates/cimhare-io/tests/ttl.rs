@@ -74,10 +74,11 @@ fn named_graphs_are_instances() {
     assert_eq!(pin.class().unwrap().iri(), format!("{NS}Pin"));
     assert_eq!(line.fragments().count(), 1);
     // the blank node is an object of its own, with a new identifier and a warning
-    assert!(l
-        .warnings
-        .iter()
-        .any(|w| w.kind == WarningKind::NoIdentifier));
+    assert!(
+        l.warnings
+            .iter()
+            .any(|w| w.kind == WarningKind::NoIdentifier)
+    );
     assert_eq!(ds.objects().count(), 4);
 }
 

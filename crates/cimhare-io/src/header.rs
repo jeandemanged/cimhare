@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::read::read_head;
 use crate::write::OwnedValue;
-use crate::{input, Input, ReadError};
+use crate::{Input, ReadError, input};
 use cimhare_meta::ProfileId;
 use cimhare_store::{
     EditError, Instance, InstanceId, InstanceInfo, Statement, StatementValue, Transaction,
@@ -173,11 +173,11 @@ impl<'d> Header<'d> {
         let mut period = None;
         for s in statements {
             let t = text(&s.value);
-            if s.predicate == temporal {
-                if let StatementValue::Nested(inner) = &s.value {
-                    let found = inner.iter().find(|i| i.predicate == start);
-                    period = period.or_else(|| found.and_then(|i| text(&i.value)));
-                }
+            if s.predicate == temporal
+                && let StatementValue::Nested(inner) = &s.value
+            {
+                let found = inner.iter().find(|i| i.predicate == start);
+                period = period.or_else(|| found.and_then(|i| text(&i.value)));
             }
             let single = match Vocabulary::field(s.predicate) {
                 Some(Field::Created) => &mut h.created,

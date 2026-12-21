@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use cimhare::columns::{self, Values};
-use cimhare::io::{read, Input, ReadOptions};
+use cimhare::io::{Input, ReadOptions, read};
 use cimhare::meta::*;
 use cimhare::names;
 use cimhare::store::*;

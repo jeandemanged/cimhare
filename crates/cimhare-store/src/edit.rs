@@ -334,14 +334,14 @@ impl<'d> Transaction<'d> {
                 return Err(EditError::WrongType {
                     attribute: a.iri().into(),
                     message: format!("expected {:?}, got {value:?}", a.datatype()),
-                })
+                });
             }
             (Datatype::Primitive(_), Value::Text(t)) => New::Text(t.into()),
             (Datatype::Primitive(p), _) => {
                 return Err(EditError::WrongType {
                     attribute: a.iri().into(),
                     message: format!("expected {p:?}, got {value:?}"),
-                })
+                });
             }
         })
     }
@@ -528,13 +528,14 @@ impl<'d> Transaction<'d> {
             });
         }
         let found = self.ds.object(iri);
-        if let Some(known) = found.and_then(|o| o.class()) {
-            if !known.is_a(class) && !c.is_a(known.id()) {
-                return Err(EditError::WrongClass {
-                    object: iri.into(),
-                    class: known.iri().into(),
-                });
-            }
+        if let Some(known) = found.and_then(|o| o.class())
+            && !known.is_a(class)
+            && !c.is_a(known.id())
+        {
+            return Err(EditError::WrongClass {
+                object: iri.into(),
+                class: known.iri().into(),
+            });
         }
         let here = |o: &Object<'_>| o.fragments().any(|f| f.instance().id() == instance);
         Ok(found.filter(here).map(|o| o.id()))
@@ -621,8 +622,8 @@ impl<'d> Transaction<'d> {
         let single = is_single(self.ds, link.end);
         let exists = {
             let from = self.ds.object_by_id(link.object);
-            let found = from.targets(link.end).any(|o| o.id() == link.target);
-            found
+
+            from.targets(link.end).any(|o| o.id() == link.target)
         };
         let places = match instance {
             Some(i) => self.place_in(i, link.object, property),

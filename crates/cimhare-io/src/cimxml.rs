@@ -6,10 +6,10 @@
 //! `quick-xml` accepts some documents that are not well-formed. Those that could lose or damage data
 //! are refused here: control characters, several roots, and text outside properties.
 
+use crate::ReadError;
 use crate::fill::{Fill, Head, Id, Name, Names, Node, NodeValue, Property, RDF};
 use crate::header::{DCAT, DM, MD};
 use crate::xml_write::is_name;
-use crate::ReadError;
 use cimhare_meta::SourceLocation;
 use cimhare_store::Spelling;
 use hashbrown::HashMap;
@@ -192,7 +192,7 @@ fn parse<T>(
             return Err(p.error(format!(
                 "not a CIM/XML file: the root element is {}",
                 names.iri(name)
-            )))
+            )));
         }
         _ => return Err(p.error("not a CIM/XML file: no element")),
     }
@@ -309,12 +309,12 @@ impl<'r> Parser<'r> {
                         None => {
                             return Err(
                                 self.error(format!("entity &{};, which is not supported", &*r))
-                            )
+                            );
                         }
                     }
                 }
                 Event::Eof if self.depth > 0 => {
-                    return Err(self.error("the file ends inside an element; it may be cut off"))
+                    return Err(self.error("the file ends inside an element; it may be cut off"));
                 }
                 Event::Eof => break Token::Eof,
                 Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {}

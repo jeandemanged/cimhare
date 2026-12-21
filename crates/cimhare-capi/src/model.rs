@@ -145,14 +145,14 @@ fn literal_name(local: &str) -> &str {
 }
 
 /// Number of profiles. Their ids are `0` to the number minus 1.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_profile_count(profiles: *const cimhare_profiles) -> u32 {
     // SAFETY: the caller follows the rules at the top of the header
     let found = unsafe { get(profiles) };
     found.map_or(0, |p| p.set.profiles().len() as u32)
 }
 /// Finds a profile by URI, or by keyword (`EQ`) if only one profile of the set has it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_profile(
     profiles: *const cimhare_profiles,
     name: cimhare_str,
@@ -166,7 +166,7 @@ pub unsafe extern "C" fn cimhare_profile(
     })
 }
 /// Describes a profile.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_profile_describe(
     profiles: *const cimhare_profiles,
     profile: u32,
@@ -197,14 +197,14 @@ pub unsafe extern "C" fn cimhare_profile_describe(
     })
 }
 /// Number of resources of all profiles. Their ids are `0` to the number minus 1.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_resource_count(profiles: *const cimhare_profiles) -> u32 {
     // SAFETY: the caller follows the rules at the top of the header
     let found = unsafe { get(profiles) };
     found.map_or(0, |p| p.set.resources().len() as u32)
 }
 /// Describes a resource.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_resource_describe(
     profiles: *const cimhare_profiles,
     resource: u32,
@@ -243,7 +243,7 @@ pub unsafe extern "C" fn cimhare_resource_describe(
     })
 }
 /// How a profile uses a class.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_profile_class_usage(
     profiles: *const cimhare_profiles,
     profile: u32,
@@ -265,7 +265,7 @@ pub unsafe extern "C" fn cimhare_profile_class_usage(
 }
 /// Multiplicity of a property in a profile. `present` is false if the profile does not include it;
 /// `max` is `UINT32_MAX` if unbounded.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_property_multiplicity(
     profiles: *const cimhare_profiles,
     property: u32,
@@ -291,14 +291,14 @@ pub unsafe extern "C" fn cimhare_property_multiplicity(
 }
 
 /// Number of enumerations. Their ids are `0` to the number minus 1.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_enumeration_count(profiles: *const cimhare_profiles) -> u32 {
     // SAFETY: the caller follows the rules at the top of the header
     let found = unsafe { get(profiles) };
     found.map_or(0, |p| p.set.enumerations().len() as u32)
 }
 /// Finds an enumeration by local name, or by IRI if several have the same local name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_enumeration(
     profiles: *const cimhare_profiles,
     name: cimhare_str,
@@ -312,7 +312,7 @@ pub unsafe extern "C" fn cimhare_enumeration(
     })
 }
 /// Describes an enumeration.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_enumeration_describe(
     profiles: *const cimhare_profiles,
     enumeration: u32,
@@ -332,7 +332,7 @@ pub unsafe extern "C" fn cimhare_enumeration_describe(
     })
 }
 /// Describes a literal.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_literal_describe(
     profiles: *const cimhare_profiles,
     literal: u32,

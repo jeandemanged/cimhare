@@ -3,9 +3,9 @@
 //! The Java code: a class per CIM class in the root package, an enum per enumeration in its `enums` subpackage, a typed
 //! dataset, and a table of IRIs read once at run time.
 
+use crate::Error;
 use crate::model::{AttrKind, Model};
 use crate::names::{camel, snake, upper_first};
-use crate::Error;
 use std::collections::HashSet;
 use std::fmt::Write;
 
@@ -101,14 +101,21 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
         if e.literals.is_empty() {
             w.push_str("    ;\n");
         }
-        let _ = writeln!(w, "\n    /** IRI of the enumeration. */\n    public static final java.lang.String IRI = {};", quote(&e.iri));
+        let _ = writeln!(
+            w,
+            "\n    /** IRI of the enumeration. */\n    public static final java.lang.String IRI = {};",
+            quote(&e.iri)
+        );
         let _ = writeln!(w, "    private final java.lang.String literal;\n");
         let _ = writeln!(
             w,
             "    {}(java.lang.String literal) {{\n        this.literal = literal;\n    }}",
             e.name
         );
-        let _ = writeln!(w, "    @java.lang.Override\n    public java.lang.String literal() {{\n        return literal;\n    }}");
+        let _ = writeln!(
+            w,
+            "    @java.lang.Override\n    public java.lang.String literal() {{\n        return literal;\n    }}"
+        );
         let _ = writeln!(
             w,
             "    /** The constant of a literal such as {{@code {local}.x}}. */"
@@ -122,7 +129,11 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
             w,
             "        for (var v : values()) if (v.literal.equals(literal)) return v;"
         );
-        let _ = writeln!(w, "        throw new java.lang.IllegalArgumentException(\"no literal \" + literal + \" in {}\");\n    }}\n}}", e.name);
+        let _ = writeln!(
+            w,
+            "        throw new java.lang.IllegalArgumentException(\"no literal \" + literal + \" in {}\");\n    }}\n}}",
+            e.name
+        );
         files.push((format!("{dir}/enums/{}.java", e.name), w));
     }
 
@@ -157,9 +168,18 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
             while !constants.insert(k.clone()) {
                 k.push('_');
             }
-            let _ = writeln!(w, "    /** IRI of {{@code {}}}. */\n    public static final java.lang.String {k} = {};", text(name), quote(iri));
+            let _ = writeln!(
+                w,
+                "    /** IRI of {{@code {}}}. */\n    public static final java.lang.String {k} = {};",
+                text(name),
+                quote(iri)
+            );
         }
-        let _ = writeln!(w, "\n    /** The same object, as a {}. */\n    public {}(io.github.jeandemanged.cimhare.CimObject object) {{\n        super(object);\n    }}", c.name, c.name);
+        let _ = writeln!(
+            w,
+            "\n    /** The same object, as a {}. */\n    public {}(io.github.jeandemanged.cimhare.CimObject object) {{\n        super(object);\n    }}",
+            c.name, c.name
+        );
         let b = format!("{bindings}.of(this)");
         for a in &c.attrs {
             let (n, cap) = (&a.name, upper_first(&a.name));
@@ -182,42 +202,96 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
             match a.kind {
                 AttrKind::Float => {
                     doc(&mut w, "    ", a.doc.as_deref(), a.unit.as_deref());
-                    let _ = writeln!(w, "    public double {n}() {{\n        var p = {p};\n        double v = getDouble(p, java.lang.Double.NaN);\n        if (v != v && !hasTyped(p)) {absent};\n        return v;\n    }}");
-                    let _ = writeln!(w, "    /** {{@code {n}}}, or {{@code absent}} if no file gives one. */\n    public double {n}Or(double absent) {{\n        return getDouble({p}, absent);\n    }}");
-                    let _ = writeln!(w, "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}(double value) {{\n        setDouble({p}, value);\n    }}");
+                    let _ = writeln!(
+                        w,
+                        "    public double {n}() {{\n        var p = {p};\n        double v = getDouble(p, java.lang.Double.NaN);\n        if (v != v && !hasTyped(p)) {absent};\n        return v;\n    }}"
+                    );
+                    let _ = writeln!(
+                        w,
+                        "    /** {{@code {n}}}, or {{@code absent}} if no file gives one. */\n    public double {n}Or(double absent) {{\n        return getDouble({p}, absent);\n    }}"
+                    );
+                    let _ = writeln!(
+                        w,
+                        "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}(double value) {{\n        setDouble({p}, value);\n    }}"
+                    );
                 }
                 AttrKind::Integer => {
                     doc(&mut w, "    ", a.doc.as_deref(), a.unit.as_deref());
-                    let _ = writeln!(w, "    public long {n}() {{\n        var p = {p};\n        long v = getLong(p, java.lang.Long.MIN_VALUE);\n        if (v == java.lang.Long.MIN_VALUE && !hasTyped(p)) {absent};\n        return v;\n    }}");
-                    let _ = writeln!(w, "    /** {{@code {n}}}, or {{@code absent}} if no file gives one. */\n    public long {n}Or(long absent) {{\n        return getLong({p}, absent);\n    }}");
-                    let _ = writeln!(w, "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}(long value) {{\n        set({p}, value);\n    }}");
+                    let _ = writeln!(
+                        w,
+                        "    public long {n}() {{\n        var p = {p};\n        long v = getLong(p, java.lang.Long.MIN_VALUE);\n        if (v == java.lang.Long.MIN_VALUE && !hasTyped(p)) {absent};\n        return v;\n    }}"
+                    );
+                    let _ = writeln!(
+                        w,
+                        "    /** {{@code {n}}}, or {{@code absent}} if no file gives one. */\n    public long {n}Or(long absent) {{\n        return getLong({p}, absent);\n    }}"
+                    );
+                    let _ = writeln!(
+                        w,
+                        "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}(long value) {{\n        set({p}, value);\n    }}"
+                    );
                 }
                 AttrKind::Boolean => {
                     doc(&mut w, "    ", a.doc.as_deref(), a.unit.as_deref());
-                    let _ = writeln!(w, "    public boolean {n}() {{\n        var p = {p};\n        if (!hasTyped(p)) {absent};\n        return getBoolean(p, false);\n    }}");
-                    let _ = writeln!(w, "    /** {{@code {n}}}, or {{@code absent}} if no file gives one. */\n    public boolean {n}Or(boolean absent) {{\n        return getBoolean({p}, absent);\n    }}");
-                    let _ = writeln!(w, "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}(boolean value) {{\n        set({p}, value);\n    }}");
+                    let _ = writeln!(
+                        w,
+                        "    public boolean {n}() {{\n        var p = {p};\n        if (!hasTyped(p)) {absent};\n        return getBoolean(p, false);\n    }}"
+                    );
+                    let _ = writeln!(
+                        w,
+                        "    /** {{@code {n}}}, or {{@code absent}} if no file gives one. */\n    public boolean {n}Or(boolean absent) {{\n        return getBoolean({p}, absent);\n    }}"
+                    );
+                    let _ = writeln!(
+                        w,
+                        "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}(boolean value) {{\n        set({p}, value);\n    }}"
+                    );
                 }
                 AttrKind::Text => {
                     doc(&mut w, "    ", a.doc.as_deref(), a.unit.as_deref());
-                    let _ = writeln!(w, "    public java.lang.String {n}() {{\n        var v = get({p});\n        if (v == null) {absent};\n        return v.toString();\n    }}");
-                    let _ = writeln!(w, "    /** {{@code {n}}}, or {{@code absent}} if no file gives one. */\n    public java.lang.String {n}Or(java.lang.String absent) {{\n        var v = get({p});\n        return v == null ? absent : v.toString();\n    }}");
-                    let _ = writeln!(w, "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}(java.lang.String value) {{\n        set({p}, value);\n    }}");
+                    let _ = writeln!(
+                        w,
+                        "    public java.lang.String {n}() {{\n        var v = get({p});\n        if (v == null) {absent};\n        return v.toString();\n    }}"
+                    );
+                    let _ = writeln!(
+                        w,
+                        "    /** {{@code {n}}}, or {{@code absent}} if no file gives one. */\n    public java.lang.String {n}Or(java.lang.String absent) {{\n        var v = get({p});\n        return v == null ? absent : v.toString();\n    }}"
+                    );
+                    let _ = writeln!(
+                        w,
+                        "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}(java.lang.String value) {{\n        set({p}, value);\n    }}"
+                    );
                 }
                 AttrKind::Enum(i) => {
                     let t = format!("{pkg}.enums.{}", model.enums[i].name);
                     doc(&mut w, "    ", a.doc.as_deref(), a.unit.as_deref());
-                    let _ = writeln!(w, "    public {t} {n}() {{\n        var v = get({p});\n        if (v == null) {absent};\n        return {t}.of(((io.github.jeandemanged.cimhare.CimEnum) v).literal());\n    }}");
-                    let _ = writeln!(w, "    /** {{@code {n}}}, or {{@code absent}} if no file gives one. */\n    public {t} {n}Or({t} absent) {{\n        var v = get({p});\n        return v == null ? absent : {t}.of(((io.github.jeandemanged.cimhare.CimEnum) v).literal());\n    }}");
-                    let _ = writeln!(w, "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}({t} value) {{\n        set({p}, value);\n    }}");
+                    let _ = writeln!(
+                        w,
+                        "    public {t} {n}() {{\n        var v = get({p});\n        if (v == null) {absent};\n        return {t}.of(((io.github.jeandemanged.cimhare.CimEnum) v).literal());\n    }}"
+                    );
+                    let _ = writeln!(
+                        w,
+                        "    /** {{@code {n}}}, or {{@code absent}} if no file gives one. */\n    public {t} {n}Or({t} absent) {{\n        var v = get({p});\n        return v == null ? absent : {t}.of(((io.github.jeandemanged.cimhare.CimEnum) v).literal());\n    }}"
+                    );
+                    let _ = writeln!(
+                        w,
+                        "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}({t} value) {{\n        set({p}, value);\n    }}"
+                    );
                 }
                 AttrKind::Compound => {
                     doc(&mut w, "    ", a.doc.as_deref(), a.unit.as_deref());
-                    let _ = writeln!(w, "    public io.github.jeandemanged.cimhare.CimObject.Compound {n}() {{\n        var v = get({p});\n        if (v == null) {absent};\n        return (io.github.jeandemanged.cimhare.CimObject.Compound) v;\n    }}");
+                    let _ = writeln!(
+                        w,
+                        "    public io.github.jeandemanged.cimhare.CimObject.Compound {n}() {{\n        var v = get({p});\n        if (v == null) {absent};\n        return (io.github.jeandemanged.cimhare.CimObject.Compound) v;\n    }}"
+                    );
                 }
             }
-            let _ = writeln!(w, "    /** Whether a file gives {{@code {n}}}. */\n    public boolean has{cap}() {{\n        return hasTyped({p});\n    }}");
-            let _ = writeln!(w, "    /** Removes {{@code {n}}}: one commit. */\n    public void unset{cap}() {{\n        unset({p});\n    }}");
+            let _ = writeln!(
+                w,
+                "    /** Whether a file gives {{@code {n}}}. */\n    public boolean has{cap}() {{\n        return hasTyped({p});\n    }}"
+            );
+            let _ = writeln!(
+                w,
+                "    /** Removes {{@code {n}}}: one commit. */\n    public void unset{cap}() {{\n        unset({p});\n    }}"
+            );
         }
         for e in &c.ends {
             let (n, cap) = (&e.name, upper_first(&e.name));
@@ -235,14 +309,32 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
             w.push('\n');
             doc(&mut w, "    ", e.doc.as_deref(), None);
             if e.many {
-                let _ = writeln!(w, "    public io.github.jeandemanged.cimhare.TypedObjects<{t}> {n}() {{\n        return new io.github.jeandemanged.cimhare.TypedObjects<>(targets({p}), {make});\n    }}");
-                let _ = writeln!(w, "    /** Whether {{@code {n}}} has targets. */\n    public boolean has{cap}() {{\n        return has({p});\n    }}");
+                let _ = writeln!(
+                    w,
+                    "    public io.github.jeandemanged.cimhare.TypedObjects<{t}> {n}() {{\n        return new io.github.jeandemanged.cimhare.TypedObjects<>(targets({p}), {make});\n    }}"
+                );
+                let _ = writeln!(
+                    w,
+                    "    /** Whether {{@code {n}}} has targets. */\n    public boolean has{cap}() {{\n        return has({p});\n    }}"
+                );
             } else {
-                let _ = writeln!(w, "    public {t} {n}() {{\n        return io.github.jeandemanged.cimhare.TypedObjects.as(target({p}), {make});\n    }}");
-                let _ = writeln!(w, "    /** Whether {{@code {n}}} has a target. */\n    public boolean has{cap}() {{\n        return hasTyped({p});\n    }}");
-                let _ = writeln!(w, "    /** Links {{@code {n}}}; null removes: one commit. */\n    public void set{cap}({t} target) {{\n        set({p}, target);\n    }}");
+                let _ = writeln!(
+                    w,
+                    "    public {t} {n}() {{\n        return io.github.jeandemanged.cimhare.TypedObjects.as(target({p}), {make});\n    }}"
+                );
+                let _ = writeln!(
+                    w,
+                    "    /** Whether {{@code {n}}} has a target. */\n    public boolean has{cap}() {{\n        return hasTyped({p});\n    }}"
+                );
+                let _ = writeln!(
+                    w,
+                    "    /** Links {{@code {n}}}; null removes: one commit. */\n    public void set{cap}({t} target) {{\n        set({p}, target);\n    }}"
+                );
             }
-            let _ = writeln!(w, "    /** Removes the links of {{@code {n}}}: one commit. */\n    public void unset{cap}() {{\n        unset({p});\n    }}");
+            let _ = writeln!(
+                w,
+                "    /** Removes the links of {{@code {n}}}: one commit. */\n    public void unset{cap}() {{\n        unset({p});\n    }}"
+            );
         }
         w.push_str("}\n");
         files.push((format!("{dir}/{}.java", c.name), w));
@@ -251,7 +343,10 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
     // the dataset
     let mut w = header.clone();
     let _ = writeln!(w, "package {pkg};\n");
-    let _ = writeln!(w, "/** A dataset with typed access by class. Read it with {{@link #read}}, or {{@link #wrap}} one. */");
+    let _ = writeln!(
+        w,
+        "/** A dataset with typed access by class. Read it with {{@link #read}}, or {{@link #wrap}} one. */"
+    );
     let _ = writeln!(
         w,
         "public class {dataset} extends io.github.jeandemanged.cimhare.Dataset {{"
@@ -270,16 +365,42 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
         w,
         "    private static volatile io.github.jeandemanged.cimhare.ProfileSet profiles;\n"
     );
-    let _ = writeln!(w, "    /** The same dataset with typed access; checks that its profiles match. */\n    public {dataset}(io.github.jeandemanged.cimhare.Dataset dataset) {{\n        super(dataset, {bindings}.of(dataset)::type);\n    }}");
-    let _ = writeln!(w, "    /** The same dataset with typed access; checks that its profiles match. Objects from it are typed from now on. */\n    public static {dataset} wrap(io.github.jeandemanged.cimhare.Dataset dataset) {{\n        return new {dataset}(dataset);\n    }}");
-    let _ = writeln!(w, "    /** Throws {{@link io.github.jeandemanged.cimhare.CimhareException}} if the profiles of the dataset do not match this code. */\n    public static void check(io.github.jeandemanged.cimhare.Dataset dataset) {{\n        {bindings}.of(dataset);\n    }}");
-    let _ = writeln!(w, "    /** The profiles that came with the code. */\n    public static io.github.jeandemanged.cimhare.ProfileSet profileSet() {{\n        var p = profiles;\n        if (p != null) return p;\n        synchronized ({dataset}.class) {{\n            if (profiles == null) {{\n                if (PROFILES.length == 0) throw new java.lang.IllegalStateException(\"generated without its profiles: read with a ProfileSet\");\n                profiles = io.github.jeandemanged.cimhare.ProfileSet.fromResources({dataset}.class.getClassLoader(), {}, {}, PROFILES);\n            }}\n            return profiles;\n        }}\n    }}", quote(&format!("{}/profiles", pkg.replace('.', "/"))), quote(&options.set_name));
-    let _ = writeln!(w, "    /** Reads files, zips and directories with the profiles that came with the code. */\n    public static {dataset} read(java.nio.file.Path... paths) {{\n        return wrap(io.github.jeandemanged.cimhare.Dataset.read(profileSet(), paths));\n    }}");
-    let _ = writeln!(w, "    /** Reads with options. */\n    public static {dataset} read(io.github.jeandemanged.cimhare.ReadOptions options, java.nio.file.Path... paths) {{\n        return wrap(io.github.jeandemanged.cimhare.Dataset.read(profileSet(), options, paths));\n    }}");
+    let _ = writeln!(
+        w,
+        "    /** The same dataset with typed access; checks that its profiles match. */\n    public {dataset}(io.github.jeandemanged.cimhare.Dataset dataset) {{\n        super(dataset, {bindings}.of(dataset)::type);\n    }}"
+    );
+    let _ = writeln!(
+        w,
+        "    /** The same dataset with typed access; checks that its profiles match. Objects from it are typed from now on. */\n    public static {dataset} wrap(io.github.jeandemanged.cimhare.Dataset dataset) {{\n        return new {dataset}(dataset);\n    }}"
+    );
+    let _ = writeln!(
+        w,
+        "    /** Throws {{@link io.github.jeandemanged.cimhare.CimhareException}} if the profiles of the dataset do not match this code. */\n    public static void check(io.github.jeandemanged.cimhare.Dataset dataset) {{\n        {bindings}.of(dataset);\n    }}"
+    );
+    let _ = writeln!(
+        w,
+        "    /** The profiles that came with the code. */\n    public static io.github.jeandemanged.cimhare.ProfileSet profileSet() {{\n        var p = profiles;\n        if (p != null) return p;\n        synchronized ({dataset}.class) {{\n            if (profiles == null) {{\n                if (PROFILES.length == 0) throw new java.lang.IllegalStateException(\"generated without its profiles: read with a ProfileSet\");\n                profiles = io.github.jeandemanged.cimhare.ProfileSet.fromResources({dataset}.class.getClassLoader(), {}, {}, PROFILES);\n            }}\n            return profiles;\n        }}\n    }}",
+        quote(&format!("{}/profiles", pkg.replace('.', "/"))),
+        quote(&options.set_name)
+    );
+    let _ = writeln!(
+        w,
+        "    /** Reads files, zips and directories with the profiles that came with the code. */\n    public static {dataset} read(java.nio.file.Path... paths) {{\n        return wrap(io.github.jeandemanged.cimhare.Dataset.read(profileSet(), paths));\n    }}"
+    );
+    let _ = writeln!(
+        w,
+        "    /** Reads with options. */\n    public static {dataset} read(io.github.jeandemanged.cimhare.ReadOptions options, java.nio.file.Path... paths) {{\n        return wrap(io.github.jeandemanged.cimhare.Dataset.read(profileSet(), options, paths));\n    }}"
+    );
     for c in &model.classes {
         let (n, pl, s) = (&c.name, &c.plural, &c.singular);
-        let _ = writeln!(w, "\n    /** All {n} objects, with subclasses. */\n    public io.github.jeandemanged.cimhare.TypedObjects<{n}> {pl}() {{\n        return new io.github.jeandemanged.cimhare.TypedObjects<>(objects({n}.IRI), {n}.class, {n}::new);\n    }}");
-        let _ = writeln!(w, "    /** The {n} with this IRI; null if none. */\n    public {n} {s}(java.lang.String iri) {{\n        return get(iri) instanceof {n} o ? o : null;\n    }}");
+        let _ = writeln!(
+            w,
+            "\n    /** All {n} objects, with subclasses. */\n    public io.github.jeandemanged.cimhare.TypedObjects<{n}> {pl}() {{\n        return new io.github.jeandemanged.cimhare.TypedObjects<>(objects({n}.IRI), {n}.class, {n}::new);\n    }}"
+        );
+        let _ = writeln!(
+            w,
+            "    /** The {n} with this IRI; null if none. */\n    public {n} {s}(java.lang.String iri) {{\n        return get(iri) instanceof {n} o ? o : null;\n    }}"
+        );
     }
     w.push_str("}\n");
     files.push((format!("{dir}/{dataset}.java",), w));

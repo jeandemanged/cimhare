@@ -66,10 +66,8 @@ pub(crate) fn write(
     for (p, ns) in &t.prefixes {
         let _ = writeln!(t.out, "PREFIX {p}: <{}>", iri_text(ns));
     }
-    if !canonical {
-        if let Some(b) = &info.base {
-            let _ = writeln!(t.out, "BASE <{}>", iri_text(b));
-        }
+    if !canonical && let Some(b) = &info.base {
+        let _ = writeln!(t.out, "BASE <{}>", iri_text(b));
     }
     t.out.push('\n');
     let graph = info.model.as_deref().filter(|_| trig);

@@ -5,8 +5,8 @@
 //! Run: `RUSTC_BOOTSTRAP=1 cargo fuzz run ttl fuzz/corpus/ttl tests/data/ttl`
 #![no_main]
 use cimhare_io::{
-    read, write_instance, Format, Input, Mode, ReadError, ReadOptions, Style, WriteError,
-    WriteOptions,
+    Format, Input, Mode, ReadError, ReadOptions, Style, WriteError, WriteOptions, read,
+    write_instance,
 };
 use cimhare_meta::{Registry, Source};
 use cimhare_store::{Dataset, InstanceId};
@@ -16,15 +16,36 @@ use std::sync::LazyLock;
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     let mut r = Registry::new();
     let data = include_bytes!("../../tests/data/rdfs/new-eq.rdf").to_vec();
-    r.load("test", &[Source::Bytes { name: "eq".into(), data }]).unwrap();
+    r.load(
+        "test",
+        &[Source::Bytes {
+            name: "eq".into(),
+            data,
+        }],
+    )
+    .unwrap();
     r
 });
 
 fuzz_target!(|data: &[u8]| {
-    let input = [Input::Bytes { name: "f.trig".into(), data: data.to_vec() }];
-    let options = ReadOptions { profile_set: Some("test".into()), threads: 1, ..Default::default() };
+    let input = [Input::Bytes {
+        name: "f.trig".into(),
+        data: data.to_vec(),
+    }];
+    let options = ReadOptions {
+        profile_set: Some("test".into()),
+        threads: 1,
+        ..Default::default()
+    };
     let tolerant = read(&REGISTRY, &input, &options);
-    let strict = read(&REGISTRY, &input, &ReadOptions { mode: Mode::Strict, ..options.clone() });
+    let strict = read(
+        &REGISTRY,
+        &input,
+        &ReadOptions {
+            mode: Mode::Strict,
+            ..options.clone()
+        },
+    );
     let Ok(l) = tolerant else {
         assert!(strict.is_err());
         return;
@@ -40,7 +61,12 @@ fuzz_target!(|data: &[u8]| {
             f.attributes().for_each(drop);
             f.undeclared().for_each(drop);
             for (e, t) in f.references() {
-                assert!(l.dataset.object_by_id(t).targets(e.opposite()).any(|s| s.id() == o.id()));
+                assert!(
+                    l.dataset
+                        .object_by_id(t)
+                        .targets(e.opposite())
+                        .any(|s| s.id() == o.id())
+                );
             }
         }
     }
@@ -55,10 +81,12 @@ fuzz_target!(|data: &[u8]| {
             };
             // Written once, a subject described in two blocks becomes one: compare from there.
             let again = |data: &[u8]| {
-                let input = [Input::Bytes { name: name.clone(), data: data.to_vec() }];
-                let l = read(&REGISTRY, &input, &options).unwrap_or_else(|e| {
-                    panic!("{e}\n{}", String::from_utf8_lossy(data))
-                });
+                let input = [Input::Bytes {
+                    name: name.clone(),
+                    data: data.to_vec(),
+                }];
+                let l = read(&REGISTRY, &input, &options)
+                    .unwrap_or_else(|e| panic!("{e}\n{}", String::from_utf8_lossy(data)));
                 let j = l.dataset.instances().next().unwrap().id();
                 write(&l.dataset, j, format, Style::Canonical).unwrap()
             };
@@ -75,7 +103,11 @@ fuzz_target!(|data: &[u8]| {
 /// `None` for an IRI that the reader repaired into one Turtle cannot write.
 fn write(ds: &Dataset, i: InstanceId, format: Format, style: Style) -> Option<Vec<u8>> {
     let mut out = vec![];
-    let o = WriteOptions { format, style, ..Default::default() };
+    let o = WriteOptions {
+        format,
+        style,
+        ..Default::default()
+    };
     match write_instance(ds, i, &mut out, &o) {
         Ok(()) => Some(out),
         Err(WriteError::NotRepresentable { .. }) => None,

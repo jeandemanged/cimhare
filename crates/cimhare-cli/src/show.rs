@@ -6,7 +6,7 @@ use cimhare::io::{Loaded, Warning};
 use cimhare::meta::PropertyId;
 use cimhare::names;
 use cimhare::store::{Dataset, Fragment, ObjectId, Problem, Statement, StatementValue, Value};
-use serde_json::{json, Map, Value as Json};
+use serde_json::{Map, Value as Json, json};
 use std::io::{self, Write};
 
 /// Longest list in text output. JSON has everything.

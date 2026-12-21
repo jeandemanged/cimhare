@@ -270,7 +270,7 @@ impl Dataset {
     pub(crate) fn is_a(&self, a: ClassId, b: ClassId) -> bool {
         self.profiles.class(a).is_a(b)
     }
-    fn ids(&self) -> impl Iterator<Item = ObjectId> {
+    fn ids(&self) -> impl Iterator<Item = ObjectId> + use<> {
         (0..self.core.ids.len() as u32).map(ObjectId)
     }
 }

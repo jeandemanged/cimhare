@@ -7,8 +7,13 @@ use cimhare_meta::{Registry, Source};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let source = Source::Bytes { name: "fuzz".into(), data: data.to_vec() };
-    let Ok((set, _)) = Registry::new().load("fuzz", &[source]) else { return };
+    let source = Source::Bytes {
+        name: "fuzz".into(),
+        data: data.to_vec(),
+    };
+    let Ok((set, _)) = Registry::new().load("fuzz", &[source]) else {
+        return;
+    };
     set.write_json(&mut std::io::sink()).unwrap();
     for c in set.classes() {
         assert!(c.is_a(c.id()));

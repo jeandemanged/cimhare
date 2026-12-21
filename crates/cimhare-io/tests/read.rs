@@ -312,10 +312,12 @@ fn headers() {
         HEADER.replace("aaaaaaaa", "bbbbbbbb")
     )));
     assert_eq!(l.dataset.objects().count(), 2);
-    assert!(Header::of(l.dataset.instances().next().unwrap())
-        .unwrap()
-        .id
-        .contains("aaaaaaaa"));
+    assert!(
+        Header::of(l.dataset.instances().next().unwrap())
+            .unwrap()
+            .id
+            .contains("aaaaaaaa")
+    );
 }
 
 #[test]
@@ -370,12 +372,13 @@ fn aliases() {
     let s = l.dataset.profile_set();
     let o = l.dataset.object("_1").unwrap();
     assert_eq!(o.get(attr(s, "Line.r")), Some(Value::Float(1.0)));
-    assert!(o
-        .fragments()
-        .next()
-        .unwrap()
-        .attributes()
-        .any(|(_, v)| matches!(v, Value::Literal(_))));
+    assert!(
+        o.fragments()
+            .next()
+            .unwrap()
+            .attributes()
+            .any(|(_, v)| matches!(v, Value::Literal(_)))
+    );
 }
 
 #[test]
@@ -391,13 +394,25 @@ fn broken_files() {
         ("", "no element"),
         ("<a/>", "a has no namespace"),
         ("<a xmlns='http://a'/>", "root element is http://aa"),
-        (&file(line).replace("</rdf:RDF>", ""), "f.xml:5: the file ends inside"),
+        (
+            &file(line).replace("</rdf:RDF>", ""),
+            "f.xml:5: the file ends inside",
+        ),
         (&(file(line) + "<rdf:RDF/>"), "rdf:RDF has no namespace"),
         (&(file(line) + "<x xmlns='http://a#'/>"), "second root"),
         (&(file(line) + "more"), "unexpected text \"more\""),
-        (&file("text <c:Line rdf:ID=\"_1\"/>"), "unexpected text \"text\""),
-        (&file("<c:Line rdf:ID='_1'>text</c:Line>"), "unexpected text"),
-        (&file("<q:Line rdf:ID='_1'/>"), "f.xml:4: q:Line has no namespace"),
+        (
+            &file("text <c:Line rdf:ID=\"_1\"/>"),
+            "unexpected text \"text\"",
+        ),
+        (
+            &file("<c:Line rdf:ID='_1'>text</c:Line>"),
+            "unexpected text",
+        ),
+        (
+            &file("<q:Line rdf:ID='_1'/>"),
+            "f.xml:4: q:Line has no namespace",
+        ),
         (&file("<c:Line rdf:ID='_1' rdf:ID='_2'/>"), "f.xml:4"),
         (&file("<c:Line rdf:ID='_\u{1}'/>"), "control character"),
         (&in_name("a\u{1}"), "f.xml:5: control character"),
@@ -405,15 +420,25 @@ fn broken_files() {
         (&in_name("&boom;"), "entity &boom;"),
         (&in_name("a <c:Line/> b"), "unexpected text"),
         (&in_name("<c:Line/><c:Line/>"), "several values"),
-        (&file("<c:Line rdf:ID='_1'><c:Thing.name rdf:parseType='Literal'>a</c:Thing.name></c:Line>"), "Literal"),
-        (&file(&("<c:Line rdf:ID='_1'>".to_owned() + &"<x:a><x:B>".repeat(60))), "nested too deeply"),
+        (
+            &file(
+                "<c:Line rdf:ID='_1'><c:Thing.name rdf:parseType='Literal'>a</c:Thing.name></c:Line>",
+            ),
+            "Literal",
+        ),
+        (
+            &file(&("<c:Line rdf:ID='_1'>".to_owned() + &"<x:a><x:B>".repeat(60))),
+            "nested too deeply",
+        ),
     ];
     for (text, want) in cases {
         let e = fail(text);
         assert!(e.contains(want), "{e:?} for {want:?}");
     }
     assert!(fail(&b"<?xml version='1.0'?><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#' a='\xff'/>"[..]).contains("f.xml:1"));
-    let dm = bare("<dm:DifferenceModel xmlns:dm=\"http://iec.ch/TC57/61970-552/DifferenceModel/1#\" rdf:about=\"urn:uuid:a\"><dm:forwardDifferences rdf:parseType=\"Statements\"><c:Line rdf:ID=\"_1\"/></dm:forwardDifferences></dm:DifferenceModel>");
+    let dm = bare(
+        "<dm:DifferenceModel xmlns:dm=\"http://iec.ch/TC57/61970-552/DifferenceModel/1#\" rdf:about=\"urn:uuid:a\"><dm:forwardDifferences rdf:parseType=\"Statements\"><c:Line rdf:ID=\"_1\"/></dm:forwardDifferences></dm:DifferenceModel>",
+    );
     assert!(fail(dm).contains("difference model"));
 }
 
@@ -533,7 +558,13 @@ fn zip_bomb() {
 fn more_files_and_threads() {
     let r = registry();
     let f = |n: u32| {
-        bytes(&format!("{n}.xml"), file(&format!("<c:Pin rdf:ID=\"_{n}\"><c:Pin.Line rdf:resource=\"#_{}\"/><c:Bad>1</c:Bad></c:Pin>", n / 2)))
+        bytes(
+            &format!("{n}.xml"),
+            file(&format!(
+                "<c:Pin rdf:ID=\"_{n}\"><c:Pin.Line rdf:resource=\"#_{}\"/><c:Bad>1</c:Bad></c:Pin>",
+                n / 2
+            )),
+        )
     };
     let files: Vec<_> = (0..40).map(f).collect();
     let dump = |threads| {

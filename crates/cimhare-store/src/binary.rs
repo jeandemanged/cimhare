@@ -10,17 +10,17 @@
 use crate::core::{Cell, Col, Core, Stmt, StmtValue, Tab, Values};
 use crate::dataset::{FileState, InstanceData};
 use crate::journal::Journal;
-use crate::{BinaryError, Dataset, InstanceInfo, ObjectId, Spelling, BINARY_VERSION};
-use arrow_array::types::{Float64Type, Int64Type, UInt32Type, UInt64Type, UInt8Type};
+use crate::{BINARY_VERSION, BinaryError, Dataset, InstanceInfo, ObjectId, Spelling};
+use arrow_array::types::{Float64Type, Int64Type, UInt8Type, UInt32Type, UInt64Type};
 use arrow_array::{
     Array, ArrayRef, ArrowPrimitiveType, BooleanArray, FixedSizeBinaryArray, ListArray,
     PrimitiveArray, RecordBatch, StringArray,
 };
 use arrow_buffer::{Buffer, OffsetBuffer, ScalarBuffer};
 use arrow_ipc::convert::try_fb_to_schema;
-use arrow_ipc::reader::{read_footer_length, FileDecoder};
+use arrow_ipc::reader::{FileDecoder, read_footer_length};
 use arrow_ipc::writer::FileWriter;
-use arrow_ipc::{root_as_footer, Block, MetadataVersion};
+use arrow_ipc::{Block, MetadataVersion, root_as_footer};
 use arrow_schema::{ArrowError, DataType, Field, Schema};
 use cimhare_meta::{AttrId, ClassId, EndId, LiteralId, ProfileId, ProfileSet, PropertyId};
 use std::collections::HashMap;

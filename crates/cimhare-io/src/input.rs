@@ -7,8 +7,8 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use zip::result::ZipError;
 use zip::ZipArchive;
+use zip::result::ZipError;
 
 /// Zip files in zip files in …
 const MAX_DEPTH: usize = 5;
@@ -69,7 +69,7 @@ impl Zip<'_> {
                 return Err(ReadError::Zip {
                     path: self.name.clone(),
                     message: "nested zip".into(),
-                })
+                });
             }
         };
         ZipArchive::new(r).map_err(|e| self.error(e))

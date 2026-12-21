@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cimhare profiles`
 
-use crate::show::{self, number, SHOWN};
+use crate::show::{self, SHOWN, number};
 use crate::{Common, Failure, Outcome};
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use std::io::Write;
 
 pub(crate) fn run(common: &Common, out: &mut dyn Write) -> Result<Outcome, Failure> {

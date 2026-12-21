@@ -234,17 +234,21 @@ impl PropertyRef {
 
 /// Finds a class given as text or constant.
 pub(crate) fn class_id(meta: &Shared<Meta>, name: &Bound<'_, PyAny>) -> PyResult<ClassId> {
-    let found = if let Ok(c) = name.cast::<ClassRef>() {
-        let c = c.get();
-        if c.meta == *meta {
-            return Ok(c.id);
+    let found = match name.cast::<ClassRef>() {
+        Ok(c) => {
+            let c = c.get();
+            if c.meta == *meta {
+                return Ok(c.id);
+            }
+            // a constant of another profile set
+            meta.find_class(c.meta.class(c.id).iri())
         }
-        // a constant of another profile set
-        meta.find_class(c.meta.class(c.id).iri())
-    } else if let Ok(s) = name.cast::<PyString>() {
-        meta.find_class(s.to_str()?)
-    } else {
-        return Err(wrong_type("a class", name));
+        _ => match name.cast::<PyString>() {
+            Ok(s) => meta.find_class(s.to_str()?),
+            _ => {
+                return Err(wrong_type("a class", name));
+            }
+        },
     };
     found.map_err(errors::key)
 }

@@ -117,7 +117,7 @@ impl Values {
 
 /// Runs the same code on the list of any type, with its filler.
 macro_rules! each {
-    ($values:expr, $v:ident, $filler:ident => $do:expr) => {
+    ($values:expr_2021, $v:ident, $filler:ident => $do:expr_2021) => {
         match $values {
             Values::Float($v) => {
                 let $filler = f64::NAN;

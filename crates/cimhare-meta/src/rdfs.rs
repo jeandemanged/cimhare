@@ -152,11 +152,11 @@ pub(crate) fn read(name: &str, data: &[u8]) -> Result<File, Error> {
             }
             _ => continue,
         };
-        if DESCRIPTIVE.iter().any(|ns| p.starts_with(ns)) {
-            if let Some(v) = iri.as_ref().or(text.as_ref()) {
-                let all = described.entry(s.as_str().to_owned()).or_default();
-                all.push((p.to_owned(), v.clone()));
-            }
+        if DESCRIPTIVE.iter().any(|ns| p.starts_with(ns))
+            && let Some(v) = iri.as_ref().or(text.as_ref())
+        {
+            let all = described.entry(s.as_str().to_owned()).or_default();
+            all.push((p.to_owned(), v.clone()));
         }
         let order = subjects.len();
         let e = subjects.entry(s.into_string()).or_insert_with(|| Subject {

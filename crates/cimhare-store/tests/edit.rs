@@ -63,7 +63,9 @@ fn rdfs(keyword: &str, concrete: &[&str], extended: &[&str], ends: &Ends, attr: 
     for (end, m, inverse, n) in ends {
         for (a, b, m, used) in [(end, inverse, m, "Yes"), (inverse, end, n, "No")] {
             let range = b.split('.').next().unwrap();
-            let kind = format!("<rdfs:range rdf:resource=\"#{range}\"/><cims:inverseRoleName rdf:resource=\"#{b}\"/>");
+            let kind = format!(
+                "<rdfs:range rdf:resource=\"#{range}\"/><cims:inverseRoleName rdf:resource=\"#{b}\"/>"
+            );
             let used = format!("<cims:AssociationUsed>{used}</cims:AssociationUsed>");
             property(a, &kind, m, &used);
         }
@@ -1003,9 +1005,11 @@ fn random_edits_match_a_naive_model() {
         let end = dump(&ds);
         let history: Vec<_> = ds.history(start).unwrap().collect();
         assert_eq!(history.len(), states.len() - 1);
-        assert!(history
-            .iter()
-            .all(|c| c.message.as_deref().unwrap().starts_with("step")));
+        assert!(
+            history
+                .iter()
+                .all(|c| c.message.as_deref().unwrap().starts_with("step"))
+        );
         // the net effect, from the start, on another dataset
         let net = ds.changes_since(start).unwrap();
         let mut copy = n.dataset(&["EQ", "SSH", "SV"]);

@@ -359,7 +359,9 @@ fn cimxml_and_trig_give_the_same_dataset() {
             if mine != plain {
                 let only_mine: Vec<_> = mine.difference(&plain).take(5).collect();
                 let only_plain: Vec<_> = plain.difference(&mine).take(5).collect();
-                panic!("{name}: cimhare finds other differences than a plain parser\n{only_mine:#?}\n{only_plain:#?}");
+                panic!(
+                    "{name}: cimhare finds other differences than a plain parser\n{only_mine:#?}\n{only_plain:#?}"
+                );
             }
             let (a, b) = (Header::of(i).unwrap(), Header::of(j).unwrap());
             if header_fields(&a) != header_fields(&b) {
@@ -381,7 +383,9 @@ fn cimxml_and_trig_give_the_same_dataset() {
             .count()
             .saturating_sub(matched.count());
     }
-    println!("{compared} models compared, {identical} with the same objects, {alone} in one format only; broken files {broken:#?}; differences {kinds:#?}; header differences: {header_differences:#?}");
+    println!(
+        "{compared} models compared, {identical} with the same objects, {alone} in one format only; broken files {broken:#?}; differences {kinds:#?}; header differences: {header_differences:#?}"
+    );
     assert!(compared > 0);
 }
 
@@ -557,9 +561,10 @@ fn nc_files() {
         .filter(|f| f.contains(".xml:"))
         .collect();
     assert_eq!(xml.len(), 2, "{xml:#?}");
-    assert!(xml
-        .iter()
-        .all(|f| f.contains("Provenance") || f.contains("ReferenceData")));
+    assert!(
+        xml.iter()
+            .all(|f| f.contains("Provenance") || f.contains("ReferenceData"))
+    );
     // the problems of the data, nothing that the profiles should know
     let expected = [
         "UnknownProfile",

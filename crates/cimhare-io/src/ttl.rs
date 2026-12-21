@@ -7,9 +7,9 @@
 //! The header can be anywhere in a graph, so a file is read twice: [`head`] finds the graphs, their
 //! headers and the prefixes; [`objects`] reads the objects of one graph.
 
+use crate::ReadError;
 use crate::fill::{Fill, Head, Id, Names, Node, NodeValue, Property, TYPE};
 use crate::header::{DCAT, DM, MD};
-use crate::ReadError;
 use cimhare_meta::SourceLocation;
 use cimhare_store::Spelling;
 use hashbrown::{HashMap, HashSet};
@@ -238,11 +238,11 @@ pub(crate) fn head(file: &str, input: &mut dyn BufRead) -> Result<Vec<Head>, Rea
             n.properties.push(property);
             continue;
         }
-        if let Some((s, h)) = &mut g.header {
-            if *s == subject {
-                h.properties.push(property);
-                continue;
-            }
+        if let Some((s, h)) = &mut g.header
+            && *s == subject
+        {
+            h.properties.push(property);
+            continue;
         }
         if g.run.as_ref().is_none_or(|r| r.0 != subject) {
             g.run = Some((subject.clone(), vec![]));

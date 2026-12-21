@@ -4,7 +4,7 @@
 
 use crate::build::build;
 use crate::rdfs::{self, File};
-use crate::{cache, Diagnostic, Error, ProfileSet};
+use crate::{Diagnostic, Error, ProfileSet, cache};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

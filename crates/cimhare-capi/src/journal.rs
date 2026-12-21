@@ -158,7 +158,7 @@ fn message(keep: &mut Keep, m: Option<&str>) -> cimhare_str {
 }
 
 /// Gives the commit a message for the journal.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_message(
     edit: *mut cimhare_edit,
     message: cimhare_str,
@@ -172,7 +172,7 @@ pub unsafe extern "C" fn cimhare_edit_message(
 }
 /// A position in the journal. `label` can be empty (`ptr` NULL). Free it with
 /// `cimhare_checkpoint_free`, which releases it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_checkpoint_new(
     dataset: *mut cimhare_dataset,
     label: cimhare_str,
@@ -190,13 +190,13 @@ pub unsafe extern "C" fn cimhare_checkpoint_new(
     })
 }
 /// Releases a checkpoint: the journal keeps only what the oldest remaining one needs.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_checkpoint_free(checkpoint: *mut cimhare_checkpoint) {
     // SAFETY: the caller follows the rules at the top of the header
     unsafe { free(checkpoint) }
 }
 /// The commits since the checkpoint, oldest first.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_history(
     checkpoint: *const cimhare_checkpoint,
     out: *mut *const cimhare_commit,
@@ -224,7 +224,7 @@ pub unsafe extern "C" fn cimhare_history(
 }
 /// The net effect since the checkpoint: values set several times give one change, an object created and
 /// deleted gives nothing. Creations come first, then values and links, then deletions.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_changes(
     checkpoint: *const cimhare_checkpoint,
     out: *mut *const cimhare_change,
@@ -241,7 +241,7 @@ pub unsafe extern "C" fn cimhare_changes(
     })
 }
 /// Moves back one commit. `done` says whether there was one: undo stops at the oldest checkpoint held.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_undo(
     dataset: *mut cimhare_dataset,
     done: *mut bool,
@@ -254,7 +254,7 @@ pub unsafe extern "C" fn cimhare_undo(
     })
 }
 /// Moves forward one undone commit. A new change after an undo drops the undone commits.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_redo(
     dataset: *mut cimhare_dataset,
     done: *mut bool,
@@ -267,7 +267,7 @@ pub unsafe extern "C" fn cimhare_redo(
     })
 }
 /// Moves back, or forward, to the checkpoint.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_undo_to(checkpoint: *const cimhare_checkpoint) -> cimhare_status {
     call(|_| {
         // SAFETY: the caller follows the rules at the top of the header
@@ -288,7 +288,7 @@ unsafe impl Send for Callback {}
 unsafe impl Sync for Callback {}
 
 /// Calls `listener(user_data, event)` after each commit, undo and redo, until `cimhare_unsubscribe`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_subscribe(
     dataset: *mut cimhare_dataset,
     listener: cimhare_listener,
@@ -331,7 +331,7 @@ pub unsafe extern "C" fn cimhare_subscribe(
     })
 }
 /// Ends a listener.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_unsubscribe(
     dataset: *mut cimhare_dataset,
     id: u64,

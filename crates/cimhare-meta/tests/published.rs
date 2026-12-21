@@ -123,18 +123,20 @@ fn nc_with_prof() {
     assert_eq!(co.version(), Some("2.3.2"));
     assert!(co.identifier().is_some() && co.description().is_some());
     assert!(co.prior_version().is_some());
-    assert!(co
-        .fields()
-        .any(|(p, _)| p == "http://purl.org/dc/terms/publisher"));
+    assert!(
+        co.fields()
+            .any(|(p, _)| p == "http://purl.org/dc/terms/publisher")
+    );
     assert!(co.classes().count() >= 4);
     let voc = co.vocabularies().next().unwrap();
     assert_eq!(voc.iri(), "https://ap-voc.cim4.eu/Contingency/2.3");
     assert_eq!(voc.role(), Role::Vocabulary);
-    assert!(voc
-        .artifacts()
-        .next()
-        .unwrap()
-        .ends_with("Contingency-AP-Voc-RDFS2020.rdf"));
+    assert!(
+        voc.artifacts()
+            .next()
+            .unwrap()
+            .ends_with("Contingency-AP-Voc-RDFS2020.rdf")
+    );
     let roles: Vec<Role> = co.resources().map(|r| r.role()).collect();
     for r in [
         Role::Vocabulary,
@@ -171,16 +173,18 @@ fn nc_with_prof() {
         .load("prof", &[Source::dir(nc.join("PROF"))])
         .unwrap();
     assert_eq!(p.profiles().len(), 18);
-    assert!(p
-        .profiles()
-        .all(|p| p.vocabularies().len() == 0 && p.classes().count() == 0));
+    assert!(
+        p.profiles()
+            .all(|p| p.vocabularies().len() == 0 && p.classes().count() == 0)
+    );
     // RDFS alone: named by the vocabulary, as before
     let (r, _) = Registry::new()
         .load("rdfs", &[Source::dir(nc.join("RDFS"))])
         .unwrap();
-    assert!(r
-        .profile_by_uri("https://ap-voc.cim4.eu/Contingency/2.3")
-        .is_some());
+    assert!(
+        r.profile_by_uri("https://ap-voc.cim4.eu/Contingency/2.3")
+            .is_some()
+    );
 }
 
 /// CGMES 3.0 has PROF files too (CGMES-AP): the profile has the RDFS's name, and its vocabulary its

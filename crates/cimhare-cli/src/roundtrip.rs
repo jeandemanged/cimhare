@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cimhare roundtrip`
 
-use crate::show::{self, count, number, SHOWN};
+use crate::show::{self, SHOWN, count, number};
 use crate::{Common, Failure, Outcome};
 use cimhare::io::{self, Input, ReadOptions, Style, WriteOptions};
 use cimhare::meta::{PropertyId, Registry};
@@ -10,7 +10,7 @@ use cimhare::store::{
     Dataset, Entry, Fragment, InstanceId, ObjectId, Statement, StatementValue, Value,
 };
 use clap::Args;
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
@@ -205,69 +205,72 @@ fn compare(before: &Dataset, file: InstanceId, after: &Dataset) -> Comparison {
         }
     };
     let a = before.instance(file);
-    if let Some(b) = after.instances().next() {
-        let file = a.info().name.as_str();
-        // header
-        let all: Vec<_> = a.header().map(Entry::Undeclared).collect();
-        let others: Vec<_> = b.header().map(Entry::Undeclared).collect();
-        result.statements += all.len() + usize::from(a.info().model.is_some());
-        let (mut lost, mut added) = c.entries(&all, &others);
-        if a.info().model != b.info().model {
-            lost.extend(a.info().model.clone());
-            added.extend(b.info().model.clone());
-        }
-        add(file, "header".into(), lost, added);
-        // objects; one can have several fragments in a file
-        let mut others: HashMap<ObjectId, Vec<Fragment<'_>>> = HashMap::new();
-        let mut new = vec![];
-        for f in b.fragments() {
-            match c.ids[f.object().id().index()] {
-                Some(id) => others.entry(id).or_default().push(f),
-                None => new.push(f),
+    match after.instances().next() {
+        Some(b) => {
+            let file = a.info().name.as_str();
+            // header
+            let all: Vec<_> = a.header().map(Entry::Undeclared).collect();
+            let others: Vec<_> = b.header().map(Entry::Undeclared).collect();
+            result.statements += all.len() + usize::from(a.info().model.is_some());
+            let (mut lost, mut added) = c.entries(&all, &others);
+            if a.info().model != b.info().model {
+                lost.extend(a.info().model.clone());
+                added.extend(b.info().model.clone());
             }
-        }
-        for f in a.fragments() {
-            let id = f.object().id();
-            let entries: Vec<_> = f.entries().collect();
-            result.statements += 1 + entries.iter().map(statements).sum::<usize>();
-            let name = || show::object(before, id);
-            let same_class = |o: &Fragment<'_>| o.class_iri() == f.class_iri();
-            let other = others
-                .get_mut(&id)
-                .and_then(|all| Some(all.remove(all.iter().position(same_class)?)));
-            match other {
-                None => add(
-                    file,
-                    name(),
-                    vec![format!("the object, {}", f.class_iri())],
-                    vec![],
-                ),
-                Some(o) => {
-                    let (lost, added) = c.entries(&entries, &o.entries().collect::<Vec<_>>());
-                    if !lost.is_empty() || !added.is_empty() {
-                        add(file, name(), lost, added);
+            add(file, "header".into(), lost, added);
+            // objects; one can have several fragments in a file
+            let mut others: HashMap<ObjectId, Vec<Fragment<'_>>> = HashMap::new();
+            let mut new = vec![];
+            for f in b.fragments() {
+                match c.ids[f.object().id().index()] {
+                    Some(id) => others.entry(id).or_default().push(f),
+                    None => new.push(f),
+                }
+            }
+            for f in a.fragments() {
+                let id = f.object().id();
+                let entries: Vec<_> = f.entries().collect();
+                result.statements += 1 + entries.iter().map(statements).sum::<usize>();
+                let name = || show::object(before, id);
+                let same_class = |o: &Fragment<'_>| o.class_iri() == f.class_iri();
+                let other = others
+                    .get_mut(&id)
+                    .and_then(|all| Some(all.remove(all.iter().position(same_class)?)));
+                match other {
+                    None => add(
+                        file,
+                        name(),
+                        vec![format!("the object, {}", f.class_iri())],
+                        vec![],
+                    ),
+                    Some(o) => {
+                        let (lost, added) = c.entries(&entries, &o.entries().collect::<Vec<_>>());
+                        if !lost.is_empty() || !added.is_empty() {
+                            add(file, name(), lost, added);
+                        }
                     }
                 }
             }
+            new.extend(others.into_values().flatten());
+            new.sort_by_key(|f| f.object().id());
+            for f in new {
+                let name = show::object(after, f.object().id());
+                add(
+                    file,
+                    name,
+                    vec![],
+                    vec![format!("the object, {}", f.class_iri())],
+                );
+            }
         }
-        new.extend(others.into_values().flatten());
-        new.sort_by_key(|f| f.object().id());
-        for f in new {
-            let name = show::object(after, f.object().id());
+        _ => {
             add(
-                file,
-                name,
+                &a.info().name,
+                "file".into(),
+                vec!["all of it".into()],
                 vec![],
-                vec![format!("the object, {}", f.class_iri())],
             );
         }
-    } else {
-        add(
-            &a.info().name,
-            "file".into(),
-            vec!["all of it".into()],
-            vec![],
-        );
     }
     result
 }
@@ -424,11 +427,13 @@ mod tests {
         };
         assert!(check("", "").is_empty());
         // the order does not count
-        assert!(check(
-            "<c:Line.r>1.5</c:Line.r><c:Thing.name>a</c:Thing.name>",
-            "<c:Thing.name>a</c:Thing.name><c:Line.r>1.5</c:Line.r>"
-        )
-        .is_empty());
+        assert!(
+            check(
+                "<c:Line.r>1.5</c:Line.r><c:Thing.name>a</c:Thing.name>",
+                "<c:Thing.name>a</c:Thing.name><c:Line.r>1.5</c:Line.r>"
+            )
+            .is_empty()
+        );
         let same = check(">1.5<", ">1.50001<");
         assert_eq!(same, [r#"Line _1 -["Line.r: 1.5"] +["Line.r: 1.50001"]"#]);
         assert_eq!(

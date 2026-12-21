@@ -3,7 +3,7 @@
 //! Canonical JSON dump.
 
 use crate::{Datatype, Multiplicity, ProfileSet, PropertyId};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::io::{self, Write};
 
 fn many(m: Multiplicity) -> String {

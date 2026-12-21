@@ -70,7 +70,7 @@ unsafe fn read<T>(
 
 /// A Float or Decimal attribute. `present` says whether a file gives a value; if not, `out` is left
 /// as it is. NaN and infinities are values.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_get_float(
     dataset: *const cimhare_dataset,
     object: u32,
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn cimhare_get_float(
     unsafe { read(dataset, object, property, Kind::Float, out, present, pick) }
 }
 /// An Integer attribute, as `cimhare_get_float`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_get_integer(
     dataset: *const cimhare_dataset,
     object: u32,
@@ -102,7 +102,7 @@ pub unsafe extern "C" fn cimhare_get_integer(
     unsafe { read(dataset, object, property, Kind::Integer, out, present, pick) }
 }
 /// A Boolean attribute, as `cimhare_get_float`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_get_boolean(
     dataset: *const cimhare_dataset,
     object: u32,
@@ -118,7 +118,7 @@ pub unsafe extern "C" fn cimhare_get_boolean(
     unsafe { read(dataset, object, property, Kind::Boolean, out, present, pick) }
 }
 /// The target of an association end that allows one target. `present` is false if there is none.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_get_object(
     dataset: *const cimhare_dataset,
     object: u32,
@@ -136,7 +136,7 @@ pub unsafe extern "C" fn cimhare_get_object(
                 PropertyId::End(_) => {
                     return Err(argument(
                         "the association can have several targets: use cimhare_targets",
-                    ))
+                    ));
                 }
                 PropertyId::Attribute(_) => return Err(argument("the property is an attribute")),
             };
@@ -177,7 +177,7 @@ unsafe fn set(
     })
 }
 /// Sets a Float or Decimal attribute.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_set_float(
     edit: *mut cimhare_edit,
     object: u32,
@@ -188,7 +188,7 @@ pub unsafe extern "C" fn cimhare_edit_set_float(
     unsafe { set(edit, object, property, Kind::Float, NewValue::Float(value)) }
 }
 /// Sets an Integer attribute.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_set_integer(
     edit: *mut cimhare_edit,
     object: u32,
@@ -207,7 +207,7 @@ pub unsafe extern "C" fn cimhare_edit_set_integer(
     }
 }
 /// Sets a Boolean attribute.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_edit_set_boolean(
     edit: *mut cimhare_edit,
     object: u32,

@@ -9,7 +9,7 @@ use cimhare::names::NameError;
 use pyo3::exceptions::{
     PyAttributeError, PyFileExistsError, PyKeyError, PyOSError, PyRuntimeError, PyValueError,
 };
-use pyo3::{import_exception, PyErr};
+use pyo3::{PyErr, import_exception};
 use std::io::Error as OsError;
 
 import_exception!(cimhare, ProfileError);

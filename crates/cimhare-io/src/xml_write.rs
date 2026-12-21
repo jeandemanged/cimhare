@@ -3,7 +3,7 @@
 //! Writes CIM/XML.
 
 use crate::fill::{RDF, TYPE};
-use crate::header::{Vocabulary, MD};
+use crate::header::{MD, Vocabulary};
 use crate::{Style, WriteError};
 use cimhare_meta::{AttrId, ClassId, Datatype, EndId, Primitive, PropertyId};
 use cimhare_store::{
@@ -279,7 +279,7 @@ fn escape(s: &str, attribute: bool, out: &mut String) -> Done {
                 let _ = write!(out, "&#{};", u32::from(c));
             }
             '\0'..='\x1F' | '\u{FFFE}' | '\u{FFFF}' => {
-                return Err(Bad(format!("XML has no character {c:?}")))
+                return Err(Bad(format!("XML has no character {c:?}")));
             }
             c => out.push(c),
         }

@@ -4,13 +4,13 @@
 #![cfg(feature = "arrow")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use arrow_array::Array;
 use arrow_array::cast::AsArray;
 use arrow_array::types::Int32Type;
-use arrow_array::Array;
 use arrow_schema::DataType;
 use cimhare::arrow::{class_table, default_columns, table, write_dir};
 use cimhare::columns::{self, Values};
-use cimhare::io::{read, Input, ReadOptions};
+use cimhare::io::{Input, ReadOptions, read};
 use cimhare::meta::*;
 use cimhare::names;
 use cimhare::store::*;

@@ -9,7 +9,7 @@ members = ["crates/*", "bindings/python"]
 version = "0.1.0-dev"
 authors = ["Damien Jeandemange <damien.jeandemange@gmail.com>"]
 repository = "https://github.com/jeandemanged/cimhare"
-edition = "2021"
+edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
 

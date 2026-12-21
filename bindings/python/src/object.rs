@@ -4,20 +4,20 @@
 
 use crate::dataset::Instance;
 use crate::errors::{self, UnresolvedError};
-use crate::profiles::{class_id, Property};
+use crate::profiles::{Property, class_id};
 use crate::shared::{Data, Member, Shared};
-use crate::value::{dict, gather, new_value, Out};
+use crate::value::{Out, dict, gather, new_value};
 use cimhare::binding::{Change, ModelError, NewValue};
 use cimhare::columns::{self, Column, Values};
 use cimhare::meta::{AttrId, ClassId, EndId, PropertyId};
 use cimhare::names::{self, NameError};
 use cimhare::store::{self, Dataset, InstanceId, ObjectId};
 use numpy::PyArray1;
+use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyFloat, PyList, PySlice, PyString, PyTuple};
-use pyo3::IntoPyObjectExt;
 use std::collections::{HashMap, HashSet};
 
 /// Why a property of an object cannot be used.
@@ -672,14 +672,14 @@ impl Objects {
         let py = name.py();
         let property = Property::single(name)?;
         let values = NewValues::new(values)?;
-        if let NewValues::Each(v) = &values {
-            if v.len() != self.ids.len() {
-                return Err(PyValueError::new_err(format!(
-                    "{} values for {} objects",
-                    v.len(),
-                    self.ids.len()
-                )));
-            }
+        if let NewValues::Each(v) = &values
+            && v.len() != self.ids.len()
+        {
+            return Err(PyValueError::new_err(format!(
+                "{} values for {} objects",
+                v.len(),
+                self.ids.len()
+            )));
         }
         let changes = |ds: &Dataset| {
             let mut changes = Vec::with_capacity(self.ids.len());

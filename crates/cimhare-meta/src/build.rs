@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Merges the files of a profile set, and checks that they agree.
 
+use crate::ResourceId;
 use crate::model::{
     AttrData, ClassData, Element, EndData, EnumData, LiteralData, ProfileSet, UnitData,
 };
-use crate::profile::{ClassUsage, ProfileData, ResourceData, ROLES};
+use crate::profile::{ClassUsage, ProfileData, ROLES, ResourceData};
 use crate::rdfs::ProfResource;
-use crate::rdfs::{local_name, File, Subject};
-use crate::ResourceId;
+use crate::rdfs::{File, Subject, local_name};
 use crate::{
     AttrId, ClassId, Datatype, Diagnostic, DiagnosticKind, EndId, EnumId, Error, Multiplicity,
     Primitive, ProfileId, PropertyId, SourceLocation,
@@ -178,7 +178,7 @@ fn merge<'a>(
                         first,
                         second: f.at(s),
                         message: "one profile exchanges this end, another its inverse".into(),
-                    })
+                    });
                 }
                 (a, b) => a.or(b),
             };
@@ -861,15 +861,15 @@ fn prof(set: &mut ProfileSet, files: &[File], rdfs_files: &[(String, usize)], di
                 Some(i) => {
                     taken.insert(i, name.clone());
                     let p = &mut set.profiles[i];
-                    if let (Some(a), Some(b)) = (&p.keyword, &h.keyword) {
-                        if a != b {
-                            diags.add(
-                                DiagnosticKind::ConflictingDetail,
-                                &name,
-                                &at,
-                                format!("the RDFS gives keyword {a}, PROF {b}; PROF is used"),
-                            );
-                        }
+                    if let (Some(a), Some(b)) = (&p.keyword, &h.keyword)
+                        && a != b
+                    {
+                        diags.add(
+                            DiagnosticKind::ConflictingDetail,
+                            &name,
+                            &at,
+                            format!("the RDFS gives keyword {a}, PROF {b}; PROF is used"),
+                        );
                     }
                     p.vocabularies = vocabs;
                     i
