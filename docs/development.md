@@ -123,7 +123,7 @@ nightly workflow fuzzes each target for five minutes.
 - `ci.yml`, on every push and pull request: formatting, clippy, docs, MSRV, and on Linux x86_64 and aarch64,
   Windows x86_64 and macOS arm64 the Rust, C, Python and Java tests and the typed packages.
 - `nightly.yml`: the slow tests and fuzzing.
-- `prerelease.yml`, by hand (from `init` for now): a development build, see below.
+- `prerelease.yml`, by hand, from `main`: a development build, see below.
 - `release.yml`, on a tag `vX.Y.Z`: see below.
 
 ## Releasing

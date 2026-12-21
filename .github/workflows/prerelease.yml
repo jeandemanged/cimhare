@@ -3,7 +3,7 @@
 
 name: Pre-release
 
-# A development build, by hand, from the branch init only for now:
+# A development build, by hand, from the branch main only:
 #   - the Python packages to TestPyPI, as X.Y.Z.devN where N is the run number;
 #   - the Java jars to the Maven Central snapshots, as X.Y.Z-SNAPSHOT;
 #   - the C archives as artifacts of the run.
@@ -22,10 +22,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: Only from init
-        if: github.ref != 'refs/heads/init'
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
         run: |
-          echo "::error::the pre-release runs from the branch init only, not ${GITHUB_REF_NAME}"
+          echo "::error::the pre-release runs from the branch main only, not ${GITHUB_REF_NAME}"
           exit 1
       - uses: actions/checkout@v7
       - name: A development version
