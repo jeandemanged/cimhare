@@ -83,6 +83,7 @@ def test_constants(profiles):
     assert "Line" in C and C.Line in C and "line" not in C and 3 not in C
     assert len(list(C)) == len(C) and {"Line", "Pin"} <= set(dir(C)) and "r" in dir(C.Line)
     assert str(C.Pin.Line / C.Line.r) == str(C.Pin.Line / "Line.r") == "Pin.Line/Line.r"
+    assert str("Pin.Line" / C.Line.r) == "Pin.Line/Line.r"
     for wrong in (lambda: C.line, lambda: C.Line.R):
         with pytest.raises(AttributeError, match="similar"):
             wrong()

@@ -3,9 +3,9 @@
 
 """Read, edit and write IEC CIM models (CGMES, NC and any other profile with RDFS files)."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from os import PathLike
-from typing import Union
+from typing import Any, NoReturn, Union
 
 
 from . import _cimhare
@@ -59,49 +59,55 @@ Sequence.register(Objects)
 Sequence.register(Changes)
 
 
-class Table(Mapping):
-    """Columns under the paths they were asked for. The arrays are copies."""
+class Table(Mapping[Any, Any]):
+    """Columns under the paths they were asked for, as text. The arrays are copies. Made by
+    `Objects.columns`."""
 
     __slots__ = ("_objects", "_columns", "_invalid")
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> NoReturn:
+        """Not to be called: tables are made by `Objects.columns`."""
         raise TypeError("tables are made by Objects.columns")
 
     @classmethod
-    def _new(cls, objects, columns, invalid):
+    def _new(cls, objects: Objects, columns: dict[str, Any], invalid: dict[str, int]) -> "Table":
+        """For the compiled module."""
         self = cls.__new__(cls)
         self._objects, self._columns, self._invalid = objects, columns, invalid
         return self
 
     @property
-    def objects(self):
+    def objects(self) -> Objects:
         """The object of each row."""
         return self._objects
 
     @property
-    def iris(self):
+    def iris(self) -> list[str]:
         """The IRI of each row."""
         return self._objects._iris()
 
     @property
-    def invalid(self):
+    def invalid(self) -> dict[str, int]:
         """Number of invalid values, for the columns that have any."""
         return dict(self._invalid)
 
-    def __getitem__(self, path):
+    def __getitem__(self, path: Any) -> Any:
+        """The column of a path, as asked for."""
         return self._columns[str(path)]
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[str]:
+        """The paths, as asked for."""
         return iter(self._columns)
 
-    def __len__(self):
+    def __len__(self) -> int:
+        """Number of columns."""
         return len(self._columns)
 
     # comparing arrays gives arrays, so the comparison of mappings would fail
     __eq__ = object.__eq__
     __hash__ = object.__hash__
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<Table: {len(self._objects)} rows, {', '.join(self._columns)}>"
 
 
@@ -133,4 +139,4 @@ class DeleteRefused(EditError):
     """Objects that stay need a deleted one. `needed_by` lists their references: object, property,
     target."""
 
-    needed_by: list = []
+    needed_by: list[Any] = []

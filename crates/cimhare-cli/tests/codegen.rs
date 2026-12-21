@@ -53,7 +53,7 @@ fn small() {
         text.contains("class Line(") && text.contains("class Pin("),
         "{text}"
     );
-    assert!(text.contains("def lines(self) -> cimhare.Objects:"));
+    assert!(text.contains("def lines(self) -> cimhare.Objects[Line]:"));
     assert!(pkg.join("py.typed").exists());
     assert_eq!(std::fs::read_dir(pkg.join("profiles")).unwrap().count(), 2);
     // java needs its package

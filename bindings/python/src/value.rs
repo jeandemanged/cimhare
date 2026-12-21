@@ -211,7 +211,9 @@ impl Compound {
 #[pyclass(frozen, eq, hash, get_all, module = "cimhare")]
 #[derive(PartialEq, Eq, Hash)]
 pub(crate) struct LangStr {
+    /// The text.
     text: String,
+    /// Language tag, such as `en`.
     language: String,
 }
 #[pymethods]
@@ -237,6 +239,7 @@ impl LangStr {
 #[pyclass(frozen, eq, hash, get_all, module = "cimhare")]
 #[derive(PartialEq, Eq, Hash)]
 pub(crate) struct Invalid {
+    /// The text as in the file.
     text: String,
 }
 #[pymethods]

@@ -44,3 +44,66 @@ def test_nc25() -> None:
         assert len(p.read(CO).contingencies()) > 0
     else:
         pytest.skip("no test data: run ENTSOE/fetch")
+
+
+PACKAGES = ["cimhare_cgmes24", "cimhare_cgmes3", "cimhare_nc25"]
+
+USE = '''
+from typing import assert_type
+
+import cimhare
+import cimhare_cgmes3 as cg
+
+
+def use(ds: cg.Dataset) -> None:
+    lines = ds.ac_line_segments()
+    assert_type(lines, cimhare.Objects[cg.ACLineSegment])
+    assert_type(lines[0], cg.ACLineSegment)
+    assert_type(lines[0].r, float | None)
+    assert_type(lines[0].terminals, cimhare.Targets[cg.Terminal])
+    assert_type(ds.ac_line_segment("_x"), cg.ACLineSegment | None)
+    assert_type(cg.ACLineSegment.R, str)
+    assert_type(cg.UnitSymbol.IRI, str)
+'''
+
+
+def test_types(tmp_path: Path) -> None:
+    """The packages pass mypy --strict, and give the types of their classes."""
+    import subprocess
+    import sys
+
+    pytest.importorskip("mypy")
+    (tmp_path / "use.py").write_text(USE)
+    mypy = [sys.executable, "-m", "mypy", "--strict", "--cache-dir", str(tmp_path / "cache")]
+    for args in ([a for p in PACKAGES for a in ("-p", p)], [str(tmp_path / "use.py")]):
+        done = subprocess.run([*mypy, *args], capture_output=True, text=True)
+        assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_docstrings() -> None:
+    """Every class, method and property has a docstring; an enumeration's IRI is not a literal."""
+    import enum
+    import importlib
+    import inspect
+
+    for name in PACKAGES:
+        p = importlib.import_module(name)
+        missing = []
+        for cname, c in vars(p).items():
+            if not inspect.isclass(c) or c.__module__ != name:
+                continue
+            if not (c.__doc__ or "").strip():
+                missing.append(cname)
+            if issubclass(c, enum.Enum):
+                assert "IRI" not in c.__members__, cname
+                continue
+            for mname, m in vars(c).items():
+                if mname.startswith("_") or not (inspect.isfunction(m) or isinstance(m, (property, classmethod))):
+                    continue
+                f = m.__func__ if isinstance(m, classmethod) else m
+                if not (f.__doc__ or "").strip():
+                    missing.append(f"{cname}.{mname}")
+        for fname in ("read", "wrap", "check", "profile_set"):
+            if not (getattr(p, fname).__doc__ or "").strip():
+                missing.append(fname)
+        assert not missing, f"{name}: {missing[:20]}"

@@ -148,6 +148,7 @@ impl Dataset {
         t.found.clear();
         Ok(())
     }
+    /// The profile set the dataset was read with.
     #[getter]
     fn profiles(&self, py: Python<'_>) -> Py<ProfileSet> {
         self.profiles.clone_ref(py)
@@ -660,22 +661,31 @@ pub(crate) struct Header {
     data: Shared<Data>,
     instance: InstanceId,
     #[pyo3(get)]
+    /// Model id, such as `urn:uuid:…`.
     id: String,
     #[pyo3(get)]
+    /// When the model was made, as in the file.
     created: Option<String>,
     #[pyo3(get)]
+    /// The time the model is for, as in the file.
     scenario_time: Option<String>,
     #[pyo3(get)]
+    /// Version of the model, as in the file.
     version: Option<String>,
     #[pyo3(get)]
+    /// Description of the model.
     description: Option<String>,
     #[pyo3(get)]
+    /// IRI of the modelling authority.
     modeling_authority_set: Option<String>,
     #[pyo3(get)]
+    /// URIs of the profiles the file conforms to.
     profiles: Vec<String>,
     #[pyo3(get)]
+    /// Model ids of the models it needs.
     dependent_on: Vec<String>,
     #[pyo3(get)]
+    /// Model ids of the models it replaces.
     supersedes: Vec<String>,
 }
 impl Header {
@@ -767,9 +777,15 @@ impl Header {
 /// What a write did.
 #[pyclass(frozen, get_all, module = "cimhare")]
 pub(crate) struct WriteReport {
+    /// The files written, in order.
     files: Vec<Py<Written>>,
+    /// (file, object, property, target) of references that neither the file nor a file it depends
+    /// on defines.
     missing: Py<PyAny>,
+    /// Model ids that files written depend on but no loaded file has; references that could be in
+    /// them are not reported.
     not_loaded: Vec<String>,
+    /// Files not written that name a model by an id it no longer has.
     stale: Vec<Instance>,
 }
 impl WriteReport {
@@ -826,10 +842,15 @@ fn missing(py: Python<'_>, data: &Shared<Data>, m: &[io::Missing]) -> PyResult<P
 /// One file written.
 #[pyclass(frozen, get_all, module = "cimhare")]
 pub(crate) struct Written {
+    /// The file of the dataset.
     instance: Instance,
+    /// Name of the file written, in the directory or zip.
     name: String,
+    /// Model id written; None without a header.
     id: Option<String>,
+    /// The model id it replaces, if it got a new header.
     supersedes: Option<String>,
+    /// Whether it got a new header: new id, `created`, `Supersedes`.
     new_header: bool,
 }
 #[pymethods]
@@ -842,10 +863,15 @@ impl Written {
 /// Something that was repaired or looked odd.
 #[pyclass(frozen, get_all, module = "cimhare")]
 pub(crate) struct ReadWarning {
+    /// Such as `"InvalidValue"`.
     kind: String,
+    /// Name of the file, as `Instance.name`.
     file: String,
+    /// 0 if it is not about a line.
     line: u32,
+    /// What happened.
     message: String,
+    /// How often it occurs in the file.
     count: usize,
 }
 impl From<Notice> for ReadWarning {

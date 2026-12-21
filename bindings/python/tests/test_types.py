@@ -25,3 +25,21 @@ def test_stub():
 
 def test_example(tmp_path):
     run("mypy", "--strict", "--cache-dir", tmp_path, "examples/tour.py")
+
+
+def test_docstrings():
+    """Every class and public member of the compiled module has a docstring at runtime."""
+    import inspect
+
+    import cimhare
+
+    missing = []
+    for cname, c in vars(cimhare._cimhare).items():
+        if not inspect.isclass(c):
+            continue
+        if not (c.__doc__ or "").strip():
+            missing.append(cname)
+        for mname, m in vars(c).items():
+            if not mname.startswith("_") and not (getattr(m, "__doc__", None) or "").strip():
+                missing.append(f"{cname}.{mname}")
+    assert not missing, missing

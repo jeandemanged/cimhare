@@ -1,6 +1,5 @@
 # What `python -m mypy.stubtest` cannot know.
 # provided through __getattribute__ or as a slot
 cimhare\..*\.__getattr__
-cimhare\.PropertyRef\.__rtruediv__
-# raises: tables are made by Objects.columns
-cimhare\.Table\.__init__
+# Objects[...] comes from the generic Sequence in the stub
+cimhare\.Objects\.__class_getitem__

@@ -512,6 +512,15 @@ impl Objects {
 }
 #[pymethods]
 impl Objects {
+    /// `Objects[ACLineSegment]`, for type hints.
+    #[classmethod]
+    fn __class_getitem__(
+        cls: &Bound<'_, pyo3::types::PyType>,
+        item: &Bound<'_, PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let alias = cls.py().import("types")?.getattr("GenericAlias")?;
+        Ok(alias.call1((cls, item))?.unbind())
+    }
     fn __len__(&self) -> usize {
         self.ids.len()
     }

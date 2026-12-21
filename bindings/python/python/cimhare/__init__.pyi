@@ -46,9 +46,9 @@ from os import PathLike
 from types import TracebackType
 import datetime
 from collections.abc import Callable
-from typing import Any, ClassVar, Literal, Self, final, overload
+from typing import Any, ClassVar, Literal, NoReturn, Self, final, overload
 
-from typing_extensions import disjoint_base
+from typing_extensions import TypeVar, disjoint_base
 
 import numpy as np
 import numpy.typing as npt
@@ -80,12 +80,14 @@ class ProfileSet:
     """Profiles imported together. Immutable."""
 
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Label for messages: the `name` given to `load_profiles`, or the first path."""
     @property
     def diagnostics(self) -> list[str]:
         """Quirks of the RDFS files that were repaired."""
     @property
-    def profiles(self) -> list[Profile]: ...
+    def profiles(self) -> list[Profile]:
+        """The profiles of the set, such as EQ, SSH, TP."""
     @property
     def classes(self) -> Classes:
         """Constants for all classes and their properties."""
@@ -97,7 +99,8 @@ class ProfileSet:
     def profile(self, name: str) -> Profile:
         """A profile by URI, or by keyword (`EQ`) if one profile has it."""
     @property
-    def enumerations(self) -> list[EnumInfo]: ...
+    def enumerations(self) -> list[EnumInfo]:
+        """All enumerations, described."""
     def enumeration(self, name: str) -> EnumInfo:
         """By local name or IRI."""
 
@@ -113,12 +116,16 @@ class Classes:
     An unknown name raises `AttributeError`. Tab completion lists the names.
     """
 
-    def __getattr__(self, name: str, /) -> ClassRef: ...
+    def __getattr__(self, name: str, /) -> ClassRef:
+        """The class of this local name, such as `ACLineSegment`."""
     def __getitem__(self, name: str, /) -> ClassRef:
         """Also takes an IRI."""
-    def __contains__(self, name: object, /) -> bool: ...
-    def __iter__(self) -> Iterator[ClassRef]: ...
-    def __len__(self) -> int: ...
+    def __contains__(self, name: object, /) -> bool:
+        """Whether the profile set has a class of this name or IRI."""
+    def __iter__(self) -> Iterator[ClassRef]:
+        """All classes, as constants."""
+    def __len__(self) -> int:
+        """Number of classes."""
     def __dir__(self) -> list[str]: ...
 
 @final
@@ -126,8 +133,10 @@ class ClassRef:
     """A class as a constant. Its attributes are the properties of the class and nothing else;
     `str()` gives the name, and `ProfileSet.class_info` describes it."""
 
-    def __getattr__(self, name: str, /) -> PropertyRef: ...
-    def __getitem__(self, name: str, /) -> PropertyRef: ...
+    def __getattr__(self, name: str, /) -> PropertyRef:
+        """A property of the class, also an inherited one, by short name: `C.ACLineSegment.r`."""
+    def __getitem__(self, name: str, /) -> PropertyRef:
+        """A property by any form of its name, also an IRI."""
     def __dir__(self) -> list[str]: ...
     def __str__(self) -> str: ...
     def __hash__(self) -> int: ...
@@ -138,7 +147,10 @@ class PropertyRef:
     """A property, or a path of several, as a constant. `str()` gives the qualified name, such as
     `"IdentifiedObject.name"`; `/` makes a path."""
 
-    def __truediv__(self, other: PropertyRef | str, /) -> PropertyRef: ...
+    def __truediv__(self, other: PropertyRef | str, /) -> PropertyRef:
+        """A path: this property, then `other` on its target."""
+    def __rtruediv__(self, other: str, /) -> PropertyRef:
+        """A path: the property named `other`, then this one on its target."""
     def __str__(self) -> str: ...
     def __hash__(self) -> int: ...
     def __eq__(self, other: object, /) -> bool: ...
@@ -151,20 +163,26 @@ class Profile:
     """One profile of a set, such as EQ."""
 
     @property
-    def keyword(self) -> str | None: ...
+    def keyword(self) -> str | None:
+        """Short name, such as `EQ`; None if the files give none."""
     @property
-    def title(self) -> str: ...
+    def title(self) -> str:
+        """Name, such as `Equipment`."""
     @property
-    def version(self) -> str | None: ...
+    def version(self) -> str | None:
+        """Version as the RDFS files give it, such as `3.0.0`."""
     @property
-    def uris(self) -> list[str]: ...
+    def uris(self) -> list[str]:
+        """The URIs that model headers use to name the profile, its own first."""
     @property
     def iri(self) -> str:
         """The name model headers use; empty if it has none."""
     @property
-    def identifier(self) -> str | None: ...
+    def identifier(self) -> str | None:
+        """Identifier from the PROF description, if loaded."""
     @property
-    def description(self) -> str | None: ...
+    def description(self) -> str | None:
+        """Description from the PROF description, if loaded."""
     @property
     def prior_version(self) -> str | None:
         """The IRI of the version before."""
@@ -174,7 +192,8 @@ class Profile:
     @property
     def resources(self) -> list[ResourceInfo]:
         """Its resources: vocabulary, constraints, specification..."""
-    def resources_with(self, role: Role) -> list[ResourceInfo]: ...
+    def resources_with(self, role: Role) -> list[ResourceInfo]:
+        """Its resources that have the role, such as `Role.CONSTRAINTS`."""
     @property
     def vocabularies(self) -> list[ResourceInfo]:
         """Its vocabularies, which give its classes: usually one; empty if its RDFS is not loaded."""
@@ -189,9 +208,11 @@ class ResourceInfo:
     """A resource of one or more profiles: a vocabulary, constraints, a specification..."""
 
     @property
-    def iri(self) -> str: ...
+    def iri(self) -> str:
+        """IRI of the resource."""
     @property
-    def role(self) -> Role: ...
+    def role(self) -> Role:
+        """What it is for; `Role.OTHER` for a role cimhare does not know, see `role_iri`."""
     @property
     def role_iri(self) -> str | None:
         """The IRI of its role, also one cimhare does not know."""
@@ -202,11 +223,14 @@ class ResourceInfo:
     def format(self) -> str | None:
         """Media type."""
     @property
-    def conforms_to(self) -> list[str]: ...
+    def conforms_to(self) -> list[str]:
+        """IRIs of the standards it conforms to."""
     @property
-    def label(self) -> str | None: ...
+    def label(self) -> str | None:
+        """Name, as the PROF files give it."""
     @property
-    def description(self) -> str | None: ...
+    def description(self) -> str | None:
+        """Description, as the PROF files give it."""
     @property
     def profiles(self) -> list[Profile]:
         """The profiles that list it."""
@@ -255,31 +279,40 @@ class Multiplicity:
     """Number of values allowed in one profile."""
 
     @property
-    def min(self) -> int: ...
+    def min(self) -> int:
+        """Least number of values."""
     @property
     def max(self) -> int | None:
         """`None` if unbounded."""
     @property
-    def is_mandatory(self) -> bool: ...
+    def is_mandatory(self) -> bool:
+        """Whether `min` is at least 1."""
     @property
-    def is_many(self) -> bool: ...
+    def is_many(self) -> bool:
+        """Whether more than one value is allowed."""
 
 @final
 class ClassInfo:
+    """A class of the profile set: a type of objects, or of compound values."""
+
     @property
     def id(self) -> int:
         """Number of it in its profile set, the one Java and C use."""
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Local name, such as `ACLineSegment`."""
     @property
-    def iri(self) -> str: ...
+    def iri(self) -> str:
+        """Full IRI."""
     @property
-    def documentation(self) -> str | None: ...
+    def documentation(self) -> str | None:
+        """Description from the RDFS files."""
     @property
     def stereotypes(self) -> list[str]:
         """Those cimhare does not interpret, such as `European`."""
     @property
-    def superclasses(self) -> list[ClassInfo]: ...
+    def superclasses(self) -> list[ClassInfo]:
+        """Direct superclasses."""
     @property
     def subclasses(self) -> list[ClassInfo]:
         """Direct subclasses."""
@@ -303,6 +336,8 @@ class ClassInfo:
 
 @final
 class PropertyInfo:
+    """An attribute or an end of an association, of a class of the profile set."""
+
     @property
     def id(self) -> int:
         """Number of it in its profile set, the one Java and C use."""
@@ -310,20 +345,26 @@ class PropertyInfo:
     def name(self) -> str:
         """Short name, such as `r`."""
     @property
-    def iri(self) -> str: ...
+    def iri(self) -> str:
+        """Full IRI."""
     @property
-    def documentation(self) -> str | None: ...
+    def documentation(self) -> str | None:
+        """Description from the RDFS files."""
     @property
-    def stereotypes(self) -> list[str]: ...
+    def stereotypes(self) -> list[str]:
+        """Those cimhare does not interpret, such as `European`."""
     @property
-    def declaring_class(self) -> ClassInfo: ...
+    def declaring_class(self) -> ClassInfo:
+        """The class that declares it; subclasses inherit it."""
     @property
     def type(self) -> str:
         """`"Float"`, `"String"`, … or the name of the enumeration, compound or target class."""
     @property
-    def value_type(self) -> ValueType: ...
+    def value_type(self) -> ValueType:
+        """Kind of its values."""
     @property
-    def is_association(self) -> bool: ...
+    def is_association(self) -> bool:
+        """Whether its values are objects."""
     @property
     def is_many(self) -> bool:
         """Whether objects return a list."""
@@ -334,7 +375,8 @@ class PropertyInfo:
     def unit(self) -> str | None:
         """Such as `"kV"`."""
     @property
-    def enumeration(self) -> EnumInfo | None: ...
+    def enumeration(self) -> EnumInfo | None:
+        """The enumeration of its values, for an enumeration attribute."""
     @property
     def target(self) -> ClassInfo | None:
         """Target class of an association, or class of a compound."""
@@ -349,21 +391,28 @@ class PropertyInfo:
 
 @final
 class EnumInfo:
+    """An enumeration of the profile set, such as `UnitSymbol`."""
+
     @property
     def id(self) -> int:
         """Number of it in its profile set, the one Java and C use."""
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Local name, such as `UnitSymbol`."""
     @property
-    def iri(self) -> str: ...
+    def iri(self) -> str:
+        """Full IRI."""
     @property
-    def documentation(self) -> str | None: ...
+    def documentation(self) -> str | None:
+        """Description from the RDFS files."""
     @property
     def literals(self) -> list[LiteralInfo]:
         """In the order of the RDFS files."""
 
 @final
 class LiteralInfo:
+    """A value of an enumeration, such as `UnitSymbol.kV`."""
+
     @property
     def id(self) -> int:
         """Number of it in its profile set, the one Java and C use."""
@@ -371,11 +420,14 @@ class LiteralInfo:
     def name(self) -> str:
         """Without the enumeration, such as `kV` or `s`."""
     @property
-    def iri(self) -> str: ...
+    def iri(self) -> str:
+        """Full IRI, such as `…#UnitSymbol.kV`."""
     @property
-    def documentation(self) -> str | None: ...
+    def documentation(self) -> str | None:
+        """Description from the RDFS files."""
     @property
-    def enumeration(self) -> EnumInfo: ...
+    def enumeration(self) -> EnumInfo:
+        """The enumeration it belongs to."""
 
 # --- reading
 
@@ -408,7 +460,8 @@ class Dataset:
         """For generated packages: the class of each class IRI, for every object returned from now on."""
 
     @property
-    def profiles(self) -> ProfileSet: ...
+    def profiles(self) -> ProfileSet:
+        """The profile set the dataset was read with."""
     @property
     def warnings(self) -> list[ReadWarning]:
         """What was repaired or looked odd, in input order."""
@@ -433,8 +486,10 @@ class Dataset:
 
         Also gives objects that are only referred to, see `Object.is_resolved`.
         """
-    def get(self, iri: str) -> Object | None: ...
-    def __contains__(self, iri: str, /) -> bool: ...
+    def get(self, iri: str) -> Object | None:
+        """The object with an identifier, as `ds[iri]`, or None if no file mentions it."""
+    def __contains__(self, iri: str, /) -> bool:
+        """Whether some file mentions the identifier."""
     __iter__: None  # use `objects`
     def __len__(self) -> int:
         """Number of objects that some file describes."""
@@ -606,7 +661,8 @@ class WriteReport:
     """What a write did."""
 
     @property
-    def files(self) -> list[Written]: ...
+    def files(self) -> list[Written]:
+        """The files written, in order."""
     @property
     def missing(self) -> list[tuple[Instance, Object, str, Object]]:
         """(file, object, property, target) of references that neither the file nor a file it depends
@@ -621,10 +677,14 @@ class WriteReport:
 
 @final
 class Written:
+    """One file a write made."""
+
     @property
-    def instance(self) -> Instance: ...
+    def instance(self) -> Instance:
+        """The file of the dataset."""
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Name of the file written, in the directory or zip."""
     @property
     def id(self) -> str | None:
         """Model id written; None without a header."""
@@ -632,17 +692,22 @@ class Written:
     def supersedes(self) -> str | None:
         """The model id it replaces, if it got a new header."""
     @property
-    def new_header(self) -> bool: ...
+    def new_header(self) -> bool:
+        """Whether it got a new header: new id, `created`, `Supersedes`."""
 
 @final
 class Edit:
-    def __enter__(self) -> Edit: ...
+    """A block of changes, made by `Dataset.edit`: `with ds.edit("message"): ...`."""
+
+    def __enter__(self) -> Edit:
+        """Starts the block."""
     def __exit__(
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
         traceback: TracebackType | None,
-    ) -> None: ...
+    ) -> None:
+        """Applies the changes of the block as one commit, or none if it raises."""
 
 @final
 class Instance:
@@ -652,9 +717,11 @@ class Instance:
     def name(self) -> str:
         """Path of the file, for a file in a zip `grid.zip/EQ.xml`."""
     @property
-    def profiles(self) -> list[Profile]: ...
+    def profiles(self) -> list[Profile]:
+        """The profiles of the file, from its header, or chosen by its content."""
     @property
-    def header(self) -> Header | None: ...
+    def header(self) -> Header | None:
+        """The model header; None if the file has none."""
     def describe(self, iri: str, class_name: ClassName) -> Object:
         """Adds an object to this file without defining it (`rdf:about`), as SSH adds to what EQ
         defines. Works when the file that defines it is not loaded. The profiles of the file must have
@@ -666,33 +733,42 @@ class Header:
     header when written; the journal records it. `id` and `created` are the writer's."""
 
     @property
-    def id(self) -> str: ...
+    def id(self) -> str:
+        """Model id, such as `urn:uuid:…`."""
     @property
-    def created(self) -> str | None: ...
+    def created(self) -> str | None:
+        """When the model was made, as in the file."""
     @property
-    def scenario_time(self) -> str | None: ...
+    def scenario_time(self) -> str | None:
+        """The time the model is for, as in the file."""
     @scenario_time.setter
     def scenario_time(self, value: str | None) -> None: ...
     @property
-    def version(self) -> str | None: ...
+    def version(self) -> str | None:
+        """Version of the model, as in the file."""
     @version.setter
     def version(self, value: str | None) -> None: ...
     @property
-    def description(self) -> str | None: ...
+    def description(self) -> str | None:
+        """Description of the model."""
     @description.setter
     def description(self, value: str | None) -> None: ...
     @property
-    def modeling_authority_set(self) -> str | None: ...
+    def modeling_authority_set(self) -> str | None:
+        """IRI of the modelling authority."""
     @modeling_authority_set.setter
     def modeling_authority_set(self, value: str | None) -> None: ...
     @property
-    def profiles(self) -> list[str]: ...
+    def profiles(self) -> list[str]:
+        """URIs of the profiles the file conforms to."""
     @property
-    def dependent_on(self) -> list[str]: ...
+    def dependent_on(self) -> list[str]:
+        """Model ids of the models it needs."""
     @dependent_on.setter
     def dependent_on(self, value: list[str]) -> None: ...
     @property
-    def supersedes(self) -> list[str]: ...
+    def supersedes(self) -> list[str]:
+        """Model ids of the models it replaces."""
     @supersedes.setter
     def supersedes(self, value: list[str]) -> None: ...
 
@@ -751,12 +827,18 @@ class Object:
     def instances(self) -> list[Instance]:
         """The files that describe the object."""
 
-    def __getattr__(self, name: str, /) -> Any: ...
-    def __setattr__(self, name: str, value: Any, /) -> None: ...
-    def __delattr__(self, name: str, /) -> None: ...
-    def __getitem__(self, name: PropertyName, /) -> Any: ...
-    def __setitem__(self, name: PropertyName, value: Any, /) -> None: ...
-    def __delitem__(self, name: PropertyName, /) -> None: ...
+    def __getattr__(self, name: str, /) -> Any:
+        """A property of the class: a value, an `Object`, `Targets`, or None if no file gives it."""
+    def __setattr__(self, name: str, value: Any, /) -> None:
+        """Sets a property: one commit, or part of the `edit` block."""
+    def __delattr__(self, name: str, /) -> None:
+        """Removes a property: one commit, or part of the `edit` block."""
+    def __getitem__(self, name: PropertyName, /) -> Any:
+        """A property by any form of its name: `obj["ACLineSegment.r"]`, `obj[C.ACLineSegment.r]`."""
+    def __setitem__(self, name: PropertyName, value: Any, /) -> None:
+        """Sets a property by any form of its name."""
+    def __delitem__(self, name: PropertyName, /) -> None:
+        """Removes a property by any form of its name."""
     def __dir__(self) -> list[str]:
         """Includes the properties of the class, so that tab completion finds them."""
     def __hash__(self) -> int: ...
@@ -776,16 +858,25 @@ class Object:
     def referrers(self) -> list[tuple[str, Object]]:
         """Every object that refers to this one, with the qualified name of the property."""
 
+_O = TypeVar("_O", bound=Object, default=Object, covariant=True)
+
 @disjoint_base
-class Objects(Sequence[Object]):
-    """Several objects, in order. The list is fixed when it is made; the objects are live."""
+class Objects(Sequence[_O]):
+    """Several objects, in order, held as an array of object numbers: a read-only sequence, like a
+    tuple, not a copy of the objects. The list is fixed when it is made; the objects are live.
+
+    Generated packages give the class of the objects: `Objects[ACLineSegment]`.
+    """
 
     @overload
-    def __getitem__(self, index: int, /) -> Object: ...
+    def __getitem__(self, index: int, /) -> _O:
+        """The object at a position, or the objects of a slice."""
     @overload
-    def __getitem__(self, index: slice, /) -> Objects: ...
-    def __len__(self) -> int: ...
-    def __iter__(self) -> Iterator[Object]: ...
+    def __getitem__(self, index: slice, /) -> Objects[_O]: ...
+    def __len__(self) -> int:
+        """Number of objects."""
+    def __iter__(self) -> Iterator[_O]:
+        """The objects, in order."""
 
     def columns(self, *paths: PropertyName) -> Table:
         """Values of many objects in one call, one row per object. Takes paths:
@@ -829,13 +920,14 @@ class Objects(Sequence[Object]):
         """
 
 @final
-class Targets(Objects):
+class Targets(Objects[_O]):
     """The targets of an association of one object, as they were when read. `add` and `remove` change
     the association, not this list: read it again."""
 
     def add(self, *objects: Object) -> None:
         """Links objects. Where the other side allows only one, they leave their old one."""
-    def remove(self, *objects: Object) -> None: ...
+    def remove(self, *objects: Object) -> None:
+        """Unlinks objects. Removing a mandatory link raises `EditError`, unless the same block replaces it."""
 
 @final
 class Checkpoint:
@@ -843,11 +935,13 @@ class Checkpoint:
     more, or with `release()`; then the journal keeps only what the oldest remaining checkpoint needs."""
 
     @property
-    def label(self) -> str | None: ...
+    def label(self) -> str | None:
+        """The label given to `Dataset.checkpoint`."""
     @property
     def valid(self) -> bool:
         """False once a change after an undo dropped the commits it needs (`EditError` when used)."""
-    def release(self) -> None: ...
+    def release(self) -> None:
+        """Releases it now; the journal then keeps only what the oldest remaining checkpoint needs."""
     def __eq__(self, value: object, /) -> bool: ...
     def __hash__(self) -> int: ...
 
@@ -863,11 +957,14 @@ class Commit:
     def time(self) -> datetime.datetime:
         """When it was committed, in UTC."""
     @property
-    def message(self) -> str | None: ...
+    def message(self) -> str | None:
+        """The message given to `Dataset.edit`."""
     @property
-    def kind(self) -> Literal["edit", "load"]: ...
+    def kind(self) -> Literal["edit", "load"]:
+        """`edit` for changes, `load` for files added with `record=True`."""
     @property
-    def changes(self) -> Changes: ...
+    def changes(self) -> Changes:
+        """What it changed."""
 
 @final
 class Changes(Sequence[Change]):
@@ -875,20 +972,24 @@ class Changes(Sequence[Change]):
     the changes that undid the commit."""
 
     @overload
-    def __getitem__(self, index: int, /) -> Change: ...
+    def __getitem__(self, index: int, /) -> Change:
+        """The change at a position, or the changes of a slice."""
     @overload
     def __getitem__(self, index: slice, /) -> list[Change]: ...
-    def __len__(self) -> int: ...
+    def __len__(self) -> int:
+        """Number of changes."""
     @property
     def message(self) -> str | None:
         """Of the commit; None for a net effect."""
     @property
-    def kind(self) -> Literal["edit", "load", "undo", "redo", "net"]: ...
+    def kind(self) -> Literal["edit", "load", "undo", "redo", "net"]:
+        """What made them: a commit (`edit`, `load`), `undo`, `redo`, or `net` for a net effect."""
     @property
     def entry(self) -> int | None:
         """Number of the commit made, undone or redone; None for a net effect."""
     @property
-    def created(self) -> Objects: ...
+    def created(self) -> Objects:
+        """Objects created."""
     @property
     def deleted(self) -> list[str]:
         """IRIs of the deleted objects."""
@@ -907,7 +1008,8 @@ class Change:
     @property
     def kind(
         self,
-    ) -> Literal["create", "delete", "set", "link", "unlink", "file", "remove_file", "header"]: ...
+    ) -> Literal["create", "delete", "set", "link", "unlink", "file", "remove_file", "header"]:
+        """What changed: an object, a value, a link, a file or a header."""
     @property
     def object(self) -> Object | None:
         """None for a file. A deleted object is still an `Object`, with `is_resolved` False."""
@@ -915,9 +1017,11 @@ class Change:
     def old(self) -> Any:
         """Value, or target of a link, before; None if there was none."""
     @property
-    def new(self) -> Any: ...
+    def new(self) -> Any:
+        """Value, or target of a link, after; None if there is none."""
     @property
-    def instance(self) -> Instance: ...
+    def instance(self) -> Instance:
+        """The file it is in."""
     # last: it hides the decorator for what would follow
     @property
     def property(self) -> str | None:
@@ -927,9 +1031,12 @@ class Change:
 class Subscription:
     """A listener, until `close()`. Dropping it does not end it."""
 
-    def close(self) -> None: ...
-    def __enter__(self) -> Subscription: ...
-    def __exit__(self, *exc: object) -> None: ...
+    def close(self) -> None:
+        """Stops the calls. Calls being delivered still finish."""
+    def __enter__(self) -> Subscription:
+        """The subscription, closed at the end of the block."""
+    def __exit__(self, *exc: object) -> None:
+        """Closes it."""
 
 @final
 class Deletion:
@@ -972,9 +1079,14 @@ class Table(Mapping[PropertyName, npt.NDArray[Any]]):
     @property
     def invalid(self) -> dict[str, int]:
         """Number of invalid values, for the columns that have any."""
-    def __getitem__(self, path: PropertyName, /) -> npt.NDArray[Any]: ...
-    def __iter__(self) -> Iterator[str]: ...
-    def __len__(self) -> int: ...
+    def __init__(self, *args: Any, **kwargs: Any) -> NoReturn:
+        """Not to be called: tables are made by `Objects.columns`."""
+    def __getitem__(self, path: PropertyName, /) -> npt.NDArray[Any]:
+        """The column of a path, as asked for."""
+    def __iter__(self) -> Iterator[str]:
+        """The paths, as asked for."""
+    def __len__(self) -> int:
+        """Number of columns."""
 
 # --- special values
 
@@ -983,10 +1095,14 @@ class Compound:
     """A value with parts, such as an address: `location.mainAddress.streetDetail.name`. Read only."""
 
     @property
-    def class_name(self) -> str | None: ...
-    def __getattr__(self, name: str, /) -> Any: ...
-    def __getitem__(self, name: str, /) -> Any: ...
-    def to_dict(self) -> dict[str, Any]: ...
+    def class_name(self) -> str | None:
+        """Class of the value, such as `StreetAddress`."""
+    def __getattr__(self, name: str, /) -> Any:
+        """A part, by short name: a value, a `Compound`, or None."""
+    def __getitem__(self, name: str, /) -> Any:
+        """A part, by any form of its name."""
+    def to_dict(self) -> dict[str, Any]:
+        """The parts, by short name; nested compounds as dictionaries."""
 
 @final
 class LangStr:
@@ -994,9 +1110,11 @@ class LangStr:
 
     def __new__(cls, text: str, language: str) -> LangStr: ...
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text."""
     @property
-    def language(self) -> str: ...
+    def language(self) -> str:
+        """Language tag, such as `en`."""
 
 @final
 class Invalid:
@@ -1004,30 +1122,38 @@ class Invalid:
     It is not a `str` or `float`, so calculating with it raises `TypeError`."""
 
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """The text as in the file."""
 
 # --- messages
 
 @final
 class ReadWarning:
+    """Something read that was repaired, or looked odd."""
+
     @property
     def kind(self) -> str:
         """Such as `"InvalidValue"`."""
     @property
-    def file(self) -> str: ...
+    def file(self) -> str:
+        """Name of the file, as `Instance.name`."""
     @property
     def line(self) -> int:
         """0 if it is not about a line."""
     @property
-    def message(self) -> str: ...
+    def message(self) -> str:
+        """What happened."""
     @property
     def count(self) -> int:
         """How often it occurs in the file."""
 
 @final
 class Conflict:
+    """A property for which files give different values."""
+
     @property
-    def object(self) -> Object: ...
+    def object(self) -> Object:
+        """The object the files disagree on."""
     @property
     def name(self) -> str:
         """Qualified name of the property."""

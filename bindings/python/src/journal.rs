@@ -79,6 +79,7 @@ impl Checkpoint {
 }
 #[pymethods]
 impl Checkpoint {
+    /// The label given to `Dataset.checkpoint`.
     #[getter]
     fn label(&self) -> Option<String> {
         self.held.label.clone()
@@ -119,11 +120,15 @@ impl Checkpoint {
 #[pyclass(frozen, module = "cimhare")]
 pub(crate) struct Commit {
     #[pyo3(get)]
+    /// 1, 2, … for the life of the dataset, also for commits that were not recorded. Never used
+    /// twice: after an undo and a new change, history can show 1, 2, 5.
     number: u64,
     time: SystemTime,
     #[pyo3(get)]
+    /// The message given to `Dataset.edit`.
     message: Option<String>,
     #[pyo3(get)]
+    /// `edit` for changes, `load` for files added with `record=True`.
     kind: &'static str,
     changes: Py<Changes>,
 }
@@ -150,6 +155,7 @@ impl Commit {
     fn time<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         datetime(py, self.time)
     }
+    /// What it changed.
     #[getter]
     fn changes(&self, py: Python<'_>) -> Py<Changes> {
         self.changes.clone_ref(py)
@@ -176,6 +182,7 @@ pub(crate) struct Changes {
     data: Shared<Data>,
     ops: Arc<[Op]>,
     #[pyo3(get)]
+    /// Of the commit; None for a net effect.
     message: Option<String>,
     /// edit, load, undo, redo or net.
     #[pyo3(get)]
@@ -396,15 +403,19 @@ pub(crate) struct Change {
     #[pyo3(get)]
     kind: &'static str,
     #[pyo3(get)]
+    /// None for a file. A deleted object is still an `Object`, with `is_resolved` False.
     object: Py<PyAny>,
     /// Qualified name; for links, the end that files write.
     #[pyo3(get)]
     property: Option<String>,
     #[pyo3(get)]
+    /// Value, or target of a link, before; None if there was none.
     old: Py<PyAny>,
     #[pyo3(get)]
+    /// Value, or target of a link, after; None if there is none.
     new: Py<PyAny>,
     #[pyo3(get)]
+    /// The file it is in.
     instance: Instance,
 }
 #[pymethods]
@@ -451,6 +462,7 @@ impl Subscription {
 }
 #[pymethods]
 impl Subscription {
+    /// Stops the calls. Calls being delivered still finish.
     fn close(&self) -> PyResult<()> {
         self.data.model.unsubscribe(self.id).map_err(errors::model)
     }

@@ -214,6 +214,16 @@ impl PropertyRef {
             is_path: true,
         })
     }
+    /// `"Region" / C.SubGeographicalRegion.name`: a path that starts with a name.
+    fn __rtruediv__(&self, other: &Bound<'_, PyAny>) -> PyResult<PropertyRef> {
+        let other = Property::new(other)?;
+        Ok(PropertyRef {
+            meta: self.meta.clone(),
+            text: format!("{}/{}", other.text, self.text),
+            query: format!("{}/{}", other.query, self.query),
+            is_path: true,
+        })
+    }
     fn __str__(&self) -> &str {
         &self.text
     }
