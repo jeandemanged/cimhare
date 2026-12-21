@@ -31,6 +31,14 @@ jobs:
       - run: cargo doc --workspace --all-features --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - name: Third-party licences up to date
+        run: |
+          scripts/third-party-licenses
+          git diff --exit-code -- THIRD-PARTY-LICENSES.txt bindings/python/LICENSE bindings/python/NOTICE bindings/python/THIRD-PARTY-LICENSES.txt || {
+            echo "::error::run scripts/third-party-licenses and commit the result"; exit 1; }
 
   msrv:
     runs-on: ubuntu-latest

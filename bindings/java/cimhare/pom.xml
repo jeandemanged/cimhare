@@ -25,7 +25,7 @@
     <resources>
       <!-- the C libraries for each platform, as native/<os>-<arch>/<file>: filled by the release workflow -->
       <resource><directory>${project.basedir}/native-libraries</directory></resource>
-      <resource><directory>${repo}</directory><targetPath>META-INF</targetPath><includes><include>LICENSE</include><include>NOTICE</include></includes></resource>
+      <resource><directory>${repo}</directory><targetPath>META-INF</targetPath><includes><include>LICENSE</include><include>NOTICE</include><include>THIRD-PARTY-LICENSES.txt</include></includes></resource>
     </resources>
   </build>
 </project>

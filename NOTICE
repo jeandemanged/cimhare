@@ -2,3 +2,6 @@ cimhare
 Copyright 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The compiled library, program and Python module include third-party Rust crates, under their own
+licences: see THIRD-PARTY-LICENSES.txt.

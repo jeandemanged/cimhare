@@ -44,7 +44,7 @@ jobs:
           cp target/release/${{ matrix.lib }} $d/lib/
           if [ "${{ runner.os }}" = Windows ]; then cp target/release/cimhare_c.dll.lib $d/lib/ 2>/dev/null || true; fi
           cp target/release/cimhare${{ matrix.exe }} $d/bin/
-          cp LICENSE NOTICE README.md $d/
+          cp LICENSE NOTICE THIRD-PARTY-LICENSES.txt README.md $d/
           if [ "${{ runner.os }}" = Windows ]; then 7z a -bd $d.zip $d >/dev/null; else tar czf $d.tar.gz $d; fi
           mkdir -p native/${{ matrix.key }} && cp target/release/${{ matrix.lib }} native/${{ matrix.key }}/
       - uses: actions/upload-artifact@v7

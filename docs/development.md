@@ -126,6 +126,18 @@ nightly workflow fuzzes each target for five minutes.
 - `prerelease.yml`, by hand, from `main`: a development build, see below.
 - `release.yml`, on a tag `vX.Y.Z`: see below.
 
+## Licences
+
+The C library, the program and the Python module statically include third-party Rust crates, whose
+licences must come with them. `THIRD-PARTY-LICENSES.txt` lists them; `scripts/third-party-licenses`
+writes it with [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`about.toml`, `about.hbs`),
+and copies it with `LICENSE` and `NOTICE` into `bindings/python` for the core wheel. Run it after changing
+dependencies (`cargo install --locked cargo-about --features cli`); CI fails while it is out of date. A new
+dependency under a licence not in `about.toml` stops it: check the licence before adding it there.
+
+The three files go into the core wheel and sdist, the core jar (`META-INF`), and the C archives. The typed
+packages hold no compiled code: they carry `LICENSE`, `NOTICE` and the ENTSO-E profiles' licence and notice.
+
 ## Releasing
 
 Between releases the versions are development versions: `X.Y.Z-dev` in `Cargo.toml` (the Python package

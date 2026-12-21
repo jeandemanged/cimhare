@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+# cargo-about: the licences of the crates built into the C library, the program and the Python module
+# (scripts/third-party-licenses writes THIRD-PARTY-LICENSES.txt from it).
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# cimhare's own crates (not published) are under LICENSE
+private = { ignore = true }
+accepted = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "CC0-1.0",
+    "LGPL-2.1-or-later",
+]

@@ -11,6 +11,7 @@ description = "Read, edit and write IEC CIM models (CGMES, NC and other profiles
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt"]
 authors = [{ name = "Damien Jeandemange", email = "damien.jeandemange@gmail.com" }]
 dependencies = ["numpy>=1.26"]
 dynamic = ["version"]
