@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written fixture: the ways to write a value in RDF/XML, and some repairs. -->
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="http://example.org/cim#" xmlns:x="http://example.org/ext#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#">
+<md:FullModel rdf:about="urn:uuid:17086487-56ba-4979-b8de-064025a6b4da"><md:Model.profile>http://example.org/EQ/1.2</md:Model.profile></md:FullModel>
+<c:Line rdf:ID="_1"><c:Line.r>1.50</c:Line.r><c:Thing.name>a &lt;b&gt; <![CDATA[c]]></c:Thing.name><x:Thing.color rdf:resource="http://example.org/cim#Color.red"/></c:Line>
+<c:Line rdf:ID="_2"><c:Line.address><c:Address><c:Thing.name>typed</c:Thing.name></c:Address></c:Line.address></c:Line>
+<c:Line rdf:ID="_3"><c:Line.address rdf:parseType="Resource"><x:deep rdf:parseType="Resource"><x:er>1</x:er></x:deep></c:Line.address></c:Line>
+<rdf:Description rdf:about="#_4"><c:Thing.name xml:lang="de">spät</c:Thing.name><rdf:type rdf:resource="http://example.org/cim#Line"/></rdf:Description>
+<c:Pin rdf:about="urn:uuid:17086487-56ba-4979-b8de-064025a6b4da"><c:Pin.Line><c:Line rdf:ID="_5"/></c:Pin.Line></c:Pin>
+<c:Line c:Line.r="6"><c:Line.Pins rdf:resource="#_7#_8"/><x:note rdf:nodeID="n"/></c:Line>
+</rdf:RDF>

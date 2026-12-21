@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+# Fetches the ENTSO-E test data into this folder, pinned by ENTSOE/lock. Run it once; the tests that need
+# the data skip without it. Needs bash, git, curl, and unzip, 7-Zip or Python to unpack.
+#
+#   conformity/  CGMES 2.4.15 and 3.0 conformity assessment test configurations  CC BY-SA 4.0, (c) ENTSO-E
+#   profiles/    RDFS, PROF and SHACL of CGMES 2.4.15, 3.0 and NC 2.5            Apache-2.0, (c) ENTSO-E
+#   models/      ReliCapGrid: CGMES 3.0 and NC models, as CIM/XML and TriG         CC BY-SA 4.0, (c) ENTSO-E
+#
+# Repositories are checked out at a release tag, or at a commit where the repository has no tags. ENTSOE/lock
+# holds the commit each tag must point to, and the sha256 of each download: a moved tag or a changed file
+# stops the fetch. To move a pin, change the tag here and its line in ENTSOE/lock, and run this again.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+lock="$here/lock"
+want() { awk -v n="$1" '$2==n{print $1}' "$lock"; }
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+unpack() { # zip dest-dir: with unzip, or 7-Zip or Python where unzip is missing (Windows)
+  if command -v unzip >/dev/null; then unzip -q -o "$1" -d "$2"
+  elif command -v 7z >/dev/null; then 7z x -y -bd -o"$2" "$1" >/dev/null
+  elif command -v python3 >/dev/null; then python3 -m zipfile -e "$1" "$2"
+  elif command -v python >/dev/null; then python -m zipfile -e "$1" "$2"
+  else echo "cannot unpack $1: install unzip, 7-Zip or Python" >&2; exit 1; fi
+}
+
+download() { # url dest-dir
+  local name f pin; name="$(basename "$1")"; f="$here/downloads/$name"; pin="$(want "$name")"
+  [ -n "$pin" ] || { echo "no pin for $name in ENTSOE/lock" >&2; exit 1; }
+  mkdir -p "$here/downloads"
+  if [ ! -f "$f" ]; then
+    echo "downloading $name"
+    curl -fsSL --retry 3 -o "$f.part" "$1"; mv "$f.part" "$f"
+  fi
+  [ "$(sha256 "$f")" = "$pin" ] || { echo "checksum mismatch: $f" >&2; exit 1; }
+  if [ ! -d "$here/$2" ]; then
+    mkdir -p "$here/$2.part"; unpack "$f" "$here/$2.part"; mv "$here/$2.part" "$here/$2"
+  fi
+}
+
+checkout() { # url tag-or-commit dest-dir : that commit only, without history
+  local d="$here/$3" pin; pin="$(want "$3")"
+  [ -n "$pin" ] || { echo "no pin for $3 in ENTSOE/lock" >&2; exit 1; }
+  if [ -d "$d/.git" ] && [ "$(git -C "$d" rev-parse HEAD)" = "$pin" ]; then return; fi
+  echo "fetching $3 ($2)"
+  mkdir -p "$d"
+  git -C "$d" init -q
+  git -C "$d" config core.autocrlf false # keep the published bytes
+  if [ "$2" = "$pin" ]; then git -C "$d" fetch -q --depth 1 "$1" "$pin"
+  else git -C "$d" fetch -q --depth 1 "$1" "refs/tags/$2"; fi
+  [ "$(git -C "$d" rev-parse 'FETCH_HEAD^{commit}')" = "$pin" ] || { echo "tag $2 moved: $3" >&2; exit 1; }
+  git -C "$d" -c advice.detachedHead=false checkout -q --force FETCH_HEAD
+}
+
+base=https://www.entsoe.eu/Documents/CIM_documents/Grid_Model_CIM
+download "$base/TestConfigurations_packageCASv2.0.zip" conformity/2.4.15/casv2
+download "$base/CGMES_ConformityAssessmentScheme_TestConfigurations_v3-0-3.zip" conformity/3.0/casv3
+apl=https://github.com/entsoe/application-profiles-library
+checkout "$apl" cgmes2.4 profiles/cgmes-2.4.15
+checkout "$apl" cgmes3.0 profiles/cgmes-3.0
+checkout "$apl" ncp-2.5.0 profiles/ncp-2.5.0
+# CGMES 3.0 with its PROF files; this repository has no tags yet: a commit of its branch main
+checkout https://github.com/entsoe/CGMES-AP "$(want profiles/cgmes-3.0-ap)" profiles/cgmes-3.0-ap
+checkout https://github.com/entsoe/relicapgrid cgmes-3.0_ncp-2.5_tc-2.0 models/relicapgrid
+echo "ENTSO-E test data ready in $here"

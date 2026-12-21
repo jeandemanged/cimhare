@@ -1,0 +1,20 @@
+@prefix c: <http://example.org/cim#> .
+@prefix md: <http://iec.ch/TC57/61970-552/ModelDescription/1#> .
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dct: <http://purl.org/dc/terms/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<urn:uuid:aaaaaaaa-56ba-4979-b8de-064025a6b4da> {
+    <urn:uuid:aaaaaaaa-56ba-4979-b8de-064025a6b4da> a dcat:Dataset ;
+        dct:conformsTo <http://example.org/EQ/1.2> ;
+        dct:temporal [ a dct:PeriodOfTime ; dcat:startDate "2022-06-16T23:30:00Z"^^xsd:dateTime ] ;
+        dcat:version "1" .
+    <urn:uuid:17086487-56ba-4979-b8de-064025a6b4da> a c:Line ;
+        c:Line.r "1.5"^^xsd:float ;
+        c:Thing.name "a \"line\"\n" .
+    <#_b> a c:Pin ; c:Pin.Line <urn:uuid:17086487-56ba-4979-b8de-064025a6b4da> .
+    _:x a c:Pin ; c:Thing.name "blank" .
+}
+<urn:uuid:bbbbbbbb-56ba-4979-b8de-064025a6b4da> {
+    <urn:uuid:cccccccc-56ba-4979-b8de-064025a6b4da> a c:Line .
+}

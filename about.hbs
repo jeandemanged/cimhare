@@ -1,0 +1,14 @@
+Third-party software in cimhare
+
+The cimhare C library, program and Python module include the following Rust crates. Their licences
+follow, each with the crates under it.
+{{#each licenses}}
+
+================================================================================
+{{{name}}} ({{id}})
+Used by:
+{{#each used_by}}  {{crate.name}} {{crate.version}}{{#if crate.repository}} ({{crate.repository}}){{/if}}
+{{/each}}--------------------------------------------------------------------------------
+
+{{{text}}}
+{{/each}}

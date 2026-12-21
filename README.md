@@ -1,1 +1,198 @@
-cimhare
+<p align="center"><img src="assets/brand/logo/cimhare-logo.svg" alt="cimhare" width="240"></p>
+
+Read, edit and write IEC CIM models: CGMES 2.4.15 and 3.0, the ENTSO-E Network Codes profiles (NC), and any
+other profile published as RDFS. One engine written in Rust, with Python, Java and C interfaces.
+
+> **Beta.** The API, the C ABI and the binary format can still change between 0.x versions.
+
+## Why cimhare
+
+- **Any profile, no hard-coded CIM.** Many CIM libraries ship classes written or generated for one CIM
+  version and must be rebuilt for the next. cimhare reads the profiles themselves (RDFS, and PROF when
+  published) at run time: CGMES 2.4.15, CGMES 3.0, NC and your own extensions are handled by the same code,
+  side by side in one process, and every value and link is checked against them.
+- **Built for grid-size models.** Data sits in a compact columnar store, not in a general RDF graph or one
+  object per triple: whole models load in parallel, use little memory, and give columns of a class to
+  NumPy or Arrow without walking objects.
+- **Faithful.** Unknown content, invalid values and the spelling of files are kept: an unchanged file is
+  written back byte for byte. Every published ENTSO-E conformity model is checked, triple by triple, against
+  a plain RDF parser after reading and after writing in each format.
+- **Model exchange built in.** Files keep their identity: writing renews the headers of changed files only
+  (`Supersedes`, `DependentOn`, version), reports references that no file resolves, and points out the files
+  left stale. NC and DCAT headers are understood as well as `md:FullModel`.
+- **Editing you can trust.** Edits are transactions, checked against the profiles; deletions show their
+  cascade before they happen; a journal gives history with messages, net changes, undo and redo, and change
+  listeners.
+- **One engine, several languages.** Python, Java and C share the same Rust core and the same API, so
+  results do not depend on the language. Typed classes are generated for any profile set, with absent values
+  that cost no allocation in Java.
+
+## Features
+
+- **Profiles as data.** cimhare knows no CIM class by heart: it imports the RDFS files of the profiles (and
+  their PROF descriptions, when there are some) and builds its model from them. CGMES, NC or your own
+  profiles all work the same way.
+- **Fast, compact reading.** Files, zips (also nested) and directories are read in parallel into a columnar
+  store: the CGMES 3.0 RealGrid test model, 120 MB of CIM/XML, loads in about 0.4 s and under 70 MB.
+  Mistakes in files are repaired and reported as warnings, or refused in strict mode.
+- **Navigation both ways.** Follow associations from either end, by object or for a whole set at once.
+- **Columns.** Any attribute or path of a class as NumPy arrays, or as an Arrow table for pandas, Polars,
+  DuckDB and the like.
+- **Editing.** Set values and links, create and delete objects (with a dry run showing the cascade), add new
+  files such as an SSH without its EQ. Every edit is checked against the profiles.
+- **Journal.** Checkpoints, history with commit messages, net changes since a checkpoint, undo and redo,
+  and listeners notified of every commit.
+- **Writing.** One file per instance, by profile or by file, with new headers for the files that changed
+  (`Supersedes`, `DependentOn`, version) and a check that every reference can be resolved. Byte-identical
+  output for unchanged files, or a canonical form.
+- **Formats.** CIM/XML, Turtle, N-Triples and TriG; `md:FullModel` and DCAT headers; a binary format of
+  cimhare, about ten times faster than CIM/XML, for caching.
+- **Typed classes.** Generated per profile set: `line.r`, `line.has_r()`, `line.set_r(0.1)`, `ds.ac_line_segments()` in Python,
+  `line.r()`, `line.hasR()`, `ds.acLineSegments()` in Java. Ready-made packages for CGMES 2.4.15, CGMES 3.0
+  and NC 2.5.
+
+## Install
+
+| Language | Core | Typed classes |
+| --- | --- | --- |
+| Python 3.11+ | `cimhare` | `cimhare-cgmes24`, `cimhare-cgmes3`, `cimhare-nc25` |
+| Java 25+ | `io.github.jeandemanged:cimhare` | `io.github.jeandemanged:cimhare-cgmes24`, `-cgmes3`, `-nc25` |
+| C, command line | archives of the [GitHub releases](https://github.com/jeandemanged/cimhare/releases) | |
+
+The Python wheels and the Java jar include the compiled library for Linux (x86_64, aarch64), Windows
+(x86_64) and macOS (Apple silicon). A typed package brings the core with it.
+
+### Stable releases
+
+Releases (`X.Y.Z`) are on PyPI and Maven Central, with nothing to configure.
+
+```sh
+pip install cimhare-cgmes3            # or cimhare alone, for the core
+pip install "cimhare[arrow]"          # with pyarrow, for the Arrow export
+```
+
+```xml
+<dependency>
+  <groupId>io.github.jeandemanged</groupId>
+  <artifactId>cimhare-cgmes3</artifactId>
+  <version>X.Y.Z</version>
+</dependency>
+```
+
+### Development builds
+
+Development builds of the next version are published from time to time, to try changes before a release.
+They can change or break at any time.
+
+**Python**, on TestPyPI, as `X.Y.Z.devN`. The other dependencies (numpy, pyarrow) come from PyPI. The
+`.dev0` in the version asks for development builds of cimhare only, so they are not taken for the
+dependencies too (as `--pre` would):
+
+```sh
+pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ "cimhare-cgmes3>=0.0.0.dev0"
+```
+
+With uv:
+
+```sh
+uv pip install --index https://test.pypi.org/simple/ --index-strategy unsafe-best-match "cimhare-cgmes3>=0.0.0.dev0"
+```
+
+Give a version instead to pin one build: `"cimhare-cgmes3==0.1.0.dev4"`.
+
+**Java**, on the Maven Central snapshots, as `X.Y.Z-SNAPSHOT`. Add the repository to the project's
+`pom.xml`, or to a profile of `~/.m2/settings.xml` for every project:
+
+```xml
+<repositories>
+  <repository>
+    <id>central-snapshots</id>
+    <url>https://central.sonatype.com/repository/maven-snapshots/</url>
+    <releases><enabled>false</enabled></releases>
+    <snapshots><enabled>true</enabled></snapshots>
+  </repository>
+</repositories>
+
+<dependency>
+  <groupId>io.github.jeandemanged</groupId>
+  <artifactId>cimhare-cgmes3</artifactId>
+  <version>X.Y.Z-SNAPSHOT</version>
+</dependency>
+```
+
+Gradle: `maven { url = uri("https://central.sonatype.com/repository/maven-snapshots/") }` in `repositories`.
+Snapshots are kept about 90 days.
+
+## Python
+
+```python
+import cimhare_cgmes3 as cgmes3
+
+ds = cgmes3.read("MicroGrid.zip")          # the CGMES 3.0 profiles come with the package
+for line in ds.ac_line_segments():
+    print(line.name, line.r, [t.connectivity_node for t in line.terminals])
+
+with ds.edit("New impedance of L1"):
+    ds.ac_line_segment("_L1").set_r(0.12)
+
+report = ds.write("out/", profiles=["SSH"])  # the edited SSH, with a new header
+```
+
+Without the typed packages, with any profiles:
+
+```python
+import cimhare
+
+profiles = cimhare.load_profiles("CGMES/RDFS")
+ds = cimhare.read("grid.zip", "boundary/", profiles=profiles)
+lines = ds.objects("ACLineSegment")
+t = lines.columns("name", "r", "BaseVoltage/nominalVoltage")   # NumPy arrays
+```
+
+## Java
+
+```java
+import io.github.jeandemanged.cimhare.cgmes3.*;
+
+try (var ds = Cgmes3Dataset.read(Path.of("MicroGrid.zip"))) {
+    for (ACLineSegment line : ds.acLineSegments())
+        if (line.hasR()) System.out.println(line.name() + " " + line.r());
+}
+```
+
+Run with `--enable-native-access=ALL-UNNAMED`.
+
+## Command line
+
+```
+cimhare --profiles CGMES/RDFS inspect grid.zip
+cimhare --profiles CGMES/RDFS roundtrip --canonical grid.zip
+cimhare --profiles CGMES/RDFS codegen --name cgmes3 --lang python,java --java-package com.example.cgmes3 --out gen/
+```
+
+## Documentation
+
+- [User guide](docs/user-guide.md): profiles, reading, navigation, columns, editing, journal, writing,
+  formats, typed classes, in Python, Java and C.
+- [Command line](docs/cli.md)
+- [Development guide](docs/development.md): building, testing, test data, releasing.
+- [Changelog](CHANGELOG.md)
+
+## Future plans
+
+In rough order; nothing here is promised for a date.
+
+- **Difference models and merging:** export the changes since a checkpoint as a difference model, apply and
+  invert difference models, and assemble individual grid models with their boundary into a common grid model,
+  with a conflict report; `cimhare diff` and `cimhare merge`.
+- **More languages:** a Julia binding, and typed classes for Julia, C++ and Rust.
+- **Conversion between profile versions:** compare profile sets, a mapping format and engine, and a curated
+  CGMES 2.4.15 to 3.0 conversion; `cimhare convert`.
+- **Validation:** the SHACL constraints that ENTSO-E publishes with its profiles (found through PROF), checked
+  directly on the dataset; `cimhare validate`.
+- **Possibly later:** JSON-LD, if CIM data starts being exchanged in it, and packages on crates.io.
+
+## Licence
+
+Copyright 2026 Damien Jeandemange. Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). The typed packages also contain the ENTSO-E profiles, under the Apache License 2.0,
+© ENTSO-E. The ENTSO-E test data that the tests use is fetched, not part of this repository.

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com> -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>io.github.jeandemanged</groupId>
+    <artifactId>cimhare-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+  <artifactId>cimhare</artifactId>
+  <name>cimhare</name>
+  <description>Java binding of cimhare: IEC CIM profiles and models, over its C library through the foreign function API</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <resources>
+      <!-- the C libraries for each platform, as native/<os>-<arch>/<file>: filled by the release workflow -->
+      <resource><directory>${project.basedir}/native-libraries</directory></resource>
+      <resource><directory>${repo}</directory><targetPath>META-INF</targetPath><includes><include>LICENSE</include><include>NOTICE</include><include>THIRD-PARTY-LICENSES.txt</include></includes></resource>
+    </resources>
+  </build>
+</project>

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+#
+# Writes THIRD-PARTY-LICENSES.txt, the licences of the Rust crates built into cimhare (cargo-about, with
+# about.toml and about.hbs), and copies it with LICENSE and NOTICE into bindings/python, where the core
+# Python package takes them. Run it after changing dependencies; CI checks that the files are up to date.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+cargo about generate --workspace --all-features --locked --fail about.hbs -o THIRD-PARTY-LICENSES.txt
+for f in LICENSE NOTICE THIRD-PARTY-LICENSES.txt; do cp "$f" bindings/python/; done

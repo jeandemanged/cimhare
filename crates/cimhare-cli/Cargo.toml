@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "cimhare-cli"
+description = "Command line of cimhare: inspect and check IEC CIM models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "cimhare"
+path = "src/main.rs"
+# the Rust crate `cimhare` has the same name
+doc = false
+
+[dependencies]
+cimhare = { path = "../cimhare", features = ["arrow"] }
+cimhare-codegen = { path = "../cimhare-codegen" }
+clap = { version = "4", features = ["derive", "env"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

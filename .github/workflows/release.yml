@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+name: Release
+
+# On a tag vX.Y.Z, which must be the version in the files (scripts/set-version.py X.Y.Z): the C library
+# and the program for each platform (GitHub release), the Python wheels (PyPI), and the Java jars
+# (Maven Central). Publishing needs:
+#   - PyPI: trusted publishing for this repository and workflow, one environment per project:
+#     pypi-cimhare, pypi-cimhare-cgmes24, pypi-cimhare-cgmes3, pypi-cimhare-nc25;
+#   - Maven Central: the secrets CENTRAL_USERNAME and CENTRAL_PASSWORD (a Central Portal token) and
+#     GPG_PRIVATE_KEY and GPG_PASSPHRASE, in the environment `central`.
+# Only on a tag: there is no manual run, so nothing is published by mistake (prerelease.yml publishes the development builds).
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is the version in the files
+        run: python3 scripts/set-version.py --check "${GITHUB_REF_NAME#v}"
+
+  build:
+    needs: check
+    uses: ./.github/workflows/build.yml
+
+  pypi:
+    needs: build
+    # one environment per project: PyPI takes a pending trusted publisher only once per
+    # repository, workflow and environment
+    strategy:
+      # each project on its own: one that PyPI refuses does not stop the others, and its job can be run again
+      fail-fast: false
+      matrix:
+        project: [cimhare, cimhare-cgmes24, cimhare-cgmes3, cimhare-nc25]
+    runs-on: ubuntu-latest
+    environment: pypi-${{ matrix.project }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheels-*
+          merge-multiple: true
+          path: all
+      - name: The files of ${{ matrix.project }}
+        run: |
+          mkdir dist
+          # file names spell the project with _ ; cimhare-* is the core only (the others are cimhare_*)
+          name=$(echo "${{ matrix.project }}" | tr - _)
+          mv all/"$name"-* dist/
+          ls dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  maven:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: central
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: ENTSOE/fetch
+      - run: cargo build --release -p cimhare-capi -p cimhare-cli
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: bindings/java/cimhare/native-libraries/native
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+      - name: Test and publish
+        working-directory: bindings/java
+        run: mvn -B -Prelease deploy
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+
+  github:
+    needs: [pypi, maven]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: archives
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: archives/*
+          generate_release_notes: true

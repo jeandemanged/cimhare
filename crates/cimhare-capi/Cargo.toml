@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "cimhare-capi"
+description = "C ABI of cimhare, for Java, Julia, C and C++"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "cimhare_c"
+# not "cimhare": the Rust crate and the program have that name (on Windows their .pdb would collide)
+crate-type = ["cdylib", "staticlib"]
+doc = false
+
+[dependencies]
+cimhare = { path = "../cimhare", features = ["arrow"] }
+
+# as in the workspace, except that this crate needs `unsafe`
+[lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+undocumented_unsafe_blocks = "deny"

@@ -7,9 +7,14 @@ name: Build
 #   archive-<platform>  the C library, its header and the program
 #   native-<platform>   the C library alone, for the Java jar
 #   wheels-*            the core wheels (one per platform), its sdist, and the typed packages' wheels
-# Called by release.yml and prerelease.yml.
+# Called by release.yml and prerelease.yml. With dev-number, the Python packages get a numbered
+# development version (0.1.0-dev becomes 0.1.0.devN), so each pre-release can be uploaded.
 on:
   workflow_call:
+    inputs:
+      dev-number:
+        type: string
+        default: ""
 
 env:
   CARGO_TERM_COLOR: always
@@ -39,7 +44,7 @@ jobs:
           cp target/release/${{ matrix.lib }} $d/lib/
           if [ "${{ runner.os }}" = Windows ]; then cp target/release/cimhare_c.dll.lib $d/lib/ 2>/dev/null || true; fi
           cp target/release/cimhare${{ matrix.exe }} $d/bin/
-          cp LICENSE NOTICE README.md $d/
+          cp LICENSE NOTICE THIRD-PARTY-LICENSES.txt README.md $d/
           if [ "${{ runner.os }}" = Windows ]; then 7z a -bd $d.zip $d >/dev/null; else tar czf $d.tar.gz $d; fi
           mkdir -p native/${{ matrix.key }} && cp target/release/${{ matrix.lib }} native/${{ matrix.key }}/
       - uses: actions/upload-artifact@v7
@@ -65,6 +70,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Numbered development version
+        if: inputs.dev-number != ''
+        run: python scripts/set-version.py --dev ${{ inputs.dev-number }}
       - uses: PyO3/maturin-action@v1
         with:
           working-directory: bindings/python
@@ -80,6 +88,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Numbered development version
+        if: inputs.dev-number != ''
+        run: python3 scripts/set-version.py --dev ${{ inputs.dev-number }}
       - uses: PyO3/maturin-action@v1
         with:
           working-directory: bindings/python
@@ -98,6 +109,9 @@ jobs:
       - run: ENTSOE/fetch
       - run: cargo build --release -p cimhare-cli
       - run: bindings/python/packages/generate
+      - name: Numbered development version
+        if: inputs.dev-number != ''
+        run: python3 scripts/set-version.py --dev ${{ inputs.dev-number }}
       - uses: astral-sh/setup-uv@v10.4.2
       - name: Build
         run: for d in bindings/python/packages/cimhare-*/; do uv build --out-dir dist "$d"; done

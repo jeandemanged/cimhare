@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cimhare-cgmes24"
+version = "0.1.0.dev0"
+description = "Typed classes of cimhare for CGMES 2.4.15, generated from the ENTSO-E profiles, which come with them"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+authors = [{ name = "Damien Jeandemange", email = "damien.jeandemange@gmail.com" }]
+license-files = ["LICENSE", "NOTICE", "NOTICE-ENTSOE"]
+dependencies = ["cimhare==0.1.0.dev0"]
+
+[project.urls]
+Homepage = "https://github.com/jeandemanged/cimhare"
+
+[tool.setuptools.packages.find]
+where = ["python"]
+
+[tool.setuptools.package-data]
+"*" = ["py.typed", "profiles/*"]

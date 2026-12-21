@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+[workspace]
+resolver = "2"
+members = ["crates/*", "bindings/python"]
+
+[workspace.package]
+version = "0.1.0-dev"
+authors = ["Damien Jeandemange <damien.jeandemange@gmail.com>"]
+repository = "https://github.com/jeandemanged/cimhare"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.release]
+# the hot path crosses crates: about 15 % faster loading
+lto = "fat"
+codegen-units = 1

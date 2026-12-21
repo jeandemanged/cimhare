@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: cargo doc --workspace --all-features --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - name: Third-party licences up to date
+        run: |
+          scripts/third-party-licenses
+          git diff --exit-code -- THIRD-PARTY-LICENSES.txt bindings/python/LICENSE bindings/python/NOTICE bindings/python/THIRD-PARTY-LICENSES.txt || {
+            echo "::error::run scripts/third-party-licenses and commit the result"; exit 1; }
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.88
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-targets --all-features --exclude cimhare-python
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-26.04-arm, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # before the Rust tests: they compile generated Java code with the JDK of JAVA_HOME
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ENTSOE/downloads
+            ENTSOE/conformity
+            ENTSOE/profiles
+            ENTSOE/models
+          key: entsoe-${{ runner.os }}-${{ hashFiles('ENTSOE/lock', 'ENTSOE/fetch') }}
+      - name: ENTSO-E test data
+        run: ENTSOE/fetch
+      - name: Rust tests
+        run: cargo test --release --workspace --all-features --exclude cimhare-python --no-fail-fast
+      - name: C tests with sanitizers
+        if: runner.os == 'Linux'
+        run: cargo test --release -p cimhare-capi --test c
+        env:
+          CIMHARE_SANITIZE: "1"
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Python tests
+        working-directory: bindings/python
+        run: |
+          uv venv .venv
+          source .venv/bin/activate 2>/dev/null || source .venv/Scripts/activate
+          uv pip install maturin pytest mypy numpy pandas pyarrow
+          maturin develop --release
+          pytest -q
+
+      - name: Java tests
+        # the same arguments as the Rust tests, so nothing is compiled again: the library and the
+        # program they built are the ones the Java build and the typed packages use
+        run: |
+          cargo build --release --workspace --all-features --exclude cimhare-python --lib --bins --tests
+          cd bindings/java && mvn -B -q test
+
+      - name: Typed Python packages
+        run: |
+          bindings/python/packages/generate
+          cd bindings/python
+          source .venv/bin/activate 2>/dev/null || source .venv/Scripts/activate
+          for d in packages/cimhare-*/; do uv pip install --no-deps "$d"; done
+          pytest -q -p no:cacheprovider packages/test_packages.py
