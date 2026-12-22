@@ -44,6 +44,8 @@ fn _cimhare(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<dataset::Written>()?;
     m.add_class::<dataset::ReadWarning>()?;
     m.add_class::<dataset::Conflict>()?;
+    m.add_class::<dataset::Applied>()?;
+    m.add_class::<dataset::DifferenceConflict>()?;
     m.add_class::<object::Object>()?;
     m.add_class::<object::Objects>()?;
     m.add_class::<object::Targets>()?;

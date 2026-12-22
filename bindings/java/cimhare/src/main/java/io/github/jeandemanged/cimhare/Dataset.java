@@ -75,15 +75,16 @@ public class Dataset implements AutoCloseable {
     }
     /**
      * Reads files, also from memory, into one dataset. With several profile sets, the headers of the files decide which
-     * one is used: see {@link #profiles()}.
+     * one is used: see {@link #profiles()}. Difference models among them are applied to the others, in the order that
+     * {@link #apply(ReadOptions, List)} describes.
      */
     public static Dataset read(List<ProfileSet> profiles, ReadOptions options, List<Input> inputs) {
         try (var arena = Arena.ofConfined()) {
             var sets = arena.allocate(ADDRESS, Math.max(profiles.size(), 1));
             for (int i = 0; i < profiles.size(); i++) sets.setAtIndex(ADDRESS, i, profiles.get(i).pointer());
             var out = arena.allocate(ADDRESS);
-            Native.invoke(Native.read, sets, (long) profiles.size(), Input.segment(arena, inputs), (long) inputs.size(),
-                    options.segment(arena), out);
+            DifferenceConflict.check(Native.call(Native.read, sets, (long) profiles.size(), Input.segment(arena, inputs),
+                    (long) inputs.size(), options.segment(arena), out));
             return new Dataset(out.get(ADDRESS, 0), profiles);
         }
     }
@@ -94,13 +95,41 @@ public class Dataset implements AutoCloseable {
     /** Reads more files into the dataset, also from memory. */
     public void add(ReadOptions options, List<Input> inputs) {
         try (var arena = Arena.ofConfined()) {
-            Native.invoke(Native.dataset_add, pointer(), Input.segment(arena, inputs), (long) inputs.size(),
-                    options.segment(arena));
+            DifferenceConflict.check(Native.call(Native.dataset_add, pointer(), Input.segment(arena, inputs),
+                    (long) inputs.size(), options.segment(arena)));
         }
     }
     /** Reads more files into the dataset, without recording them. */
     public void add(Path... paths) {
         add(ReadOptions.defaults(), paths);
+    }
+    /** Applies difference models to the models that they supersede: see {@link #apply(ReadOptions, List)}. */
+    public Applied apply(Path... paths) {
+        return apply(ReadOptions.defaults(), paths);
+    }
+    /** Applies difference models with options: see {@link #apply(ReadOptions, List)}. */
+    public Applied apply(ReadOptions options, Path... paths) {
+        return apply(options, Input.of(paths));
+    }
+    /**
+     * Applies difference models ({@code dm:DifferenceModel}, {@code dcatcim:DifferenceSet}), as one commit. If it fails,
+     * the dataset is unchanged.
+     *
+     * <p>Their order does not matter: a difference comes after those that it supersedes or depends on. Each changes the
+     * files whose model it supersedes, or those of {@link ReadOptions#to}. If it changes one file, that takes its model
+     * id and header. References to objects that it removes stay, see {@link #unresolved()}.
+     *
+     * @throws DifferenceException if a difference does not fit, unless {@link ReadOptions#ignoreConflicts} is set
+     */
+    public Applied apply(ReadOptions options, List<Input> inputs) {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(Native.APPLIED, 8);
+            DifferenceConflict.check(Native.call(Native.apply, pointer(), Input.segment(arena, inputs),
+                    (long) inputs.size(), options.segment(arena), out));
+            int[] ids = Native.idsAt(out, 0);
+            var conflicts = DifferenceConflict.all(out, 16);
+            return new Applied(java.util.Arrays.stream(ids).mapToObj(this::instance).toList(), conflicts);
+        }
     }
 
     MemorySegment pointer() {

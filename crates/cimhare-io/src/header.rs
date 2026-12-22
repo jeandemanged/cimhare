@@ -13,6 +13,8 @@ use std::sync::Arc;
 pub(crate) const MD: &str = "http://iec.ch/TC57/61970-552/ModelDescription/1#";
 /// Namespace of `DifferenceModel`.
 pub(crate) const DM: &str = "http://iec.ch/TC57/61970-552/DifferenceModel/1#";
+/// Namespace of `DifferenceSet`, the difference model of the Network Codes.
+pub(crate) const DCATCIM: &str = "https://cim4.eu/ns/dcatcim#";
 /// Namespace of DCAT, whose `Dataset` is the other kind of header.
 pub(crate) const DCAT: &str = "http://www.w3.org/ns/dcat#";
 /// Namespace of Dublin Core terms, which DCAT headers use.

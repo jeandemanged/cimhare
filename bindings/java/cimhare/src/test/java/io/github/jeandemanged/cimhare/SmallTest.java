@@ -648,4 +648,55 @@ class SmallTest {
         assertFalse(ds.isOpen());
         assertThrows(IllegalStateException.class, line::iri);
     }
+
+    private static final String XML = """
+            <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="http://example.org/cim#"
+                xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#"
+                xmlns:dm="http://iec.ch/TC57/61970-552/DifferenceModel/1#">%s</rdf:RDF>""";
+    private static Input difference(String id, String supersedes, String from, String to) {
+        String line = "<rdf:Description rdf:about=\"#_1\"><c:Line.r>%s</c:Line.r></rdf:Description>";
+        String body = """
+                <dm:DifferenceModel rdf:about="urn:uuid:%s"><md:Model.Supersedes rdf:resource="urn:uuid:%s"/>
+                <md:Model.profile>http://example.org/EQ/1.2</md:Model.profile>
+                <dm:reverseDifferences rdf:parseType="Statements">%s</dm:reverseDifferences>
+                <dm:forwardDifferences rdf:parseType="Statements">%s</dm:forwardDifferences></dm:DifferenceModel>"""
+                .formatted(id, supersedes, line.formatted(from), line.formatted(to));
+        return Input.of(id + ".xml", XML.formatted(body).getBytes(UTF_8));
+    }
+
+    @Test
+    void differences() {
+        var model = Input.of("a.xml", XML.formatted("""
+                <md:FullModel rdf:about="urn:uuid:a"><md:Model.profile>http://example.org/EQ/1.2</md:Model.profile>
+                </md:FullModel><c:Line rdf:ID="_1"><c:Line.r>1.5</c:Line.r></c:Line>""").getBytes(UTF_8));
+        var first = difference("d1", "a", "1.5", "2.5");
+        var second = difference("d2", "d1", "2.5", "3.5");
+        var defaults = ReadOptions.defaults();
+        try (var ds = Dataset.read(List.of(profiles), defaults, List.of(model)); var cp = ds.checkpoint("start")) {
+            var line = ds.get("_1");
+            var done = ds.apply(defaults.withMessage("Two at once"), List.of(second, first));
+            assertEquals(3.5, line.getDouble("r", 0));
+            assertEquals(List.of("a.xml"), done.instances().stream().map(Instance::name).toList());
+            assertEquals(List.of(), done.conflicts());
+            assertEquals("urn:uuid:d2", ds.instances().get(0).header().id());
+            assertEquals("Two at once", cp.history().get(0).message());
+            ds.undo();
+
+            var wrong = difference("d3", "a", "7", "8");
+            var e = assertThrows(DifferenceException.class, () -> ds.apply(defaults, List.of(wrong)));
+            var conflict = new DifferenceConflict(DifferenceConflict.Kind.MISSING, "d3.xml", "_1", "Line.r", "7", "1.5");
+            assertEquals(List.of(conflict), e.conflicts());
+            assertThrows(DifferenceException.class, () -> ds.add(defaults, List.of(wrong)));
+            assertEquals(1.5, line.getDouble("r", 0));
+            var ignore = defaults.withIgnoreConflicts(true).withTo("a.xml");
+            assertEquals(List.of(conflict), ds.apply(ignore, List.of(wrong)).conflicts());
+            assertEquals(8, line.getDouble("r", 0));
+            var other = assertThrows(FormatException.class, () -> ds.apply(defaults.withTo("b.xml"), List.of(first)));
+            assertFalse(other instanceof DifferenceException);
+        }
+        try (var ds = Dataset.read(List.of(profiles), defaults, List.of(second, model, first))) {
+            assertEquals(3.5, ds.get("_1").getDouble("r", 0));
+            assertEquals(1, ds.instances().size());
+        }
+    }
 }

@@ -8,7 +8,7 @@
 
 use crate::ReadError;
 use crate::fill::{Fill, Head, Id, Name, Names, Node, NodeValue, Property, RDF};
-use crate::header::{DCAT, DM, MD};
+use crate::header::{DCAT, DCATCIM, DM, MD};
 use crate::xml_write::is_name;
 use cimhare_meta::SourceLocation;
 use cimhare_store::Spelling;
@@ -661,10 +661,11 @@ pub(crate) fn head(
     aliases: &[(String, String)],
 ) -> Result<Head, ReadError> {
     let mut names = Names::default();
-    let (full, dataset, difference) = (
+    let (full, dataset, difference, set) = (
         names.add(&format!("{MD}FullModel")),
         names.add(&format!("{DCAT}Dataset")),
         names.add(&format!("{DM}DifferenceModel")),
+        names.add(&format!("{DCATCIM}DifferenceSet")),
     );
     let mut head = Head::default();
     with_parser(file, input, aliases, &mut names, |p, names| {
@@ -675,8 +676,8 @@ pub(crate) fn head(
         }
         while let Token::Start { name, empty } = p.next(names)? {
             p.no_text()?;
-            if name == full || name == dataset || name == difference {
-                p.in_difference = name == difference;
+            p.in_difference = name == difference || name == set;
+            if name == full || name == dataset || p.in_difference {
                 head.is_difference = p.in_difference;
                 let mut node = p.node(name, empty, 1, names)?;
                 if let Id::Iri(i, s @ Spelling::Id) = &mut node.id {
@@ -704,23 +705,101 @@ pub(crate) fn objects(
     let mut names = std::mem::take(&mut fill.names);
     let mut header = fill.header_class.filter(|_| fill.has_header);
     with_parser(file, input, aliases, &mut names, |p, names| {
+        if !p.ends {
+            p.objects(&mut header, names, fill)?;
+        }
+        p.no_text()?;
+        match p.next(names)? {
+            Token::Eof => p.no_text(),
+            _ => Err(p.error("a second root element")),
+        }
+    })
+}
+
+/// Reads the statements of a difference: the last call of [`Fill::swap`] is undone at the end.
+pub(crate) fn difference(
+    file: &str,
+    input: &mut dyn BufRead,
+    aliases: &[(String, String)],
+    fill: &mut Fill<'_>,
+) -> Result<(), ReadError> {
+    let mut names = std::mem::take(&mut fill.names);
+    let header = fill.header_class;
+    let of = |names: &mut Names, n: &str| [DM, DCATCIM].map(|ns| names.add(&format!("{ns}{n}")));
+    // the vocabulary of the Network Codes and its example do not agree on the plural
+    let forward = [
+        of(&mut names, "forwardDifferences"),
+        of(&mut names, "forwardDifference"),
+    ];
+    let reverse = [
+        of(&mut names, "reverseDifferences"),
+        of(&mut names, "reverseDifference"),
+    ];
+    let conditions = of(&mut names, "preconditions");
+    with_parser(file, input, aliases, &mut names, |p, names| {
+        while let Token::Start { name, empty } = p.next(names)? {
+            p.no_text()?;
+            if header != Some(name) {
+                return Err(p.error("a difference model has an object outside its differences"));
+            }
+            if empty {
+                continue;
+            }
+            while let Token::Start { name, empty } = p.next(names)? {
+                p.no_text()?;
+                for (i, line) in p.replaced.drain(..) {
+                    fill.alias(i, line)?;
+                }
+                let removes = reverse.as_flattened().contains(&name);
+                if removes || forward.as_flattened().contains(&name) {
+                    if removes {
+                        fill.swap();
+                    }
+                    if !empty {
+                        p.objects(&mut None, names, fill)?;
+                    }
+                    if removes {
+                        fill.swap();
+                    }
+                } else if conditions.contains(&name) && !empty {
+                    if let Token::Start { .. } = p.next(names)? {
+                        return Err(p.error("preconditions of a difference are not supported"));
+                    }
+                } else {
+                    p.skip(empty, names)?;
+                }
+                p.text.clear();
+            }
+        }
+        match p.next(names)? {
+            Token::Eof => p.no_text(),
+            _ => Err(p.error("a second root element")),
+        }
+    })
+}
+
+impl Parser<'_> {
+    /// Reads objects up to the end tag of what holds them.
+    fn objects(
+        &mut self,
+        header: &mut Option<Name>,
+        names: &mut Names,
+        fill: &mut Fill<'_>,
+    ) -> Result<(), ReadError> {
+        let p = self;
         // `fill` needs the names too: they are lent to it for each call
         let lend = |names: &mut Names, fill: &mut Fill<'_>| std::mem::swap(names, &mut fill.names);
-        let root_is_empty = p.ends;
         loop {
-            if root_is_empty {
-                break;
-            }
             let Token::Start { name, empty } = p.next(names)? else {
-                break;
+                return Ok(());
             };
             p.no_text()?;
             let line = p.line();
             for (i, line) in p.replaced.drain(..) {
                 fill.alias(i, line)?;
             }
-            if header == Some(name) {
-                header = None;
+            if *header == Some(name) {
+                *header = None;
                 p.node(name, empty, 1, names)?;
                 continue;
             }
@@ -771,10 +850,5 @@ pub(crate) fn objects(
             }
             p.no_text()?;
         }
-        p.no_text()?;
-        match p.next(names)? {
-            Token::Eof => p.no_text(),
-            _ => Err(p.error("a second root element")),
-        }
-    })
+    }
 }

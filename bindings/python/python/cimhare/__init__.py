@@ -10,6 +10,7 @@ from typing import Any, NoReturn, Union
 
 from . import _cimhare
 from ._cimhare import (
+    Applied,
     ClassInfo,
     ClassRef,
     ClassUsage,
@@ -22,6 +23,7 @@ from ._cimhare import (
     Commit,
     Dataset,
     Deletion,
+    DifferenceConflict,
     Edit,
     EnumInfo,
     Header,
@@ -121,6 +123,12 @@ class ProfileError(CimError):
 
 class ReadError(CimError):
     """A file cannot be read."""
+
+
+class DifferenceError(ReadError):
+    """A difference model does not fit the model it changes. `conflicts` lists where."""
+
+    conflicts: list[Any] = []
 
 
 class WriteError(CimError):

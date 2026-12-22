@@ -555,7 +555,7 @@ typedef struct cimhare_alias {
 } cimhare_alias;
 
 /**
- * Options of `cimhare_read`. Fill with zeros for the defaults.
+ * Options of `cimhare_read`, `cimhare_dataset_add` and `cimhare_apply`. Fill with zeros for the defaults.
  */
 typedef struct cimhare_read_options {
   /**
@@ -572,6 +572,11 @@ typedef struct cimhare_read_options {
    */
   bool record;
   /**
+   * Whether to apply difference models that do not fit the model as far as they can be. Otherwise
+   * they are an error, see `cimhare_difference_conflicts`.
+   */
+  bool ignore_conflicts;
+  /**
    * Wrong namespaces, with the right ones to read instead.
    */
   const struct cimhare_alias *namespace_aliases;
@@ -579,6 +584,19 @@ typedef struct cimhare_read_options {
    * Number of `namespace_aliases`.
    */
   size_t namespace_alias_count;
+  /**
+   * The files that difference models change: names, or model ids. By default, those of the models that
+   * they supersede.
+   */
+  const struct cimhare_str *to;
+  /**
+   * Number of `to`.
+   */
+  size_t to_count;
+  /**
+   * Message of the commit, for `cimhare_dataset_add` and `cimhare_apply`; can be NULL.
+   */
+  struct cimhare_str message;
 } cimhare_read_options;
 
 /**
@@ -1031,6 +1049,55 @@ typedef struct cimhare_new_file_options {
 } cimhare_new_file_options;
 
 /**
+ * Where a difference model does not fit the model it changes.
+ */
+typedef struct cimhare_difference_conflict {
+  /**
+   * `missing`: it removes something, or changes an object, that is not there. `occupied`: it adds a value
+   * where another one stays. `left`: it removes an object, but not all that the model says about it.
+   */
+  struct cimhare_str kind;
+  /**
+   * The file with the difference.
+   */
+  struct cimhare_str file;
+  /**
+   * IRI of the object.
+   */
+  struct cimhare_str object;
+  /**
+   * Qualified name of the property; NULL if it is about the object itself.
+   */
+  struct cimhare_str property;
+  /**
+   * What the difference removes or adds; NULL if nothing.
+   */
+  struct cimhare_str value;
+  /**
+   * What the model has instead; NULL if nothing.
+   */
+  struct cimhare_str found;
+} cimhare_difference_conflict;
+
+/**
+ * What `cimhare_apply` did. Valid until the next call on this thread.
+ */
+typedef struct cimhare_applied {
+  /**
+   * The files that the differences are for.
+   */
+  struct cimhare_ids instances;
+  /**
+   * What did not fit, with `ignore_conflicts`.
+   */
+  const struct cimhare_difference_conflict *conflicts;
+  /**
+   * Number of `conflicts`.
+   */
+  size_t conflict_count;
+} cimhare_applied;
+
+/**
  * A checkpoint held.
  */
 typedef struct cimhare_checkpoint_info {
@@ -1391,7 +1458,8 @@ enum cimhare_status cimhare_property_describe(const struct cimhare_profiles *pro
 
 /**
  * Reads files, zips and directories into one dataset. If several profile sets are given, the headers
- * decide which one is used. `options` can be NULL.
+ * decide which one is used. Difference models among them are applied to the others, see `cimhare_apply`.
+ * `options` can be NULL.
  */
 enum cimhare_status cimhare_read(const struct cimhare_profiles *const *profiles,
                                  size_t profiles_count,
@@ -1401,7 +1469,7 @@ enum cimhare_status cimhare_read(const struct cimhare_profiles *const *profiles,
                                  struct cimhare_dataset **out);
 
 /**
- * Adds files to a dataset. If it fails, the dataset is unchanged.
+ * Adds files to a dataset, and applies difference models. If it fails, the dataset is unchanged.
  */
 enum cimhare_status cimhare_dataset_add(struct cimhare_dataset *dataset,
                                         const struct cimhare_input *inputs,
@@ -1749,6 +1817,24 @@ enum cimhare_status cimhare_edit_set_many(struct cimhare_edit *edit,
                                           struct cimhare_str property,
                                           const struct cimhare_value *values,
                                           size_t value_count);
+
+/**
+ * Applies difference models to the models of the dataset that they supersede, as one commit. If it fails,
+ * the dataset is unchanged. The order of the inputs does not matter: a difference comes after those that it
+ * supersedes or depends on. `options` can be NULL.
+ */
+enum cimhare_status cimhare_apply(struct cimhare_dataset *dataset,
+                                  const struct cimhare_input *inputs,
+                                  size_t input_count,
+                                  const struct cimhare_read_options *options,
+                                  struct cimhare_applied *out);
+
+/**
+ * After reading, adding or applying files failed on this thread: where a difference did not fit the
+ * model. Empty if it failed for another reason. Valid until the next call on this thread.
+ */
+enum cimhare_status cimhare_difference_conflicts(const struct cimhare_difference_conflict **out,
+                                                 size_t *count);
 
 /**
  * Gives the commit a message for the journal.

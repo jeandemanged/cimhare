@@ -6,6 +6,11 @@ the C ABI and the binary format.
 
 ## Unreleased
 
+- Difference models (`dm:DifferenceModel`, and `dcatcim:DifferenceSet` of the Network Codes) can be read. `ds.apply(…)`
+  applies them to a dataset as one commit, and `read` and `add` take them among the other files, in any order: they are
+  put in the order of what they supersede and depend on. One that does not fit the model is refused with all conflicts
+  (`DifferenceError`, `DifferenceException`), or applied as far as possible with `on_conflict="ignore"`. In C:
+  `cimhare_apply`, `cimhare_difference_conflicts`, and new fields of `cimhare_read_options`.
 - A documentation site, <https://cimhare.readthedocs.io>, whose Python and Java examples are tests.
 - The README and the guide said that an unchanged file is written back byte for byte. It is not: its content is the
   same, but line ends, spaces and the like can differ.

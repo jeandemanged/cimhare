@@ -18,6 +18,12 @@ pub(crate) enum Undo {
         property: PropertyId,
         old: RowCells,
     },
+    /// The undeclared statements of a row before.
+    Undeclared {
+        table: u32,
+        row: u32,
+        old: Vec<Stmt>,
+    },
     /// A row was added at the end of a table.
     Added { table: u32 },
     /// A row is to come back at the end of a table: the opposite of `Added`.
@@ -100,6 +106,23 @@ impl Dataset {
         });
         let instance = self.core.tables[table as usize].instance;
         self.touch(log, instance);
+    }
+    /// Replaces the undeclared statements of a row. They are not among the changes that callers see.
+    pub(crate) fn write_undeclared(
+        &mut self,
+        log: &mut Log,
+        (table, row): (u32, u32),
+        new: Vec<Stmt>,
+    ) {
+        let old = self.replace_undeclared(table, row, new);
+        log.undo.push(Undo::Undeclared { table, row, old });
+        self.touch(log, self.core.tables[table as usize].instance);
+    }
+    fn replace_undeclared(&mut self, table: u32, row: u32, new: Vec<Stmt>) -> Vec<Stmt> {
+        let tab = &mut self.core.tables[table as usize];
+        let old = tab.take_undeclared(row);
+        tab.put_undeclared(row, new);
+        old
     }
     /// Marks an instance as changed.
     pub(crate) fn touch(&mut self, log: &mut Log, instance: u32) {
@@ -264,15 +287,32 @@ impl Dataset {
         spelling: Spelling,
         defines: bool,
     ) -> (u32, u32) {
+        self.add_any_fragment(log, (object, instance, Some(class)), 0, spelling, defines)
+    }
+    /// The same, also for a class that the profile set does not have, given as the number of its IRI.
+    pub(crate) fn add_any_fragment(
+        &mut self,
+        log: &mut Log,
+        (object, instance, class): (ObjectId, InstanceId, Option<ClassId>),
+        class_iri: u32,
+        spelling: Spelling,
+        defines: bool,
+    ) -> (u32, u32) {
         // the order of `Dataset::new`
-        let key = (instance.0, false, Some(class));
+        let key = (instance.0, class.is_none(), class);
+        let strings = &self.core.strings;
         let tables = &mut self.core.tables;
-        let at = tables.partition_point(|t| (t.instance, t.class.is_none(), t.class) < key);
+        let at = tables.partition_point(|t| {
+            let order = (t.instance, t.class.is_none(), t.class).cmp(&key);
+            let names = || strings.get(t.class_iri).cmp(strings.get(class_iri));
+            order.then_with(names).is_lt()
+        });
         let table = at as u32;
         let found = tables.get(at);
-        if !found.is_some_and(|t| (t.instance, t.class) == (instance.0, Some(class))) {
+        let wanted = (instance.0, class, class_iri);
+        if !found.is_some_and(|t| (t.instance, t.class, t.class_iri) == wanted) {
             // stays when the change is undone: tables without rows are not shown
-            let mut tab = Tab::new(Some(class), 0);
+            let mut tab = Tab::new(class, class_iri);
             tab.instance = instance.0;
             tables.insert(at, tab);
             self.shift_tables(table);
@@ -287,7 +327,7 @@ impl Dataset {
         if self.journal.collecting() {
             log.ops.push(Op::Create {
                 object,
-                class: Some(class),
+                class,
                 instance,
                 defines,
                 alone,
@@ -395,6 +435,10 @@ impl Dataset {
                         property,
                         old: now,
                     }
+                }
+                Undo::Undeclared { table, row, old } => {
+                    let old = self.replace_undeclared(table, row, old);
+                    Undo::Undeclared { table, row, old }
                 }
                 Undo::State { instance, old } => {
                     let state = &mut self.instances[instance as usize].state;
@@ -539,6 +583,7 @@ impl Log {
         let in_undo = self.undo.iter_mut().map(|u| match u {
             Undo::Instance | Undo::Popped(_) | Undo::State { .. } | Undo::Header { .. } => None,
             Undo::Cells { table, .. }
+            | Undo::Undeclared { table, .. }
             | Undo::Added { table }
             | Undo::Pushed { table, .. }
             | Undo::Dead { table, .. }

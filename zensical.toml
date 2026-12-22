@@ -44,6 +44,7 @@ nav = [
   { "How to" = [
     { "Split a model by country" = "howto/split.md" },
     { "Compare two versions" = "howto/compare.md" },
+    { "Apply difference models" = "howto/differences.md" },
     { "Check a model" = "howto/check.md" },
   ] },
   { "Reference" = [

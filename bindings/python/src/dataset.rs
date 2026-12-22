@@ -7,7 +7,7 @@ use crate::journal::{Changes, Checkpoint, Commit, Subscription};
 use crate::object::{Object, Objects, apply, changes_for, links, model_error, object_id};
 use crate::profiles::{Profile, ProfileSet, Property, class_id};
 use crate::shared::{Data, Member, Shared};
-use cimhare::binding::{Change, Model, Notice};
+use cimhare::binding::{self, Change, Model, ModelError, Notice};
 use cimhare::io::{self, Input, Mode, ReadOptions};
 use cimhare::meta::ProfileId;
 use cimhare::names;
@@ -37,6 +37,43 @@ fn inputs(all: &Bound<'_, PyTuple>, first: usize) -> PyResult<Vec<Input>> {
     }
     all.iter().enumerate().map(one).collect()
 }
+/// The options for difference models.
+fn difference(
+    to: Option<&Bound<'_, PyAny>>,
+    on_conflict: &str,
+    message: Option<String>,
+) -> PyResult<io::DifferenceOptions> {
+    let paths = match to {
+        None => vec![],
+        Some(one) => match one.extract::<PathBuf>() {
+            Ok(p) => vec![p],
+            Err(_) => one.extract::<Vec<PathBuf>>()?,
+        },
+    };
+    let to = paths.into_iter().map(|p| p.to_string_lossy().into_owned());
+    Ok(io::DifferenceOptions {
+        to: to.collect(),
+        on_conflict: match on_conflict {
+            "error" => io::OnConflict::Refuse,
+            "ignore" => io::OnConflict::Ignore,
+            _ => return Err(PyValueError::new_err("on_conflict is error or ignore")),
+        },
+        message,
+    })
+}
+/// Like `errors::model`, with the conflicts of a difference that does not fit.
+fn read_error(py: Python<'_>, e: ModelError) -> PyErr {
+    let all = binding::misfits(&e);
+    if all.is_empty() {
+        return errors::model(e);
+    }
+    let error = errors::DifferenceError::new_err(e.to_string());
+    let all: Vec<_> = all.into_iter().map(DifferenceConflict::from).collect();
+    match error.value(py).setattr("conflicts", all) {
+        Ok(()) => error,
+        Err(e) => e,
+    }
+}
 fn options(strict: bool, threads: usize, aliases: Option<HashMap<String, String>>) -> ReadOptions {
     let mut aliases: Vec<_> = aliases.unwrap_or_default().into_iter().collect();
     aliases.sort();
@@ -53,7 +90,8 @@ fn options(strict: bool, threads: usize, aliases: Option<HashMap<String, String>
 
 /// Reads files, zips and directories into one dataset.
 #[pyfunction]
-#[pyo3(signature = (*inputs, profiles, strict=false, namespace_aliases=None, threads=0))]
+#[pyo3(signature = (*inputs, profiles, strict=false, namespace_aliases=None, threads=0, to=None, on_conflict="error"))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn read(
     py: Python<'_>,
     inputs: &Bound<'_, PyTuple>,
@@ -61,6 +99,8 @@ pub(crate) fn read(
     strict: bool,
     namespace_aliases: Option<HashMap<String, String>>,
     threads: usize,
+    to: Option<&Bound<'_, PyAny>>,
+    on_conflict: &str,
 ) -> PyResult<Dataset> {
     let sets: Vec<Py<ProfileSet>> = match profiles.cast::<ProfileSet>() {
         Ok(one) => vec![one.clone().unbind()],
@@ -71,10 +111,13 @@ pub(crate) fn read(
     }
     let native: Vec<_> = sets.iter().map(|s| Arc::clone(&s.get().meta.set)).collect();
     let inputs = self::inputs(inputs, 1)?;
-    let options = options(strict, threads, namespace_aliases);
+    let options = ReadOptions {
+        difference: difference(to, on_conflict, None)?,
+        ..options(strict, threads, namespace_aliases)
+    };
     let model = py
         .detach(|| Model::read(&native, &inputs, &options))
-        .map_err(errors::model)?;
+        .map_err(|e| read_error(py, e))?;
     let used = model
         .with(|ds, _| Arc::clone(ds.profile_set()))
         .map_err(errors::model)?;
@@ -166,8 +209,9 @@ impl Dataset {
             .with(py, |ds, _| ds.instances().map(|i| i.id()).collect())?;
         Ok(Instance::list(&self.data, ids))
     }
-    /// Reads more files. If it fails, the dataset is unchanged.
-    #[pyo3(signature = (*inputs, strict=false, threads=0, record=false))]
+    /// Reads more files, and applies difference models. If it fails, the dataset is unchanged.
+    #[pyo3(signature = (*inputs, strict=false, threads=0, record=false, to=None, on_conflict="error", message=None))]
+    #[allow(clippy::too_many_arguments)]
     fn add(
         &self,
         py: Python<'_>,
@@ -175,15 +219,42 @@ impl Dataset {
         strict: bool,
         threads: usize,
         record: bool,
+        to: Option<&Bound<'_, PyAny>>,
+        on_conflict: &str,
+        message: Option<String>,
     ) -> PyResult<()> {
         let loaded = self.data.with(py, |ds, _| ds.instances().len())?;
         let inputs = self::inputs(inputs, loaded + 1)?;
         let options = ReadOptions {
             record,
+            difference: difference(to, on_conflict, message)?,
             ..options(strict, threads, None)
         };
         py.detach(|| self.data.model.add(&inputs, &options))
-            .map_err(errors::model)
+            .map_err(|e| read_error(py, e))
+    }
+    /// Applies difference models, as one commit. If it fails, the dataset is unchanged.
+    #[pyo3(signature = (*inputs, to=None, on_conflict="error", message=None))]
+    fn apply(
+        &self,
+        py: Python<'_>,
+        inputs: &Bound<'_, PyTuple>,
+        to: Option<&Bound<'_, PyAny>>,
+        on_conflict: &str,
+        message: Option<String>,
+    ) -> PyResult<Applied> {
+        let inputs = self::inputs(inputs, 1)?;
+        let options = ReadOptions {
+            difference: difference(to, on_conflict, message)?,
+            ..ReadOptions::default()
+        };
+        let done = py.detach(|| self.data.model.apply_differences(&inputs, &options));
+        let done = done.map_err(|e| read_error(py, e))?;
+        let conflicts = done.conflicts.into_iter().map(DifferenceConflict::from);
+        Ok(Applied {
+            instances: Instance::list(&self.data, done.instances),
+            conflicts: conflicts.collect(),
+        })
     }
 
     fn __getitem__(&self, py: Python<'_>, iri: &str) -> PyResult<Py<PyAny>> {
@@ -917,6 +988,66 @@ impl ReadWarning {
     fn __repr__(&self) -> String {
         let (kind, file, line) = (&self.kind, &self.file, self.line);
         format!("<{kind} {file}:{line}: {}>", self.message)
+    }
+}
+
+/// What difference models did.
+#[pyclass(frozen, module = "cimhare")]
+pub(crate) struct Applied {
+    /// The files that the differences are for.
+    #[pyo3(get)]
+    instances: Vec<Instance>,
+    /// What did not fit, with `on_conflict="ignore"`.
+    #[pyo3(get)]
+    conflicts: Vec<DifferenceConflict>,
+}
+#[pymethods]
+impl Applied {
+    fn __repr__(&self) -> String {
+        let (files, conflicts) = (self.instances.len(), self.conflicts.len());
+        format!("<Applied: {files} files, {conflicts} conflicts>")
+    }
+}
+
+/// Where a difference model does not fit the model it changes.
+#[pyclass(frozen, get_all, module = "cimhare")]
+#[derive(Clone)]
+pub(crate) struct DifferenceConflict {
+    /// `"missing"`, `"occupied"` or `"left"`.
+    kind: String,
+    /// Name of the file with the difference.
+    file: String,
+    /// IRI of the object.
+    object: String,
+    /// Qualified name of the property, or None if it is about the object itself.
+    name: Option<String>,
+    /// What the difference removes or adds, as text.
+    value: Option<String>,
+    /// What the model has instead, as text.
+    found: Option<String>,
+}
+impl From<io::DifferenceConflict> for DifferenceConflict {
+    fn from(c: io::DifferenceConflict) -> Self {
+        let m = c.misfit;
+        Self {
+            kind: binding::misfit_kind(&m).into(),
+            file: c.file,
+            object: m.object,
+            name: m.property.map(|p| names::local(&p).to_owned()),
+            value: m.value,
+            found: m.found,
+        }
+    }
+}
+#[pymethods]
+impl DifferenceConflict {
+    fn __repr__(&self) -> String {
+        let name = self.name.as_deref().unwrap_or("");
+        let (value, found) = (&self.value, &self.found);
+        format!(
+            "<DifferenceConflict {} {} {name}: {value:?}, found {found:?}>",
+            self.kind, self.object
+        )
     }
 }
 

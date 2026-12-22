@@ -439,7 +439,7 @@ fn broken_files() {
     let dm = bare(
         "<dm:DifferenceModel xmlns:dm=\"http://iec.ch/TC57/61970-552/DifferenceModel/1#\" rdf:about=\"urn:uuid:a\"><dm:forwardDifferences rdf:parseType=\"Statements\"><c:Line rdf:ID=\"_1\"/></dm:forwardDifferences></dm:DifferenceModel>",
     );
-    assert!(fail(dm).contains("difference model"));
+    assert!(fail(dm).contains("which model it supersedes"));
 }
 
 #[test]
@@ -599,4 +599,270 @@ fn more_files_and_threads() {
         (7, 2, 7)
     );
     assert_eq!(l.dataset.object_by_id(id).iri(), "_3");
+}
+
+const MODEL: &str = r##"<md:FullModel rdf:about="urn:uuid:aaaaaaaa-0000-4979-b8de-000000000001"><md:Model.version>1</md:Model.version><md:Model.profile>http://example.org/EQ/1.2</md:Model.profile></md:FullModel>"##;
+const LINES: &str = r##"<c:Line rdf:ID="_a"><c:Line.r>1.5</c:Line.r><c:Thing.name>A</c:Thing.name><x:note>old</x:note></c:Line>
+<c:Line rdf:ID="_b"><c:Thing.name>B</c:Thing.name></c:Line>
+<c:Pin rdf:ID="_p"><c:Pin.Line rdf:resource="#_b"/></c:Pin>"##;
+fn id(n: u32) -> String {
+    format!("urn:uuid:aaaaaaaa-0000-4979-b8de-00000000000{n}")
+}
+/// Difference `n`, which supersedes `base` and depends on others.
+fn difference(n: u32, base: u32, needs: &[u32], reverse: &str, forward: &str) -> Input {
+    let link = |p: &str, n: &u32| format!("<md:Model.{p} rdf:resource=\"{}\"/>", id(*n));
+    let needs: String = needs.iter().map(|n| link("DependentOn", n)).collect();
+    let text = bare(&format!(
+        r##"<dm:DifferenceModel xmlns:dm="http://iec.ch/TC57/61970-552/DifferenceModel/1#" rdf:about="{}">
+        <md:Model.version>{n}</md:Model.version>{}{needs}<dm:preconditions rdf:parseType="Statements"/>
+        <dm:reverseDifferences parseType="Statements">{reverse}</dm:reverseDifferences>
+        <dm:forwardDifferences parseType="Statements">{forward}</dm:forwardDifferences></dm:DifferenceModel>"##,
+        id(n),
+        link("Supersedes", &base),
+    ));
+    bytes(&format!("d{n}.xml"), text)
+}
+fn about(object: &str, body: &str) -> String {
+    format!("<rdf:Description rdf:about=\"#_{object}\">{body}</rdf:Description>")
+}
+fn r(x: &str) -> String {
+    format!("<c:Line.r>{x}</c:Line.r>")
+}
+fn base() -> Input {
+    bytes("eq.xml", bare(&format!("{MODEL}{LINES}")))
+}
+fn line_r(ds: &Dataset, object: &str) -> Option<f64> {
+    let r = attr(ds.profile_set(), "Line.r");
+    match ds.object(object)?.get(r)? {
+        Value::Float(x) => Some(x),
+        x => panic!("{x:?}"),
+    }
+}
+
+#[test]
+fn differences_in_order() {
+    let set = registry();
+    let o = ReadOptions::default();
+    // given in the wrong order; all but the first supersede what it makes, or the model itself
+    let all = [
+        difference(4, 1, &[3], &about("a", &r("3.5")), &about("a", &r("4.5"))),
+        difference(3, 2, &[9], &about("a", &r("2.5")), &about("a", &r("3.5"))),
+        difference(2, 1, &[], &about("a", &r("1.50")), &about("a", &r("2.5"))),
+        base(),
+    ];
+    let l = read(&set, &all, &o).unwrap();
+    assert_eq!(line_r(&l.dataset, "_a"), Some(4.5));
+    // the warning is about the model
+    assert_eq!(l.warnings.len(), 1, "{:?}", l.warnings);
+    assert!(l.conflicts.is_empty() && l.warnings[0].location.source == "eq.xml");
+    let eq = l.dataset.instances().next().unwrap();
+    assert_eq!(l.dataset.instances().count(), 1);
+    assert_eq!(eq.info().model.as_deref(), Some(id(4).as_str()));
+    assert!(!eq.is_changed());
+    let header: Vec<_> = eq.header().map(|s| s.predicate.to_owned()).collect();
+    let has = |n: &str| header.iter().filter(|p| p.ends_with(n)).count();
+    assert_eq!(
+        ["version", "profile", "Supersedes", "DependentOn"].map(has),
+        [1, 1, 1, 1]
+    );
+    // the model it needs, not the differences before
+    let needs = eq.header().find(|s| s.predicate.ends_with("DependentOn"));
+    assert_eq!(needs.unwrap().value, StatementValue::Iri(&id(9)));
+
+    let circle = [
+        base(),
+        difference(2, 3, &[], "", ""),
+        difference(3, 2, &[], "", ""),
+    ];
+    let e = read(&set, &circle, &o).unwrap_err();
+    assert!(matches!(e, ReadError::DifferenceCycle(n) if n == ["d2.xml", "d3.xml"]));
+    let e = read(&set, &[base(), difference(2, 7, &[], "", "")], &o).unwrap_err();
+    assert!(e.to_string().contains("which no file has"), "{e}");
+
+    // the caller names the file
+    let mut to = ReadOptions::default();
+    to.difference.to = vec!["eq.xml".into()];
+    let d = difference(2, 7, &[], "", &about("b", &r("7")));
+    let l = read(&set, &[base(), d.clone()], &to).unwrap();
+    assert_eq!(line_r(&l.dataset, "_b"), Some(7.0));
+    to.difference.to = vec!["other.xml".into()];
+    let e = read(&set, &[base(), d], &to).unwrap_err();
+    assert!(e.to_string().contains("no file is named other.xml"), "{e}");
+}
+
+#[test]
+fn difference_of_objects() {
+    let set = registry();
+    let o = ReadOptions::default();
+    let load = || read(&set, &[base()], &o).unwrap().dataset;
+    let note = |t: &str| format!("<x:note>{t}</x:note>");
+    let mut ds = load();
+    let mark = ds.checkpoint(None);
+    let before = loaded(&ds);
+    let d = difference(
+        2,
+        1,
+        &[],
+        &format!(
+            "<c:Line rdf:ID=\"_b\"><c:Thing.name>B</c:Thing.name></c:Line>{}",
+            about("a", &note("old"))
+        ),
+        &format!(
+            "<c:Line rdf:ID=\"_n\">{}</c:Line>{}",
+            r("9"),
+            about("a", &note("new"))
+        ),
+    );
+    let done = apply(&mut ds, &[d], &o).unwrap();
+    assert_eq!((done.conflicts.len(), done.instances.len()), (0, 1));
+    // the pin keeps its link to the line that is gone
+    assert!(ds.object("_b").unwrap().class().is_none());
+    assert_eq!(ds.unresolved().map(|o| o.iri()).collect::<Vec<_>>(), ["_b"]);
+    assert_eq!(line_r(&ds, "_n"), Some(9.0));
+    let notes = |ds: &Dataset| {
+        let f = ds.object("_a").unwrap().fragments().next().unwrap();
+        f.undeclared()
+            .map(|s| format!("{:?}", s.value))
+            .collect::<Vec<_>>()
+    };
+    assert!(notes(&ds)[0].contains("new"), "{:?}", notes(&ds));
+    let after = loaded(&ds);
+    assert_eq!(ds.history(mark).unwrap().count(), 1);
+    ds.undo().unwrap().unwrap();
+    assert_eq!(loaded(&ds), before);
+    ds.redo().unwrap().unwrap();
+    assert_eq!(loaded(&ds), after);
+
+    let mut ds = load();
+    let kinds = |d: Input, ds: &mut Dataset| match apply(ds, &[d], &o) {
+        Err(ReadError::Conflicts { conflicts, .. }) => {
+            assert_eq!(loaded(ds), before);
+            conflicts.iter().map(|c| c.kind).collect::<Vec<_>>()
+        }
+        x => panic!("{x:?}"),
+    };
+    use MisfitKind::{Left, Missing, Occupied};
+    let wrong = difference(2, 1, &[], &about("a", &r("8")), &about("a", &r("9")));
+    assert_eq!(kinds(wrong.clone(), &mut ds), [Missing]);
+    let second = difference(2, 1, &[], "", &about("a", &r("9")));
+    assert_eq!(kinds(second, &mut ds), [Occupied]);
+    let unknown = difference(2, 1, &[], "", &about("zz", &r("9")));
+    assert_eq!(kinds(unknown, &mut ds), [Missing]);
+    let bare_line = difference(2, 1, &[], "<c:Line rdf:ID=\"_b\"/>", "");
+    assert_eq!(kinds(bare_line, &mut ds), [Left]);
+    // the same value again is no conflict
+    let again = difference(2, 1, &[], "", &about("a", &r("1.5")));
+    assert_eq!(apply(&mut ds, &[again], &o).unwrap().conflicts, []);
+
+    let mut ignore = ReadOptions::default();
+    ignore.difference.on_conflict = OnConflict::Ignore;
+    let l = read(&set, &[wrong, base()], &ignore).unwrap();
+    assert_eq!(line_r(&l.dataset, "_a"), Some(9.0));
+    assert_eq!(
+        l.conflicts[0].to_string(),
+        "d2.xml: _a: removes Line.r \"8\", but the model has \"1.5\""
+    );
+    assert!(l.dataset.instances().next().unwrap().is_changed());
+}
+
+#[test]
+fn differences_that_follow() {
+    let set = registry();
+    let o = ReadOptions::default();
+    // a second call, with a difference to the first version
+    let mut ds = read(&set, &[base()], &o).unwrap().dataset;
+    let one = difference(2, 1, &[], &about("a", &r("1.5")), &about("a", &r("2.5")));
+    let two = difference(3, 1, &[2], &about("a", &r("2.5")), &about("a", &r("3.5")));
+    apply(&mut ds, &[one], &o).unwrap();
+    apply(&mut ds, &[two], &o).unwrap();
+    assert_eq!(line_r(&ds, "_a"), Some(3.5));
+
+    // one that changes two files, and one that supersedes it
+    let ssh = bare(&MODEL.replace("000000000001", "000000000005"));
+    let link = |n: u32| format!("<md:Model.Supersedes rdf:resource=\"{}\"/>", id(n));
+    let Input::Bytes { data, .. } = difference(2, 1, &[], "", &about("b", &r("5"))) else {
+        unreachable!()
+    };
+    let both = String::from_utf8(data).unwrap();
+    let both = both.replace(&link(1), &(link(1) + &link(5)));
+    let next = difference(3, 2, &[], &about("b", &r("5")), &about("b", &r("6")));
+    let files = [next, bytes("both.xml", both), base(), bytes("ssh.xml", ssh)];
+    let l = read(&set, &files, &o).unwrap();
+    assert_eq!(line_r(&l.dataset, "_b"), Some(6.0));
+    let models: Vec<_> = l
+        .dataset
+        .instances()
+        .map(|i| i.info().model.clone())
+        .collect();
+    assert_eq!(models, [Some(id(1)), Some(id(5))]);
+    let changed: Vec<_> = l.dataset.instances().map(|i| i.is_changed()).collect();
+    assert_eq!(changed, [true, false]);
+}
+
+#[test]
+fn difference_added_later() {
+    let set = registry();
+    let o = ReadOptions {
+        record: true,
+        ..ReadOptions::default()
+    };
+    let mut ds = read(&set, &[base()], &o).unwrap().dataset;
+    let mark = ds.checkpoint(None);
+    let before = loaded(&ds);
+    let more = || bytes("more.xml", file("<c:Line rdf:ID=\"_m\"/>"));
+    let bad = difference(2, 1, &[], &about("a", &r("8")), "");
+    let (mut ds, e) = *read_more(ds, &[more(), bad], &o).unwrap_err();
+    assert!(matches!(e, ReadError::Conflicts { .. }));
+    assert_eq!(loaded(&ds), before);
+    assert_eq!(ds.history(mark).unwrap().count(), 0);
+    assert!(ds.object("_m").is_none());
+
+    let good = difference(2, 1, &[], "", &about("b", &r("8")));
+    ds = read_more(ds, &[good, more()], &o).unwrap().dataset;
+    assert_eq!(line_r(&ds, "_b"), Some(8.0));
+    // the load, then the difference
+    let kinds: Vec<_> = ds.history(mark).unwrap().map(|c| c.kind).collect();
+    assert_eq!(kinds, [CommitKind::Load, CommitKind::Edit]);
+    ds.undo_to(mark).unwrap();
+    assert_eq!(loaded(&ds), before);
+}
+
+#[test]
+fn difference_forms() {
+    let set = registry();
+    let o = ReadOptions::default();
+    // the form of the Network Codes, with the names of the vocabulary
+    let nc = bare(&format!(
+        r##"<dcatcim:DifferenceSet xmlns:dcatcim="https://cim4.eu/ns/dcatcim#" xmlns:dcat="http://www.w3.org/ns/dcat#" rdf:about="{}">
+        <dcat:previousVersion rdf:resource="{}"/>
+        <dcatcim:reverseDifference rdf:parseType="Statements">{}</dcatcim:reverseDifference>
+        <dcatcim:forwardDifference rdf:parseType="Statements">{}</dcatcim:forwardDifference></dcatcim:DifferenceSet>"##,
+        id(2),
+        id(1),
+        about("a", &r("1.5")),
+        about("a", &r("2.5")),
+    ));
+    let mut ds = read(&set, &[base()], &o).unwrap().dataset;
+    apply(&mut ds, &[bytes("nc.xml", nc)], &o).unwrap();
+    assert_eq!(line_r(&ds, "_a"), Some(2.5));
+
+    let e = apply(&mut ds, &[base()], &o).unwrap_err();
+    assert!(matches!(e, ReadError::NotDifference(n) if n == "eq.xml"));
+    let dm = "xmlns:dm=\"http://iec.ch/TC57/61970-552/DifferenceModel/1#\"";
+    let text = |inside: &str| {
+        let link = format!("<md:Model.Supersedes rdf:resource=\"{}\"/>", id(2));
+        let about = id(3);
+        bare(&format!(
+            "<dm:DifferenceModel {dm} rdf:about=\"{about}\">{link}{inside}</dm:DifferenceModel>"
+        ))
+    };
+    let condition = text(&format!(
+        "<dm:preconditions rdf:parseType=\"Statements\">{}</dm:preconditions>",
+        about("a", &r("1"))
+    ));
+    let e = apply(&mut ds, &[bytes("c.xml", condition)], &o).unwrap_err();
+    assert!(e.to_string().contains("preconditions"), "{e}");
+    let empty = text("<dm:forwardDifferences rdf:parseType=\"Statements\"/>");
+    let done = apply(&mut ds, &[bytes("e.xml", empty)], &o).unwrap();
+    assert_eq!(done.instances.len(), 1);
 }

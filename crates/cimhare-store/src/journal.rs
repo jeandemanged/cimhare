@@ -304,6 +304,17 @@ pub struct Journal {
     listening: bool,
     /// The last commit, when it is not recorded but someone listens.
     latest: Option<Commit>,
+    /// See [`Dataset::prepare_load`].
+    load: Option<Load>,
+}
+
+/// Files that were read, before they are recorded.
+#[derive(Debug)]
+struct Load {
+    log: Log,
+    classes: Vec<(ObjectId, ClassId)>,
+    message: Option<String>,
+    instances: (usize, usize),
 }
 
 impl Default for Journal {
@@ -317,6 +328,7 @@ impl Default for Journal {
             next_mark: 0,
             listening: false,
             latest: None,
+            load: None,
         }
     }
 }
@@ -354,6 +366,9 @@ impl Journal {
         let all = self.commits.iter_mut().chain(&mut self.undone);
         for c in all {
             c.log.shift_tables(at);
+        }
+        if let Some(l) = &mut self.load {
+            l.log.shift_tables(at);
         }
     }
     fn mark(&self, cp: Checkpoint) -> Result<&Mark, EditError> {
@@ -557,6 +572,7 @@ impl Dataset {
     }
     /// Records a commit made by a transaction.
     pub(crate) fn record(&mut self, log: Log, message: Option<String>, instances_before: usize) {
+        self.confirm_load();
         let instances = (instances_before, self.instances.len());
         let classes = self.classes_in(&log.ops);
         self.journal
@@ -565,9 +581,42 @@ impl Dataset {
     /// Records the instances from `first` on, just read, as one commit that undo removes. Does nothing
     /// unless a checkpoint is held or someone listens.
     pub fn record_load(&mut self, first: InstanceId, message: Option<&str>) {
+        self.prepare_load(first, message);
+        self.confirm_load();
+    }
+    /// The first half of [`record_load`](Self::record_load), for a load that still has to change
+    /// something. The next commit records it before itself, and [`unload`](Self::unload) forgets it.
+    pub fn prepare_load(&mut self, first: InstanceId, message: Option<&str>) {
         if !self.journal.collecting() {
             return;
         }
+        let log = self.load_log(first);
+        let instances = (first.index(), self.instances.len());
+        let message = message.map(str::to_owned);
+        let classes = self.classes_in(&log.ops);
+        self.journal.load = Some(Load {
+            log,
+            classes,
+            message,
+            instances,
+        });
+    }
+    /// Records what [`prepare_load`](Self::prepare_load) prepared, if no commit did.
+    pub fn confirm_load(&mut self) {
+        if let Some(l) = self.journal.load.take() {
+            self.journal
+                .add(l.log, l.classes, l.message, CommitKind::Load, l.instances);
+        }
+    }
+    /// Removes the instances from `first` on, just read and not changed since.
+    pub fn unload(&mut self, first: InstanceId) {
+        self.journal.load = None;
+        let mut log = self.load_log(first);
+        self.reverse(&mut log, None);
+        self.reindex_if_large();
+    }
+    /// What undoes the instances from `first` on, just read.
+    fn load_log(&self, first: InstanceId) -> Log {
         let first = first.index();
         let mut log = Log::default();
         for i in first..self.instances.len() {
@@ -638,11 +687,7 @@ impl Dataset {
                 }
             }
         }
-        let instances = (first, self.instances.len());
-        let message = message.map(str::to_owned);
-        let classes = self.classes_in(&log.ops);
-        self.journal
-            .add(log, classes, message, CommitKind::Load, instances);
+        log
     }
 }
 

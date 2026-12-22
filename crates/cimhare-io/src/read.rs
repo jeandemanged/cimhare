@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::fill::{Fill, Head, Id};
 use crate::input::{self, Source};
-use crate::{Format, cimxml, ttl};
+use crate::{DifferenceConflict, DifferenceOptions, Format, cimxml, difference, ttl};
 use cimhare_meta::{ProfileSet, Registry, SourceLocation};
-use cimhare_store::{BinaryError, Dataset, InstanceBuilder, InstanceId, Loader, Problem};
+use cimhare_store::{BinaryError, Dataset, InstanceBuilder, InstanceId, Loader, Misfit, Problem};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -66,6 +66,8 @@ pub struct ReadOptions {
     /// For [`read_more`]: the new files are one commit of the journal, which undo removes, if a
     /// checkpoint is held. See [`Dataset::record_load`].
     pub record: bool,
+    /// How to apply the difference models among the inputs.
+    pub difference: DifferenceOptions,
 }
 
 /// Result of [`read`].
@@ -77,12 +79,17 @@ pub struct Loaded {
     pub warnings: Vec<Warning>,
     /// What was odd once the files were put together.
     pub problems: Vec<Problem>,
+    /// Where difference models did not fit, with [`OnConflict::Ignore`](crate::OnConflict::Ignore).
+    pub conflicts: Vec<DifferenceConflict>,
 }
 
 /// Reads files into a new dataset, in parallel.
 ///
 /// All files must belong to one profile set of the registry. If one file fails, the whole call
 /// fails.
+///
+/// Difference models among the files are applied to the others once those are loaded, see
+/// [`apply`](crate::apply). They are no instances themselves.
 ///
 /// The name of an instance is its path. For a file in a zip it is `grid.zip/EQ.xml`.
 pub fn read(
@@ -102,11 +109,12 @@ pub fn read(
                 dataset,
                 warnings: vec![],
                 problems: vec![],
+                conflicts: vec![],
             });
         }
         return more(dataset, &sources, options).map_err(|b| b.1);
     }
-    let heads = heads(&sources, options)?;
+    let (heads, differences) = difference::split(heads(&sources, options)?);
     let set = match &options.profile_set {
         Some(n) => registry
             .get(n)
@@ -115,13 +123,33 @@ pub fn read(
         None if registry.profile_sets().len() == 1 => {
             registry.profile_sets().next().ok_or(ReadError::NoModel)?
         }
+        None if heads.is_empty() => find_set(registry, &sources, &differences, options)?,
         None => find_set(registry, &sources, &heads, options)?,
     };
+    let differences = difference::read(&sources, differences, set, options)?;
     let (parts, warnings) = fill_all(&sources, heads, set, options)?;
-    Ok(finish(Loader::new(Arc::clone(set)), parts, warnings))
+    let mut loaded = finish(Loader::new(Arc::clone(set)), parts, warnings);
+    apply_differences(&mut loaded, differences, options)?;
+    Ok(loaded)
+}
+
+/// Applies the differences that were read with the models.
+fn apply_differences(
+    loaded: &mut Loaded,
+    differences: Vec<difference::Difference>,
+    options: &ReadOptions,
+) -> Result<(), ReadError> {
+    if !differences.is_empty() {
+        let done = difference::apply_all(&mut loaded.dataset, differences, options)?;
+        loaded.warnings.extend(done.warnings);
+        loaded.conflicts = done.conflicts;
+    }
+    Ok(())
 }
 
 /// Adds files to a dataset, for example SV to a loaded grid. Object ids stay valid.
+///
+/// Difference models among the files are applied to the whole dataset, as a commit of their own.
 ///
 /// The profile set is that of the dataset. [`ReadOptions::profile_set`] is ignored. If it fails,
 /// the dataset is returned unchanged with the error.
@@ -147,15 +175,29 @@ fn more(
     options: &ReadOptions,
 ) -> Result<Loaded, Box<(Dataset, ReadError)>> {
     let parts = || {
-        let heads = heads(sources, options)?;
-        fill_all(sources, heads, dataset.profile_set(), options)
+        let (heads, differences) = difference::split(heads(sources, options)?);
+        let set = dataset.profile_set();
+        let differences = difference::read(sources, differences, set, options)?;
+        let (parts, warnings) = fill_all(sources, heads, set, options)?;
+        Ok((parts, warnings, differences))
     };
     let first = InstanceId::from_index(dataset.instances().len() as u32);
     match parts() {
-        Ok((parts, warnings)) => {
+        Ok((parts, warnings, differences)) => {
+            let any = !parts.is_empty();
             let mut loaded = finish(Loader::extend(dataset), parts, warnings);
-            if options.record {
-                loaded.dataset.record_load(first, None);
+            let record = options.record && any;
+            if record {
+                loaded
+                    .dataset
+                    .prepare_load(first, options.difference.message.as_deref());
+            }
+            if let Err(e) = apply_differences(&mut loaded, differences, options) {
+                loaded.dataset.unload(first);
+                return Err(Box::new((loaded.dataset, e)));
+            }
+            if record {
+                loaded.dataset.confirm_load();
             }
             Ok(loaded)
         }
@@ -213,16 +255,20 @@ fn finish(mut loader: Loader, parts: Vec<InstanceBuilder>, warnings: Vec<Warning
         dataset,
         warnings,
         problems,
+        conflicts: vec![],
     }
 }
 
 /// The heads of all instances, with the index of their source: a TriG file can hold several.
-fn heads(sources: &[Source<'_>], options: &ReadOptions) -> Result<Vec<(usize, Head)>, ReadError> {
+pub(crate) fn heads(
+    sources: &[Source<'_>],
+    options: &ReadOptions,
+) -> Result<Vec<(usize, Head)>, ReadError> {
     let head = |s: &Source<'_>| {
         // the header uses no namespace of the profiles, and prefixes are kept as written
         let heads = read_head(s, &[])?;
-        if heads.iter().any(|h| h.is_difference) {
-            return Err(ReadError::DifferenceModel(s.name.clone()));
+        if s.format != Format::CimXml && heads.iter().any(|h| h.is_difference) {
+            return Err(ReadError::DifferenceFormat(s.name.clone()));
         }
         Ok(heads)
     };
@@ -458,6 +504,14 @@ pub enum WarningKind {
     WrongEnd,
 }
 
+fn first(all: &[Misfit]) -> String {
+    let first = all.first().map(Misfit::to_string).unwrap_or_default();
+    match all.len() {
+        0 | 1 => first,
+        n => format!("{first} (and {} more)", n - 1),
+    }
+}
+
 /// Why nothing could be read.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -515,9 +569,34 @@ pub enum ReadError {
         /// Its profile set.
         second_set: String,
     },
-    /// The file is a difference model. It changes a model and is not one itself.
-    #[error("{0} is a difference model, which cannot be loaded as a model")]
-    DifferenceModel(String),
+    /// A difference model in another format than CIM/XML.
+    #[error("{0} is a difference model, which can only be read from CIM/XML")]
+    DifferenceFormat(String),
+    /// A model given where only difference models are expected.
+    #[error("{0} is not a difference model")]
+    NotDifference(String),
+    /// The model that a difference changes cannot be found.
+    #[error("{file}: {message}")]
+    DifferenceBase {
+        /// The difference.
+        file: String,
+        /// Why.
+        message: String,
+    },
+    /// Differences that supersede or depend on each other in a circle.
+    #[error("no order to apply these differences, as each needs another one: {0:?}")]
+    DifferenceCycle(Vec<String>),
+    /// A difference does not fit the model it changes.
+    #[error("{file} does not fit the model: {}", first(conflicts))]
+    Conflicts {
+        /// The difference.
+        file: String,
+        /// All that does not fit.
+        conflicts: Vec<Misfit>,
+    },
+    /// The changes of the differences were refused.
+    #[error("{0}")]
+    Edit(String),
     /// Strict mode found something that would be a warning.
     #[error("{0}")]
     Strict(Warning),

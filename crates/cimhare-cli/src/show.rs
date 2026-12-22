@@ -83,7 +83,8 @@ pub(crate) fn warnings(l: &Loaded) -> Vec<String> {
         .problems
         .iter()
         .map(|p| format!("{}: {}", file(&l.dataset, p), p.message));
-    of_files.chain(of_all).collect()
+    let of_differences = l.conflicts.iter().map(ToString::to_string);
+    of_files.chain(of_all).chain(of_differences).collect()
 }
 pub(crate) fn warnings_json(l: &Loaded) -> Json {
     let of_files = l.warnings.iter().map(|w| {

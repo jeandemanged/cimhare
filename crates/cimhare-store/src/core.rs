@@ -241,6 +241,13 @@ impl RowCells {
     pub fn iter(&self) -> impl Iterator<Item = Cell> + '_ {
         self.first.iter().chain(&self.extra).copied()
     }
+    /// The source text of the first value, see [`Col::source`].
+    pub fn source(&self) -> Option<u32> {
+        self.source
+    }
+    pub fn with_source(self, source: Option<u32>) -> Self {
+        RowCells { source, ..self }
+    }
     pub fn from_cells(cells: Vec<Cell>) -> Self {
         let mut all = cells.into_iter();
         RowCells {
@@ -339,6 +346,14 @@ impl Col {
         first
             .into_iter()
             .chain(of_row(&self.extra, row).iter().map(|e| e.1))
+    }
+    /// Everything in a row of a finished table.
+    pub fn row(&self, row: u32) -> RowCells {
+        RowCells {
+            first: self.has(row).then(|| self.values.get(row as usize)),
+            extra: of_row(&self.extra, row).iter().map(|e| e.1).collect(),
+            source: of_row(&self.source, row).first().map(|s| s.1),
+        }
     }
     fn finish(&mut self, rows: u32) {
         self.values.fit(rows as usize);
@@ -529,6 +544,30 @@ impl Core {
         Stmt { predicate, value }
     }
 
+    /// Adds the ids and strings of `part`.
+    fn map(&mut self, part: &Core) -> Map {
+        Map {
+            objects: (0..part.ids.len() as u32)
+                .map(|i| self.ids.intern_from(&part.ids, ObjectId(i)))
+                .collect(),
+            strings: (0..part.strings.len())
+                .map(|i| self.strings.add(part.strings.get(i)))
+                .collect(),
+            compounds: self.compounds.len() as u32,
+        }
+    }
+    /// Takes the ids, strings and compounds of `part`, and returns its tables, translated.
+    pub fn absorb(&mut self, part: Core) -> Vec<Tab> {
+        let map = self.map(&part);
+        for mut t in part.compounds {
+            map.table(&mut t);
+            self.compounds.push(t);
+        }
+        let mut tables = part.tables;
+        tables.iter_mut().for_each(|t| map.table(t));
+        tables
+    }
+
     /// Moves everything from `part` here, as instance `instance`. Returns its header, translated.
     pub fn merge(&mut self, part: Core, instance: u32, mut header: Vec<Stmt>) -> Vec<Stmt> {
         let map = if self.ids.len() == 0 && self.tables.is_empty() && self.strings.len() == 1 {
@@ -542,16 +581,7 @@ impl Core {
             };
             None
         } else {
-            let offset = self.compounds.len() as u32;
-            let map = Map {
-                objects: (0..part.ids.len() as u32)
-                    .map(|i| self.ids.intern_from(&part.ids, ObjectId(i)))
-                    .collect(),
-                strings: (0..part.strings.len())
-                    .map(|i| self.strings.add(part.strings.get(i)))
-                    .collect(),
-                compounds: offset,
-            };
+            let map = self.map(&part);
             for mut t in part.compounds {
                 map.table(&mut t);
                 self.compounds.push(t);

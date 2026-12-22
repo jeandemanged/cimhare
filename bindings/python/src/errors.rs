@@ -14,6 +14,7 @@ use std::io::Error as OsError;
 
 import_exception!(cimhare, ProfileError);
 import_exception!(cimhare, ReadError);
+import_exception!(cimhare, DifferenceError);
 import_exception!(cimhare, WriteError);
 import_exception!(cimhare, EditError);
 import_exception!(cimhare, UnresolvedError);

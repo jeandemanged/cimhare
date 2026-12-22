@@ -23,6 +23,7 @@ CLASSES = {
     "DeleteRefused": "DeleteRefusedException",
     "CimError": "CimhareException",
     "ReadError": "FormatException",
+    "DifferenceError": "DifferenceException",
 }
 # Python class or member -> its Java counterpart: another name, or another class
 RENAMED = {
@@ -45,6 +46,7 @@ RENAMED = {
     "Change.instance": "Change.file",
     "Conflict.instances": "Conflict.files",
     "Conflict.name": "Conflict.property",
+    "DifferenceConflict.name": "DifferenceConflict.property",
     "Targets": "CimObjects",
     "load_profiles": "ProfileSet.load",
     "read": "Dataset.read",

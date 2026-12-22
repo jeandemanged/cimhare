@@ -4,7 +4,10 @@
 
 use crate::*;
 use cimhare::columns::{Column, Values};
-use cimhare::io::{Input, Mode, ReadError, ReadOptions, WriteError};
+use cimhare::io::{
+    DifferenceConflict, DifferenceOptions, Input, Mode, OnConflict, ReadError, ReadOptions,
+    WriteError,
+};
 use cimhare::meta::{AttrId, ClassId, EndId};
 use cimhare::names::NameError;
 use cimhare::store::{
@@ -24,6 +27,8 @@ thread_local! {
     pub(crate) static LAST_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
     /// What refused the last deletion on this thread.
     pub(crate) static REFUSED: RefCell<Vec<Link>> = const { RefCell::new(Vec::new()) };
+    /// Where the last difference on this thread did not fit.
+    pub(crate) static MISFITS: RefCell<Vec<DifferenceConflict>> = const { RefCell::new(Vec::new()) };
     /// Memory of the last result on this thread.
     static RESULT: RefCell<Keep> = RefCell::default();
 }
@@ -100,6 +105,8 @@ impl From<ModelError> for Failure {
             _ => vec![],
         };
         let _ = REFUSED.try_with(|r| *r.borrow_mut() = refused);
+        let misfits = cimhare::binding::misfits(&e);
+        let _ = MISFITS.try_with(|m| *m.borrow_mut() = misfits);
         let status = match e {
             ModelError::Profiles(e) => return e.into(),
             ModelError::Read(ReadError::Io { .. })
@@ -222,6 +229,19 @@ pub(crate) unsafe fn read_options(p: *const cimhare_read_options) -> Result<Read
         },
         threads: o.threads as usize,
         record: o.record,
+        difference: DifferenceOptions {
+            // SAFETY: see above
+            to: unsafe { texts(o.to, o.to_count)? }
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            on_conflict: match o.ignore_conflicts {
+                true => OnConflict::Ignore,
+                false => OnConflict::Refuse,
+            },
+            // SAFETY: see above
+            message: unsafe { optional_text(o.message)? }.map(str::to_owned),
+        },
         ..ReadOptions::default()
     })
 }
