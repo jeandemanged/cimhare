@@ -32,8 +32,8 @@ for line in ds.ac_line_segments():
     print(line.name, line.r)
 ```
 
-The [user guide](https://github.com/jeandemanged/cimhare/blob/main/docs/user-guide.md) covers everything:
-profiles, reading, columns and Arrow, editing, journal, writing, formats and typed classes. The type stubs
-document the whole API, and [`examples/tour.py`](examples/tour.py) shows most of it.
+The [documentation](https://cimhare.readthedocs.io) has a tutorial and the whole API, and
+[`examples/tour.py`](https://github.com/jeandemanged/cimhare/blob/main/bindings/python/examples/tour.py) shows most of
+it.
 
 Copyright 2026 Damien Jeandemange. Apache License 2.0.

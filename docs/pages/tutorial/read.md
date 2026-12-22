@@ -124,3 +124,9 @@ folder with these files:
     ```java
     --8<-- "ReadTest.java:core"
     ```
+
+You can give several profile sets. The headers of the files then decide which one the dataset uses. All its files must
+fit the same set.
+
+If files use another namespace for the same classes, `namespace_aliases` in Python and `withNamespaceAliases` in Java
+read it as the one of the profiles. They are written back with their own namespace.

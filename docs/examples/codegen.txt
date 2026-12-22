@@ -1,0 +1,1 @@
+cimhare --profiles rdfs codegen --name mygrid --lang python,java --java-package com.example.mygrid --out generated

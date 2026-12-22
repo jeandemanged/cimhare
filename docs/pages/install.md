@@ -29,7 +29,8 @@ For example, for CGMES 3.0:
     ```
 
 - **Python:** add `"cimhare[arrow]"` for the export to Arrow tables, which needs pyarrow.
-- **Java:** run with `--enable-native-access=ALL-UNNAMED`, as cimhare calls its compiled library.
+- **Java:** run with `--enable-native-access=ALL-UNNAMED`, as cimhare calls its compiled library. In
+  a modular application, name the module `io.github.jeandemanged.cimhare` instead of `ALL-UNNAMED`.
 
 The compiled library comes with the packages, for Linux (x86_64, aarch64), Windows (x86_64) and macOS (Apple
 silicon).

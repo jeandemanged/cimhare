@@ -13,7 +13,8 @@ profiles define, change:
 | Network Codes 2.5 | `import cimhare_nc25` | `Nc25Dataset` |
 | Other profiles | `import cimhare`, with your RDFS files | `Dataset`, with your RDFS files |
 
-The last case is at the end of [chapter 1](read.md#read-with-other-profiles).
+[Chapter 11](cgmes24.md) shows CGMES 2.4.15, [chapter 12](network-codes.md) the Network Codes, and the end of
+[chapter 1](read.md#read-with-other-profiles) other profiles.
 
 ## The model: MicroGrid
 
@@ -39,6 +40,3 @@ boundary between them.
 - **Results are assertions.** `assert len(ds.instances) == 8` in Python, or
   `assertEquals(8, ds.instances().size())` in Java, tells you that there are 8 files. You do not need these lines in
   your own code. In Java they come from JUnit.
-
-What has no chapter yet is in the
-[user guide](https://github.com/jeandemanged/cimhare/blob/main/docs/user-guide.md).

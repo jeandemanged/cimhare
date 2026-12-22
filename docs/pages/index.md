@@ -21,6 +21,8 @@ published as RDFS. One engine written in Rust, with the same API in Python and J
 
 - [Install](install.md): the packages for CGMES 2.4.15, CGMES 3.0, the Network Codes and other profiles.
 - [Tutorial](tutorial/index.md): cimhare step by step, on a small public model.
+- How to [split a model by country](howto/split.md), [compare two versions](howto/compare.md) or
+  [check a model](howto/check.md).
 - Reference: the [Python API](reference/python.md) and the [Java API](reference/java.md).
 
 !!! note "Beta"

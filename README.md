@@ -31,8 +31,8 @@ other profile published as RDFS. One engine written in Rust, with Python, Java a
   object per triple: whole models load in parallel, use little memory, and give columns of a class to
   NumPy or Arrow without walking objects.
 - **Faithful.** Unknown content, invalid values and the prefixes and identifier style of files are kept: a
-  file read and written again has the same content. Every published ENTSO-E conformity model is checked, triple by triple, against
-  a plain RDF parser after reading and after writing in each format.
+  file read and written again has the same content. Every published ENTSO-E conformity model is checked, triple
+  by triple, against a plain RDF parser after reading and after writing in each format.
 - **Model exchange built in.** Files keep their identity: writing renews the headers of changed files only
   (`Supersedes`, `DependentOn`, version), reports references that no file resolves, and points out the files
   left stale. NC and DCAT headers are understood as well as `md:FullModel`.
@@ -154,17 +154,6 @@ with ds.edit("New impedance of L1"):
 report = ds.write("out/", profiles=["SSH"])  # the edited SSH, with a new header
 ```
 
-Without the typed packages, with any profiles:
-
-```python
-import cimhare
-
-profiles = cimhare.load_profiles("CGMES/RDFS")
-ds = cimhare.read("grid.zip", "boundary/", profiles=profiles)
-lines = ds.objects("ACLineSegment")
-t = lines.columns("name", "r", "BaseVoltage/nominalVoltage")   # NumPy arrays
-```
-
 ## Java
 
 ```java
@@ -178,21 +167,11 @@ try (var ds = Cgmes3Dataset.read(Path.of("MicroGrid.zip"))) {
 
 Run with `--enable-native-access=ALL-UNNAMED`.
 
-## Command line
-
-```
-cimhare --profiles CGMES/RDFS inspect grid.zip
-cimhare --profiles CGMES/RDFS roundtrip --canonical grid.zip
-cimhare --profiles CGMES/RDFS codegen --name cgmes3 --lang python,java --java-package com.example.cgmes3 --out gen/
-```
-
 ## Documentation
 
-- [cimhare.readthedocs.io](https://cimhare.readthedocs.io): the tutorial, in Python and Java, and the API. It is being
-  written; the user guide has the rest.
-- [User guide](docs/user-guide.md): profiles, reading, navigation, columns, editing, journal, writing,
-  formats, typed classes, in Python, Java and C.
-- [Command line](docs/cli.md)
+- **[cimhare.readthedocs.io](https://cimhare.readthedocs.io):** a tutorial in Python and Java, how-to pages, and the
+  reference of both APIs.
+- [C API](docs/c.md) and [command line](docs/cli.md)
 - [Development guide](docs/development.md): building, testing, test data, releasing.
 - [Changelog](CHANGELOG.md)
 

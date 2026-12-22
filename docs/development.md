@@ -13,7 +13,7 @@
 | `crates/cimhare-cli` | The program `cimhare` |
 | `bindings/python` | Python package (PyO3, maturin); `packages/` the typed packages of the ENTSO-E profiles |
 | `bindings/java` | Maven project: `cimhare` (core, over the C library), `cimhare-cgmes24`, `-cgmes3`, `-nc25` |
-| `docs` | The documentation site (`pages`, `examples`), the user guide and this guide |
+| `docs` | The documentation site (`pages`, `examples`), notes on the C API and the command line, and this guide |
 | `fuzz` | Fuzz targets of every reader (cargo-fuzz) |
 | `tests/data` | Small test files written for cimhare |
 | `ENTSOE` | The ENTSO-E test data: fetched, not committed |
@@ -27,7 +27,7 @@ Rules of the code:
 - Every reader has a fuzz target. Every repair of a faulty file gives a warning.
 - The Java and Python APIs have the same members, under each language's naming style;
   `bindings/python/tests/test_parity.py` checks the profile model.
-- Public API changes update the user guide, the Python stubs and the changelog.
+- Public API changes update the documentation, the Python stubs and the changelog.
 
 ## Tools
 
@@ -122,7 +122,7 @@ Pages must not drift from the code, so:
 
 - **Examples are tests.** A page never has code of its own: it includes a section of a test, between
   `--8<-- [start:name]` and `--8<-- [end:name]`. The Python ones are in `docs/examples`, the Java ones in the
-  package `tutorial` of the tests of `bindings/java/cimhare-cgmes3`. Results are shown as assertions, not as
+  package `tutorial` of the tests of `bindings/java/cimhare-cgmes3` (and `-cgmes24`, `-nc25`). Results are shown as assertions, not as
   printed output. Give each example in both languages.
 - **The Python API** comes from the stub `__init__.pyi`, which CI compares with the compiled module. Link to it
   with ``[`add`][cimhare.Dataset.add]``.

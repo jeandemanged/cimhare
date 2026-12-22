@@ -14,7 +14,13 @@ repo_name = "jeandemanged/cimhare"
 copyright = "&copy; 2026 Damien Jeandemange. Apache-2.0."
 docs_dir = "docs/pages"
 site_dir = "site"
-watch = ["docs/examples", "bindings/java/cimhare-cgmes3/src/test/java", "bindings/python/python"]
+watch = [
+  "docs/examples",
+  "bindings/java/cimhare-cgmes3/src/test/java",
+  "bindings/java/cimhare-cgmes24/src/test/java",
+  "bindings/java/cimhare-nc25/src/test/java",
+  "bindings/python/python",
+]
 extra_css = ["assets/extra.css"]
 nav = [
   { "Home" = "index.md" },
@@ -22,6 +28,23 @@ nav = [
   { "Tutorial" = [
     { "Before you start" = "tutorial/index.md" },
     { "1. Read a model" = "tutorial/read.md" },
+    { "2. Objects and links" = "tutorial/objects.md" },
+    { "3. Names as text" = "tutorial/text.md" },
+    { "4. Columns" = "tutorial/columns.md" },
+    { "5. Edit" = "tutorial/edit.md" },
+    { "6. History, undo and listeners" = "tutorial/journal.md" },
+    { "7. Files and headers" = "tutorial/files.md" },
+    { "8. Write" = "tutorial/write.md" },
+    { "9. Formats" = "tutorial/formats.md" },
+    { "10. Profiles" = "tutorial/profiles.md" },
+    { "11. CGMES 2.4.15" = "tutorial/cgmes24.md" },
+    { "12. Network Codes" = "tutorial/network-codes.md" },
+    { "13. Generate your own classes" = "tutorial/codegen.md" },
+  ] },
+  { "How to" = [
+    { "Split a model by country" = "howto/split.md" },
+    { "Compare two versions" = "howto/compare.md" },
+    { "Check a model" = "howto/check.md" },
   ] },
   { "Reference" = [
     { "Python API" = "reference/python.md" },
@@ -72,7 +95,12 @@ permalink = true
 [project.markdown_extensions.pymdownx.tabbed]
 alternate_style = true
 [project.markdown_extensions.pymdownx.snippets]
-base_path = ["docs/examples", "bindings/java/cimhare-cgmes3/src/test/java/io/github/jeandemanged/cimhare/cgmes3/tutorial"]
+base_path = [
+  "docs/examples",
+  "bindings/java/cimhare-cgmes3/src/test/java/io/github/jeandemanged/cimhare/cgmes3/tutorial",
+  "bindings/java/cimhare-cgmes24/src/test/java/io/github/jeandemanged/cimhare/cgmes24/tutorial",
+  "bindings/java/cimhare-nc25/src/test/java/io/github/jeandemanged/cimhare/nc25/tutorial",
+]
 check_paths = true # a missing file or section stops the build
 dedent_subsections = true
 

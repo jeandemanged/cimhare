@@ -6,31 +6,18 @@ package io.github.jeandemanged.cimhare.cgmes3.tutorial;
 import io.github.jeandemanged.cimhare.*;
 import io.github.jeandemanged.cimhare.cgmes3.*;
 // --8<-- [end:imports]
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Tutorial, chapter 1: docs/pages/tutorial/read.md shows the marked sections. */
-class ReadTest {
-    static final Path ENTSOE = Path.of(System.getProperty("entsoe"));
-    /** The MicroGrid base case of the CGMES 3.0 conformity models. */
-    static final Path folder = ENTSOE.resolve("conformity/3.0/casv3/"
-            + "CGMES_ConformityAssessmentScheme_TestConfigurations_v3-0-3/v3.0/MicroGrid/MicroGid-BaseCase");
-
-    @BeforeAll
-    static void data() {
-        assumeTrue(Files.exists(folder), "no test data: run ENTSOE/fetch");
-    }
-
+class ReadTest extends MicroGrid {
     @Test
     void read() {
         // --8<-- [start:read]
