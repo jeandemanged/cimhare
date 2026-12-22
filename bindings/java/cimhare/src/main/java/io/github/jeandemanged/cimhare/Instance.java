@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.jeandemanged.cimhare;
 
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Function;
+
 /** One file of a dataset. Get them from {@link Dataset#instances} or {@link Dataset#newFile}. */
 public final class Instance {
     private final Dataset dataset;
@@ -23,6 +29,30 @@ public final class Instance {
     /** Path of the file; for a file in a zip, {@code grid.zip/EQ.xml}. */
     public String name() {
         return name;
+    }
+    <R> R describe(Function<MemorySegment, R> read) {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(Native.INSTANCE_INFO, 8);
+            Native.invoke(Native.instance_describe, dataset.pointer(), id, out);
+            return read.apply(out);
+        }
+    }
+    /** Its profiles, from the header, or chosen by its content. */
+    public List<Profile> profiles() {
+        int[] ids = describe(s -> Native.idsAt(s, 16));
+        return Arrays.stream(ids).mapToObj(p -> dataset.profiles().profile(p)).toList();
+    }
+    /** The model header; null if the file has none. */
+    public Header header() {
+        return describe(s -> Native.textAt(s, 32)) == null ? null : new Header(this);
+    }
+    /**
+     * Adds an object to this file without defining it ({@code rdf:about}), as SSH adds to what EQ defines. Works when the
+     * file that defines it is not loaded. Part of the open {@link Dataset#edit edit} of this thread, or a commit of its
+     * own.
+     */
+    public CimObject describe(String iri, String className) {
+        return dataset.change(e -> e.describe(this, iri, className));
     }
     @Override
     public boolean equals(Object o) {

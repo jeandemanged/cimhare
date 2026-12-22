@@ -180,8 +180,15 @@ class SmallTest {
             }
             assertEquals(3.0, ds.get("_new").get("r"));
             var d = ds.deletion(List.of(made), false);
-            assertEquals(List.of(made), d.deleted());
-            assertTrue(d.refusing().isEmpty());
+            assertEquals(List.of(made), d.objects());
+            assertTrue(d.unlinked().isEmpty() && d.neededBy().isEmpty());
+            // a pin needs its line
+            var five = ds.get("_5");
+            var pin = five.targets("Pins").get(0);
+            var refused = ds.deletion(List.of(five), false);
+            assertEquals(List.of(new Link(pin, pin.property("Line"), five)), refused.neededBy());
+            assertEquals(refused.neededBy(), five.referrers());
+            assertThrows(EditException.class, () -> ds.delete(five));
             try (var e = ds.edit()) {
                 e.delete(List.of(made), false);
                 e.commit();
@@ -240,7 +247,7 @@ class SmallTest {
             var events = new ArrayList<Event>();
             try (var sub = ds.subscribe(events::add); var cp = ds.checkpoint(null)) {
                 assertNotNull(sub);
-                var file = ds.newFile("more.xml", List.of("EQ"), List.of(), null);
+                var file = ds.newFile(NewFile.of("EQ").withName("more.xml"));
                 assertEquals("more.xml", file.name());
                 assertEquals(file, ds.instances().get(1));
                 try (var e = ds.edit()) {
@@ -263,11 +270,97 @@ class SmallTest {
     }
 
     @Test
+    void headersAndWhatFilesSay() {
+        try (var ds = read()) {
+            var eq = ds.instances().get(0);
+            assertEquals(List.of(profiles.profile("EQ")), eq.profiles());
+            assertNull(eq.header().description());
+            var ssh = ds.newFile(NewFile.of("SSH").withDependentOn(eq.header().id()).withVersion("3")
+                    .withScenarioTime("2026-01-01T00:00:00Z"));
+            assertEquals("new-2-SSH.xml", ssh.name());
+            assertEquals(List.of(profiles.profile("SSH")), ssh.profiles());
+            var h = ssh.header();
+            assertEquals("3", h.version());
+            assertEquals("2026-01-01T00:00:00Z", h.scenarioTime());
+            assertEquals(List.of(eq.header().id()), h.dependentOn());
+            assertTrue(h.id().startsWith("urn:uuid:") && h.created() != null && h.supersedes().isEmpty());
+            assertFalse(h.profiles().isEmpty());
+
+            // changes to a header join the edit
+            try (var e = ds.edit()) {
+                h.setDescription("a day");
+                h.setVersion(null);
+                assertNull(h.description());
+                e.commit();
+            }
+            assertEquals("a day", h.description());
+            assertNull(h.version());
+
+            // an object that another file defines, and one that no loaded file does
+            var line = ds.get("_1");
+            assertEquals(List.of(eq), line.instances());
+            try (var e = ds.edit()) {
+                ssh.describe("_1", "Line");
+                ssh.describe("_far", "Line").set("name", "far");
+                e.commit();
+            }
+            assertEquals(List.of(eq, ssh), line.instances());
+            assertTrue(ds.undefined().contains(ds.get("_far")));
+            assertFalse(ds.unresolved().isEmpty());
+            assertTrue(ds.unresolved().stream().noneMatch(CimObject::isResolved));
+
+            // files that disagree
+            assertTrue(ds.conflicts().isEmpty());
+            line.set("name", "ours", eq);
+            line.set("name", "theirs", ssh);
+            assertEquals(List.of(new CimObject.Given(eq, "ours"), new CimObject.Given(ssh, "theirs")), line.getAll("name"));
+            assertEquals(List.of(new Conflict(line, line.property("name"), List.of(eq, ssh))), ds.conflicts());
+            assertThrows(IllegalArgumentException.class, () -> line.getAll("Pins"));
+        }
+    }
+
+    @Test
+    void manyObjects() {
+        try (var ds = read(); var cp = ds.checkpoint("start")) {
+            var lines = ds.objects("Line");
+            lines.set("r", 2.0);
+            assertEquals(1, ds.history(cp).size()); // one commit for all
+            assertTrue(lines.stream().allMatch(l -> l.get("r").equals(2.0)));
+
+            var numbers = new double[lines.size()];
+            java.util.Arrays.fill(numbers, Double.NaN);
+            numbers[0] = 5;
+            var names = new ArrayList<String>(java.util.Collections.nCopies(lines.size(), null));
+            names.set(1, "second");
+            try (var e = ds.edit("two attributes")) {
+                lines.setEach("r", numbers);
+                lines.setEach("name", names);
+                e.commit();
+            }
+            assertEquals(2, ds.history(cp).size());
+            assertEquals(5.0, lines.get(0).get("r"));
+            assertEquals(2.0, lines.get(1).get("r"));
+            assertEquals("second", lines.get(1).get("name"));
+            assertNotEquals("second", lines.get(0).get("name"));
+            assertThrows(IllegalArgumentException.class, () -> lines.setEach("r", new double[] {1}));
+            assertThrows(IllegalArgumentException.class, () -> lines.set("r", null));
+            assertThrows(NoSuchElementException.class, () -> lines.set("nothing", 1.0));
+        }
+    }
+
+    @Test
     void writing(@TempDir Path dir) throws Exception {
         try (var ds = read()) {
             ds.get("_1").set("r", 2.0);
             var report = ds.write(dir.resolve("out"));
-            assertEquals(1, report.fileCount());
+            assertEquals(1, report.files().size());
+            var written = report.files().get(0);
+            assertEquals(ds.instances().get(0), written.file());
+            assertEquals("forms.xml", written.name());
+            assertTrue(written.newHeader() && written.supersedes().startsWith("urn:uuid:"));
+            assertEquals(written.id(), written.file().header().id());
+            assertEquals(List.of(written.supersedes()), written.file().header().supersedes());
+            assertTrue(report.notLoaded().isEmpty());
             assertFalse(report.missing().isEmpty()); // #_7#_8 is defined nowhere
             var ex = assertThrows(WriteException.class,
                     () -> ds.write(dir.resolve("strict"), WriteOptions.defaults().withCheck(WriteOptions.Check.FAIL)));

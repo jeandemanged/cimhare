@@ -114,7 +114,7 @@ class Cgmes3Test {
 
             // the binary format, by option or by extension, reads back typed
             var report = typed.write(dir.resolve("whole.bin"), WriteOptions.defaults().withFormat(WriteOptions.Format.BINARY));
-            assertEquals(0, report.fileCount());
+            assertTrue(report.files().isEmpty());
             Files.copy(dir.resolve("whole.bin"), dir.resolve("whole.chb"));
             typed.write(dir.resolve("again.chb"));
             assertArrayEquals(Files.readAllBytes(dir.resolve("whole.chb")), Files.readAllBytes(dir.resolve("again.chb")));

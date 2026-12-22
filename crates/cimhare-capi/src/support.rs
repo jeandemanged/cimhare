@@ -335,7 +335,7 @@ pub(crate) struct Keep {
     ids: Vec<Vec<u32>>,
     commits: Vec<Vec<crate::journal::cimhare_commit>>,
     changes: Vec<Vec<crate::journal::cimhare_change>>,
-    missing: Vec<Vec<crate::cimhare_missing>>,
+    others: Vec<Box<dyn std::any::Any>>,
 }
 impl Keep {
     pub(crate) fn commits(
@@ -346,15 +346,14 @@ impl Keep {
         self.commits.push(all);
         p
     }
-    pub(crate) fn missing(
-        &mut self,
-        all: Vec<crate::cimhare_missing>,
-    ) -> *const crate::cimhare_missing {
+    /// An array of anything else; NULL if empty.
+    pub(crate) fn list<T: 'static>(&mut self, all: Vec<T>) -> *const T {
         let p = match all[..] {
             [] => std::ptr::null(),
             _ => all.as_ptr(),
         };
-        self.missing.push(all);
+        // moving the vector keeps its elements where they are
+        self.others.push(Box::new(all));
         p
     }
     pub(crate) fn changes(

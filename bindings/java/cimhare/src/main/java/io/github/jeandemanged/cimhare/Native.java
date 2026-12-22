@@ -32,7 +32,7 @@ final class Native {
             JAVA_INT.withName("object"), MemoryLayout.paddingLayout(4), JAVA_DOUBLE.withName("number"),
             JAVA_LONG.withName("integer"), STR.withName("text"), STR.withName("language"));
     static final long OBJECT_INFO = 40, READ_OPTIONS = 8, WARNING = 64, WRITE_OPTIONS = 56, MISSING = 16,
-            WRITE_REPORT = 40, COLUMN = 80, CLASS_INFO = 184, PROPERTY_INFO = 144, PROFILE_INFO = 208, RESOURCE_INFO = 136, ENUM_INFO = 64,
+            WRITE_REPORT = 64, WRITTEN = 64, INSTANCE_INFO = 176, CONFLICT = 24, LINK = 12, DELETION = 48, NEW_FILE = 144, COLUMN = 80, CLASS_INFO = 184, PROPERTY_INFO = 144, PROFILE_INFO = 208, RESOURCE_INFO = 136, ENUM_INFO = 64,
             LITERAL_INFO = 56, COMMIT = 48, CHANGE = 144,
             EVENT = 48;
 
@@ -131,9 +131,19 @@ final class Native {
     static final MethodHandle edit_unlink = status("cimhare_edit_unlink", ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT);
     static final MethodHandle edit_create = status("cimhare_edit_create", ADDRESS, JAVA_INT, STR, JAVA_INT, ADDRESS);
     static final MethodHandle edit_delete = status("cimhare_edit_delete", ADDRESS, ADDRESS, JAVA_LONG, JAVA_BOOLEAN);
-    static final MethodHandle deletion = status("cimhare_deletion", ADDRESS, ADDRESS, JAVA_LONG, JAVA_BOOLEAN, ADDRESS, ADDRESS);
-    static final MethodHandle new_file = status("cimhare_new_file", ADDRESS, STR, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, STR,
-            ADDRESS);
+    static final MethodHandle deletion = status("cimhare_deletion", ADDRESS, ADDRESS, JAVA_LONG, JAVA_BOOLEAN, ADDRESS);
+    static final MethodHandle new_file = status("cimhare_new_file", ADDRESS, ADDRESS, ADDRESS);
+    static final MethodHandle instance_describe = status("cimhare_instance_describe", ADDRESS, JAVA_INT, ADDRESS);
+    static final MethodHandle object_instances = status("cimhare_object_instances", ADDRESS, JAVA_INT, ADDRESS);
+    static final MethodHandle get_all = status("cimhare_get_all", ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS);
+    static final MethodHandle referrers = status("cimhare_referrers", ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
+    static final MethodHandle conflicts = status("cimhare_conflicts", ADDRESS, ADDRESS, ADDRESS);
+    static final MethodHandle unresolved = status("cimhare_unresolved", ADDRESS, ADDRESS);
+    static final MethodHandle undefined = status("cimhare_undefined", ADDRESS, ADDRESS);
+    static final MethodHandle edit_describe = status("cimhare_edit_describe", ADDRESS, JAVA_INT, STR, JAVA_INT, ADDRESS);
+    static final MethodHandle edit_set_many = status("cimhare_edit_set_many", ADDRESS, ADDRESS, JAVA_LONG, STR, ADDRESS,
+            JAVA_LONG);
+    static final MethodHandle edit_set_numbers = status("cimhare_edit_set_numbers", ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, STR);
     static final MethodHandle edit_commit = status("cimhare_edit_commit", ADDRESS);
     static final MethodHandle edit_free = fn("cimhare_edit_free", null, ADDRESS);
     static final MethodHandle edit_message = status("cimhare_edit_message", ADDRESS, STR);
@@ -248,6 +258,20 @@ final class Native {
     }
     static int[] idsAt(MemorySegment struct, long offset) {
         return ids(struct.asSlice(offset, IDS.byteSize()));
+    }
+    /** The structs of an array with its length after it, each read while valid. */
+    static <T> java.util.List<T> structsAt(MemorySegment struct, long offset, long size,
+            java.util.function.Function<MemorySegment, T> read) {
+        return structs(struct.get(ADDRESS, offset), struct.get(JAVA_LONG, offset + 8), size, read);
+    }
+    static <T> java.util.List<T> structs(MemorySegment ptr, long count, long size,
+            java.util.function.Function<MemorySegment, T> read) {
+        var all = new java.util.ArrayList<T>((int) count);
+        if (count > 0) {
+            var array = ptr.reinterpret(count * size);
+            for (long i = 0; i < count; i++) all.add(read.apply(array.asSlice(i * size, size)));
+        }
+        return all;
     }
     /** The texts of a cimhare_strs, copied. */
     static java.util.List<String> textsAt(MemorySegment struct, long offset) {

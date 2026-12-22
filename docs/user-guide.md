@@ -374,6 +374,26 @@ for (var m : report.missing())                     // references that reach no o
     System.out.println(m.file().name() + ": " + m.object() + " " + m.property().name() + " " + m.target().iri());
 ```
 
+Files know their profiles and header, and objects their files. Setting a header field is an edit like any other:
+
+```java
+Instance eq = ds.instances().get(0);
+System.out.println(eq.profiles() + " " + eq.header().id() + " " + eq.header().scenarioTime());
+
+Instance ssh = ds.newFile(NewFile.of("SSH").withDependentOn(eq.header().id()));
+ssh.header().setDescription("Day ahead");
+ssh.describe("_L1", "ACLineSegment");              // adds to an object that EQ defines
+
+line.instances();                                  // the files that describe it
+line.getAll("name");                               // every value, with its file
+line.referrers();                                  // every reference to it
+for (Conflict c : ds.conflicts()) System.out.println(c.object() + " " + c.property().name() + " " + c.files());
+```
+
+Attributes of many objects are set in one call, and one commit: `lines.set("r", 0.1)` gives all the same value,
+`lines.setEach("r", values)` one each (NaN or null leaves an object as it is). After a write, `report.files()` lists
+the files written, with their model ids.
+
 Requirements: Java 25 or newer, run with `--enable-native-access=ALL-UNNAMED` (or the module name
 `io.github.jeandemanged.cimhare`). The jar contains the C library for Linux x86_64 and aarch64, Windows x86_64
 and macOS aarch64; `-Dcimhare.library=PATH` or `CIMHARE_LIBRARY` uses another build. `ProfileSet`, `Dataset`

@@ -28,6 +28,17 @@ the C ABI and the binary format.
 - Java: setters join the open `edit` of their thread, as in Python, and wait for its `commit()`; they were commits of
   their own. A thread can have one open edit per dataset. `Dataset.create` and `Dataset.delete` are new, and so are
   `addTerminals(…)` and `removeTerminals(…)` for associations with several targets.
+- Java: what only Python had:
+  - `Instance.profiles()`, `header()` and `describe(…)`; the fields of a `Header` can be set;
+  - `Dataset.conflicts()`, `unresolved()` and `undefined()`; `CimObject.instances()`, `getAll(…)`, `referrers()`, and
+    `set(…)` in a given file;
+  - `CimObjects.set(…)` and `setEach(…)` for many objects at once;
+  - `WriteReport` lists the files written, with their model ids, and the models not loaded; it replaces `fileCount`;
+  - `Deletion` has the references that would be removed, and those that refuse, instead of the objects only;
+  - `newFile` takes a `NewFile`, with every header field, or only profile keywords.
+- C: the same, with `cimhare_instance_describe`, `cimhare_object_instances`, `cimhare_get_all`, `cimhare_referrers`,
+  `cimhare_conflicts`, `cimhare_unresolved`, `cimhare_undefined` and `cimhare_edit_set_many`; `cimhare_deletion` and
+  `cimhare_new_file` take structs, and `cimhare_write_report` lists the files.
 
 ## 0.1.0 – 2026-12-21
 

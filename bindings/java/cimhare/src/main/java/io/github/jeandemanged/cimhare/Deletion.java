@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.jeandemanged.cimhare;
 
+import java.util.List;
+
 /**
  * What a deletion would do.
  *
- * @param deleted what would be deleted
- * @param refusing what needs a deleted object and stops the deletion; empty if it can go ahead
+ * @param objects what would be deleted: the objects given, then the cascade
+ * @param unlinked optional references to them, which would be removed
+ * @param neededBy mandatory references to them from objects that stay: if there are any, the deletion is refused
  */
-public record Deletion(CimObjects<CimObject> deleted, CimObjects<CimObject> refusing) {}
+public record Deletion(CimObjects<CimObject> objects, List<Link> unlinked, List<Link> neededBy) {}

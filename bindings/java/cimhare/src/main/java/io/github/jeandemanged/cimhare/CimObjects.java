@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.RandomAccess;
 import java.util.function.Function;
 
-import static java.lang.foreign.ValueLayout.ADDRESS;
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Objects of a dataset, in order: a read-only list that also reads and follows them all at once. The list does not
@@ -74,6 +74,51 @@ public final class CimObjects<T extends CimObject> extends AbstractList<T> imple
             var seen = new LinkedHashSet<Integer>();
             for (int t : Native.ids(targets)) seen.add(t);
             return seen.stream().mapToInt(Integer::intValue).toArray();
+        }
+    }
+
+    /**
+     * Sets an attribute of all the objects to one value, in one call. Part of the open {@link Dataset#edit edit} of this
+     * thread, or one commit.
+     */
+    public void set(String property, Object value) {
+        if (value == null) throw new IllegalArgumentException("cimhare: use CimObject.unset to remove a value");
+        setMany(property, List.of(value));
+    }
+    /** Sets an attribute of the objects, one value each; null leaves an object as it is. */
+    public void setEach(String property, List<?> values) {
+        checkSize(values.size());
+        setMany(property, values);
+    }
+    /** Sets a Float attribute of the objects, one value each; NaN leaves an object as it is. */
+    public void setEach(String property, double[] values) {
+        checkSize(values.length);
+        try (var arena = Arena.ofConfined()) {
+            var numbers = arena.allocateFrom(JAVA_DOUBLE, values);
+            dataset.change(e -> {
+                Native.invoke(Native.edit_set_numbers, e.pointer(), Native.ints(arena, ids), numbers, (long) ids.length,
+                        Native.str(arena, property));
+                return e;
+            });
+        }
+    }
+    private void checkSize(int n) {
+        if (n != ids.length) throw new IllegalArgumentException("cimhare: " + n + " values for " + ids.length + " objects");
+    }
+    private void setMany(String property, List<?> values) {
+        try (var arena = Arena.ofConfined()) {
+            long size = Native.VALUE.byteSize();
+            var all = arena.allocate(Native.VALUE, Math.max(values.size(), 1));
+            long at = 0;
+            for (var v : values) {
+                all.asSlice(at, size).copyFrom(Values.write(arena, v));
+                at += size;
+            }
+            dataset.change(e -> {
+                Native.invoke(Native.edit_set_many, e.pointer(), Native.ints(arena, ids), (long) ids.length,
+                        Native.str(arena, property), all, (long) values.size());
+                return e;
+            });
         }
     }
 

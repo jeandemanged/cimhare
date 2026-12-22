@@ -259,31 +259,66 @@ public class Dataset implements AutoCloseable {
     /** What deleting would delete, and what refuses, without changing anything. */
     public Deletion deletion(List<? extends CimObject> objects, boolean cascade) {
         try (var arena = Arena.ofConfined()) {
-            var ids = Native.ints(arena, CimObjects.idsOf(objects));
-            var deleted = arena.allocate(Native.IDS);
-            var refusing = arena.allocate(Native.IDS);
-            Native.invoke(Native.deletion, pointer(), ids, (long) objects.size(), cascade, deleted, refusing);
-            // the second array is valid with the first: both come from the same call
-            int[] d = Native.ids(deleted), r = Native.ids(refusing);
-            return new Deletion(CimObjects.of(this, d), CimObjects.of(this, r));
+            var out = arena.allocate(Native.DELETION, 8);
+            Native.invoke(Native.deletion, pointer(), Native.ints(arena, CimObjects.idsOf(objects)), (long) objects.size(),
+                    cascade, out);
+            // copy everything before the next call frees it
+            int[] deleted = Native.idsAt(out, 0);
+            var unlinked = Native.structsAt(out, 16, Native.LINK, m -> m.toArray(JAVA_INT));
+            var neededBy = Native.structsAt(out, 32, Native.LINK, m -> m.toArray(JAVA_INT));
+            return new Deletion(CimObjects.of(this, deleted), links(unlinked), links(neededBy));
         }
     }
+    private List<Link> links(List<int[]> all) {
+        return all.stream().map(l -> new Link(object(l[0]), profiles().property(l[1]), object(l[2]))).toList();
+    }
+    /** Adds an empty file with a header: see {@link #newFile(NewFile)}. Takes keywords of profiles, such as {@code SSH}. */
+    public Instance newFile(String... profiles) {
+        return newFile(NewFile.of(profiles));
+    }
     /**
-     * A new empty file with its header, such as an SSH file for objects another file defines.
+     * Adds an empty file with a header, such as an SSH file for objects another file defines. It is added at once, also
+     * in an edit.
      *
-     * @param name its name
-     * @param profiles keywords of its profiles, such as {@code SSH}
-     * @param dependsOn ids of the models it needs; can be empty
-     * @param scenarioTime the time it is for, as text; null for none
+     * <pre>{@code
+     * var ssh = ds.newFile(NewFile.of("SSH").withDependentOn(eq.header().id()));
+     * ssh.describe("_8fdc…", "EnergyConsumer").set("p", 10.0);
+     * }</pre>
      */
-    public Instance newFile(String name, List<String> profiles, List<String> dependsOn, String scenarioTime) {
+    public Instance newFile(NewFile file) {
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(JAVA_INT);
-            Native.invoke(Native.new_file, pointer(), Native.str(arena, name),
-                    Native.strs(arena, profiles.toArray(String[]::new)), (long) profiles.size(),
-                    Native.strs(arena, dependsOn.toArray(String[]::new)), (long) dependsOn.size(),
-                    Native.str(arena, scenarioTime), out);
+            Native.invoke(Native.new_file, pointer(), file.segment(arena), out);
             return instance(out.get(JAVA_INT, 0));
+        }
+    }
+
+    /** Values on which files disagree. Goes through the whole dataset. */
+    public List<Conflict> conflicts() {
+        record Raw(int object, int property, int[] files) {}
+        List<Raw> all;
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(16, 8);
+            Native.invoke(Native.conflicts, pointer(), out, out.asSlice(8, 8));
+            all = Native.structsAt(out, 0, Native.CONFLICT,
+                    c -> new Raw(c.get(JAVA_INT, 0), c.get(JAVA_INT, 4), Native.idsAt(c, 8)));
+        }
+        return all.stream().map(c -> new Conflict(object(c.object()), profiles().property(c.property()),
+                Arrays.stream(c.files()).mapToObj(this::instance).toList())).toList();
+    }
+    /** Objects that are referred to, but that no file describes. */
+    public CimObjects<CimObject> unresolved() {
+        return list(Native.unresolved);
+    }
+    /** Objects that files add to, but that none defines, for example because the EQ is not loaded. */
+    public CimObjects<CimObject> undefined() {
+        return list(Native.undefined);
+    }
+    private CimObjects<CimObject> list(java.lang.invoke.MethodHandle h) {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(Native.IDS);
+            Native.invoke(h, pointer(), out);
+            return CimObjects.of(this, Native.ids(out));
         }
     }
 
@@ -299,21 +334,22 @@ public class Dataset implements AutoCloseable {
             int status = Native.call(Native.write_files, pointer(), Native.str(arena, path.toString()),
                     options.segment(arena, this), report);
             // copy everything before the next call frees it
-            int[] staleIds = status == Native.OK ? Native.idsAt(report, 24) : new int[0];
-            int files = (int) report.get(JAVA_LONG, 0);
-            var rows = new ArrayList<int[]>();
-            long n = report.get(JAVA_LONG, 16);
-            if (n > 0) {
-                var m = report.get(ADDRESS, 8).reinterpret(n * Native.MISSING);
-                for (long i = 0; i < n; i++)
-                    rows.add(m.asSlice(i * Native.MISSING, Native.MISSING).toArray(JAVA_INT));
-            }
-            String error = status == Native.FORMAT && n > 0 ? Native.lastError() : null;
+            record File(int file, String name, String id, String supersedes, boolean isNew) {}
+            var rows = Native.structsAt(report, 8, Native.MISSING, m -> m.toArray(JAVA_INT));
+            boolean ok = status == Native.OK;
+            String error = status == Native.FORMAT && !rows.isEmpty() ? Native.lastError() : null;
             if (error == null) Native.check(status);
+            int[] staleIds = ok ? Native.idsAt(report, 24) : new int[0];
+            var files = Native.structs(report.get(ADDRESS, 40), report.get(JAVA_LONG, 0), Native.WRITTEN,
+                    f -> new File(f.get(JAVA_INT, 0), Native.textAt(f, 8), Native.textAt(f, 24), Native.textAt(f, 40),
+                            f.get(JAVA_BOOLEAN, 56)));
+            var notLoaded = Native.textsAt(report, 48);
             var missing = rows.stream().map(r -> new WriteReport.Missing(instance(r[0]), object(r[1]),
                     profiles().property(r[2]), object(r[3]))).toList();
             if (error != null) throw new WriteException(error, missing);
-            return new WriteReport(files, missing, Arrays.stream(staleIds).mapToObj(this::instance).toList());
+            return new WriteReport(files.stream().map(f -> new WriteReport.Written(instance(f.file()), f.name(), f.id(),
+                    f.supersedes(), f.isNew())).toList(), missing, notLoaded,
+                    Arrays.stream(staleIds).mapToObj(this::instance).toList());
         }
     }
     /**

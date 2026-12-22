@@ -411,12 +411,14 @@ int main(int argc, char **argv) {
   CHECK(has(o.iri, "urn:uuid:") && o.class_id == pin && o.is_resolved);
 
   /* a pin needs its line */
-  cimhare_ids deleted, refusing;
-  OK(cimhare_deletion(ds, &new_line, 1, false, &deleted, &refusing));
-  CHECK(deleted.len == 1 && refusing.len == 1 && refusing.ptr[0] == new_pin);
-  OK(cimhare_deletion(ds, &new_line, 1, true, &deleted, &refusing));
-  CHECK(deleted.len == 2 && deleted.ptr[0] == new_line && refusing.len == 0);
-  FAILS(cimhare_deletion(ds, &NONE, 1, true, &deleted, &refusing), ARGUMENT);
+  cimhare_deletion_plan plan;
+  OK(cimhare_deletion(ds, &new_line, 1, false, &plan));
+  CHECK(plan.objects.len == 1 && plan.unlinked_count == 0 && plan.needed_by_count == 1);
+  CHECK(plan.needed_by[0].object == new_pin && plan.needed_by[0].property == pin_line &&
+        plan.needed_by[0].target == new_line);
+  OK(cimhare_deletion(ds, &new_line, 1, true, &plan));
+  CHECK(plan.objects.len == 2 && plan.objects.ptr[0] == new_line && plan.needed_by_count == 0);
+  FAILS(cimhare_deletion(ds, &NONE, 1, true, &plan), ARGUMENT);
   OK(cimhare_edit_new(ds, &e));
   OK(cimhare_edit_delete(e, &new_line, 1, false));
   FAILS(cimhare_edit_commit(e), EDIT);
@@ -440,8 +442,23 @@ int main(int argc, char **argv) {
   /* a new file, that adds to an object no loaded file defines */
   uint32_t ssh, far;
   cimhare_str keywords[] = {str("SSH")}, needs[] = {str("urn:uuid:a")}, wrong = str("XX");
-  FAILS(cimhare_new_file(ds, str("x.xml"), &wrong, 1, NULL, 0, none, &ssh), ARGUMENT);
-  OK(cimhare_new_file(ds, str("ssh.xml"), keywords, 1, needs, 1, none, &ssh));
+  cimhare_new_file_options nf = {0};
+  nf.profiles = &wrong;
+  nf.profile_count = 1;
+  FAILS(cimhare_new_file(ds, &nf, &ssh), ARGUMENT);
+  FAILS(cimhare_new_file(ds, NULL, &ssh), ARGUMENT);
+  nf.name = str("ssh.xml");
+  nf.profiles = keywords;
+  nf.dependent_on = needs;
+  nf.dependent_on_count = 1;
+  nf.version = str("3");
+  OK(cimhare_new_file(ds, &nf, &ssh));
+  cimhare_instance_info ii;
+  OK(cimhare_instance_describe(ds, ssh, &ii));
+  CHECK(is(ii.name, "ssh.xml") && is(ii.version, "3") && ii.id.ptr != NULL && ii.description.ptr == NULL);
+  CHECK(ii.profiles.len == 1 && ii.dependent_on.len == 1 && is(ii.dependent_on.ptr[0], "urn:uuid:a"));
+  CHECK(ii.supersedes.len == 0 && ii.profile_uris.len >= 1);
+  FAILS(cimhare_instance_describe(ds, 99, &ii), ARGUMENT);
   CHECK(cimhare_instance_count(ds) == 2);
   OK(cimhare_edit_new(ds, &e));
   FAILS(cimhare_edit_describe(e, ssh, str("_far"), pin, &far), EDIT); /* not in SSH */
@@ -452,6 +469,52 @@ int main(int argc, char **argv) {
   OK(cimhare_edit_commit(e));
   OK(cimhare_get(ds, far, name_id, &v));
   CHECK(is(v.text, "far"));
+  /* what the files say about it */
+  cimhare_ids from, by;
+  const cimhare_value *values;
+  OK(cimhare_object_instances(ds, far, &from));
+  CHECK(from.len == 1 && from.ptr[0] == ssh);
+  OK(cimhare_get_all(ds, far, name_id, &from, &values));
+  CHECK(from.len == 1 && from.ptr[0] == ssh && is(values[0].text, "far"));
+  FAILS(cimhare_get_all(ds, far, pins, &from, &values), ARGUMENT);
+  OK(cimhare_undefined(ds, &from));
+  found = 0;
+  for (size_t i = 0; i < from.len; i++) found += from.ptr[i] == far;
+  CHECK(found == 1);
+  OK(cimhare_unresolved(ds, &from));
+  CHECK(from.len >= 1);
+  OK(cimhare_referrers(ds, line_5, &by, &from));
+  CHECK(from.len == 1 && from.ptr[0] == pin_5 && by.ptr[0] == pin_line);
+  const cimhare_conflict *conflicts;
+  size_t conflict_count;
+  OK(cimhare_conflicts(ds, &conflicts, &conflict_count));
+  CHECK(conflict_count == 0 && conflicts == NULL);
+  cimhare_checkpoint *before = NULL;
+  OK(cimhare_checkpoint_new(ds, none, &before));
+  OK(cimhare_edit_new(ds, &e));
+  OK(cimhare_edit_describe(e, ssh, str("_1"), line, &id));
+  x.text = str("other");
+  OK(cimhare_edit_set(e, line_1, name_id, &x, 0));
+  OK(cimhare_edit_set(e, line_1, name_id, &(cimhare_value){.value_type = CIMHARE_TYPE_TEXT, .text = str("ssh")}, ssh));
+  OK(cimhare_edit_commit(e));
+  OK(cimhare_conflicts(ds, &conflicts, &conflict_count));
+  CHECK(conflict_count == 1 && conflicts[0].object == line_1 && conflicts[0].property == name_id);
+  CHECK(conflicts[0].instances.len == 2 && conflicts[0].instances.ptr[0] == 0);
+  /* one value for many, or one each */
+  OK(cimhare_edit_new(ds, &e));
+  cimhare_value each[] = {{.value_type = CIMHARE_TYPE_FLOAT, .number = 8}, {.value_type = CIMHARE_TYPE_NONE}};
+  OK(cimhare_edit_set_many(e, two, 2, str("r"), each, 1));
+  each[0].number = 9;
+  OK(cimhare_edit_set_many(e, two, 2, str("r"), each, 2));
+  FAILS(cimhare_edit_set_many(e, two, 1, str("r"), each, 2), ARGUMENT);
+  FAILS(cimhare_edit_set_many(e, two, 2, str("Pins"), each, 1), ARGUMENT);
+  OK(cimhare_edit_commit(e));
+  OK(cimhare_get(ds, line_1, r_id, &v));
+  CHECK(v.number == 9);
+  OK(cimhare_get(ds, line_5, r_id, &v));
+  CHECK(v.number == 8);
+  OK(cimhare_undo_to(before));
+  cimhare_checkpoint_free(before);
   OK(cimhare_edit_new(ds, &e));
   x.value_type = CIMHARE_TYPE_FLOAT;
   FAILS(cimhare_edit_set(e, far, r_id, &x, NONE), EDIT); /* r is in EQ, which does not define it */
@@ -521,6 +584,8 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof path, "%s-warn", argv[3]);
     OK(cimhare_write_files(ds, str(path), &wo, &report));
     CHECK(report.file_count >= 1 && report.stale.len == 0);
+    CHECK(report.files[0].instance == 0 && is(report.files[0].name, "forms.xml") && report.files[0].id.ptr != NULL);
+    CHECK(report.files[0].new_header && report.files[0].supersedes.ptr != NULL && report.not_loaded.len == 1);
     size_t missing = report.missing_count;
     CHECK(missing > 0 && report.missing[0].instance == 0); /* #_7#_8 is defined nowhere */
     wo.check = CIMHARE_CHECK_FAIL;

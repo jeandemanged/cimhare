@@ -5,6 +5,9 @@ package io.github.jeandemanged.cimhare;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandle;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.function.Function;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -211,6 +214,17 @@ public class CimObject {
     public final void set(String name, Object value) {
         set(property(name), value);
     }
+    /**
+     * Sets a value in a given file, where {@link #set(PropertyInfo, Object)} cannot choose one. The file does not have to
+     * describe the object yet.
+     */
+    public final void set(PropertyInfo p, Object value, Instance file) {
+        dataset.change(e -> e.set(this, p, value, file));
+    }
+    /** Sets by name in a given file. */
+    public final void set(String name, Object value, Instance file) {
+        set(property(name), value, file);
+    }
     /** Sets a Float attribute. */
     public final void setDouble(PropertyInfo p, double value) {
         dataset.change(e -> e.setDouble(this, p, value));
@@ -222,6 +236,51 @@ public class CimObject {
     /** Removes by name. */
     public final void unset(String name) {
         set(property(name), null);
+    }
+
+    /** The files that describe the object, in load order. */
+    public final List<Instance> instances() {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(Native.IDS);
+            Native.invoke(Native.object_instances, dataset.pointer(), id, out);
+            return Arrays.stream(Native.ids(out)).mapToObj(dataset::instance).toList();
+        }
+    }
+    /** Every value of an attribute, with the file that gives it, in load order; {@link #get} gives the first. */
+    public final List<Given> getAll(PropertyInfo p) {
+        int[] files;
+        List<Values.Raw> values;
+        try (var arena = Arena.ofConfined()) {
+            var from = arena.allocate(Native.IDS);
+            var out = arena.allocate(ADDRESS);
+            Native.invoke(Native.get_all, dataset.pointer(), id, p.id(), from, out);
+            // copy everything before the next call frees it
+            files = Native.ids(from);
+            values = Native.structs(out.get(ADDRESS, 0), files.length, Native.VALUE.byteSize(), Values::raw);
+        }
+        var all = new ArrayList<Given>(files.length);
+        for (int i = 0; i < files.length; i++)
+            all.add(new Given(dataset.instance(files[i]), Values.value(dataset, values.get(i), this, p)));
+        return List.copyOf(all);
+    }
+    /** Every value of an attribute, by name. */
+    public final List<Given> getAll(String name) {
+        return getAll(property(name));
+    }
+    /** Every reference to this object from another, as the files write them. */
+    public final List<Link> referrers() {
+        int[] properties, objects;
+        try (var arena = Arena.ofConfined()) {
+            var by = arena.allocate(Native.IDS);
+            var from = arena.allocate(Native.IDS);
+            Native.invoke(Native.referrers, dataset.pointer(), id, by, from);
+            properties = Native.ids(by);
+            objects = Native.ids(from);
+        }
+        var all = new ArrayList<Link>(objects.length);
+        for (int i = 0; i < objects.length; i++)
+            all.add(new Link(dataset.object(objects[i]), dataset.profiles().property(properties[i]), this));
+        return List.copyOf(all);
     }
 
     /** For generated code: adds targets to an association with several. */
@@ -266,4 +325,11 @@ public class CimObject {
      * @param text as in the file
      */
     public record Invalid(String text) {}
+    /**
+     * A value and the file that gives it.
+     *
+     * @param file the file
+     * @param value the value, as {@link CimObject#get} gives it
+     */
+    public record Given(Instance file, Object value) {}
 }

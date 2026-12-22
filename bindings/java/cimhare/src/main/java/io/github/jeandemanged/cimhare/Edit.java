@@ -121,6 +121,20 @@ public final class Edit implements AutoCloseable {
             return dataset.object(id, c);
         }
     }
+    /**
+     * Adds an object to a file without defining it ({@code rdf:about}), as SSH adds to what EQ defines. Works when the
+     * file that defines it is not loaded.
+     */
+    public CimObject describe(Instance file, String iri, String className) {
+        int c = dataset.profiles().classId(className);
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(JAVA_INT);
+            Native.invoke(Native.edit_describe, pointer(), file.id(), Native.str(arena, iri), c, out);
+            int id = out.get(JAVA_INT, 0);
+            created.put(id, c);
+            return dataset.object(id, c);
+        }
+    }
     /** Deletes objects; with {@code cascade}, also what needs them. Refused otherwise if anything needs them. */
     public Edit delete(List<? extends CimObject> objects, boolean cascade) {
         try (var arena = Arena.ofConfined()) {
