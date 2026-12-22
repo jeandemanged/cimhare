@@ -883,6 +883,11 @@ def test_differences(ds, profiles):
     ds.add(first, to=["input-1"], message="Added")
     assert line.r == 2.5 and ds.history(cp)[-1].message == "Added"
 
+    # differences take numbers too, so the next file has a name of its own
+    named = cimhare.read(first, A, profiles=profiles)
+    named.add(B)
+    assert [i.name for i in named.instances] == ["input-2", "input-3"]
+
     # a load and a difference in one call are two events
     listened = cimhare.read(A, profiles=profiles)
     heard.clear()

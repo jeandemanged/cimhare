@@ -3,7 +3,7 @@
 //! From the statements of a file to the store: name lookup, checks and warnings. Independent of the
 //! file format.
 
-use crate::header::Header;
+use crate::header::{DCATCIM, DM, Header};
 use crate::write::OwnedValue;
 use crate::{Mode, ReadError, ReadOptions, Warning, WarningKind};
 use cimhare_meta::{
@@ -114,11 +114,20 @@ impl Head {
                 .map(|p| header_statement(p, &self.names)),
         ))
     }
-    /// The statements of the header.
+    /// The statements of the header, without the parts of a difference: an empty one looks like text.
     pub fn header_statements(&self) -> Vec<(String, OwnedValue)> {
         let all = self.header.iter().flat_map(|h| &h.properties);
         let all = all.map(|p| header_statement(p, &self.names));
-        all.filter_map(|s| Some((s.predicate.to_owned(), OwnedValue::of(&s.value)?)))
+        let is_part = |p: &str| {
+            let name = p.strip_prefix(DM).or_else(|| p.strip_prefix(DCATCIM));
+            name.is_some_and(|n| {
+                n.starts_with("forwardDifference")
+                    || n.starts_with("reverseDifference")
+                    || n == "preconditions"
+            })
+        };
+        all.filter(|s| !is_part(s.predicate))
+            .filter_map(|s| Some((s.predicate.to_owned(), OwnedValue::of(&s.value)?)))
             .collect()
     }
     pub fn profiles(&self) -> Vec<&str> {

@@ -167,7 +167,7 @@ pub(crate) struct Step {
     difference: usize,
     /// The models it changes.
     targets: Vec<InstanceId>,
-    /// If it changes one model: the ids that has and had before.
+    /// If it changes one model: the ids that has and had before, and those of differences to it.
     had: Vec<String>,
 }
 
@@ -193,7 +193,8 @@ pub(crate) fn plan(
         let id = key(&d.id).to_owned();
         let mut had = vec![];
         if let [target] = targets[..] {
-            had.clone_from(&models[target].ids);
+            let m = &models[target];
+            had = m.ids.iter().chain(&m.shared).cloned().collect();
         }
         for i in targets.iter().filter(|_| !id.is_empty()) {
             let m = &mut models[*i];
@@ -335,6 +336,9 @@ pub(crate) fn apply_all(
             if misfits.is_empty() && !edited[0] {
                 // it is now exactly the model with this id
                 t.written(target);
+            } else {
+                // the id is that of the difference, not of what the model is now
+                t.published(target);
             }
         } else {
             for i in &targets {
@@ -478,17 +482,17 @@ fn new_header(
     let had = |id: &str| had.iter().any(|h| h == key(id));
     let own = vocabulary(&old);
     let mut old = old;
+    for (p, v) in &mut old {
+        if p.strip_prefix(DCT) == Some("identifier") {
+            let id = &difference.id;
+            let id = id.strip_prefix("urn:uuid:").unwrap_or(id);
+            *v = OwnedValue::Text(id.to_owned(), None, None);
+        }
+    }
     let header = if own == vocabulary(&difference.statements) {
         difference.statements.clone()
     } else {
         // the same in the words of the model
-        for (p, v) in &mut old {
-            if p.strip_prefix(DCT) == Some("identifier") {
-                let id = &difference.id;
-                let id = id.strip_prefix("urn:uuid:").unwrap_or(id);
-                *v = OwnedValue::Text(id.to_owned(), None, None);
-            }
-        }
         let value = |f: Field, v: &String| match own.takes_iri(f) {
             true => OwnedValue::Iri(v.clone()),
             false => OwnedValue::Text(v.clone(), None, None),

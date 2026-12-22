@@ -499,6 +499,15 @@ impl<'d> Transaction<'d> {
     pub fn add_shared(&mut self, instance: InstanceId, difference: &str) {
         self.ds.add_shared(&mut self.log, instance.0, difference);
     }
+    /// Says that the model IRI of an instance is that of a published model, so that it gets a new one when
+    /// it is written with changes.
+    pub fn published(&mut self, instance: InstanceId) {
+        let state = crate::dataset::FileState {
+            published: true,
+            ..self.ds.instances[instance.index()].state
+        };
+        self.ds.set_state(&mut self.log, instance.0, state);
+    }
     /// Says that an instance was written as it is now: it no longer counts as changed, and its model IRI
     /// counts as published.
     pub fn written(&mut self, instance: InstanceId) {

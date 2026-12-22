@@ -9,7 +9,7 @@
 
 use crate::ReadError;
 use crate::fill::{Fill, Head, Id, Names, Node, NodeValue, Property, TYPE};
-use crate::header::{DCAT, DM, MD};
+use crate::header::{DCAT, DCATCIM, DM, MD};
 use cimhare_meta::SourceLocation;
 use cimhare_store::Spelling;
 use hashbrown::{HashMap, HashSet};
@@ -206,6 +206,7 @@ pub(crate) fn head(file: &str, input: &mut dyn BufRead) -> Result<Vec<Head>, Rea
         format!("{MD}FullModel"),
         format!("{DCAT}Dataset"),
         format!("{DM}DifferenceModel"),
+        format!("{DCATCIM}DifferenceSet"),
     ];
     let mut graphs: Vec<GraphHead> = vec![];
     for q in parser.by_ref() {
@@ -253,7 +254,7 @@ pub(crate) fn head(file: &str, input: &mut dyn BufRead) -> Result<Vec<Head>, Rea
         run.1.push(property);
         if let (Some(c), None) = (header_class, &g.header) {
             let properties = std::mem::take(&mut run.1);
-            g.is_difference = c == 2;
+            g.is_difference = c >= 2;
             let n = node(&subject, properties, Some(&classes[c]), &mut terms.names);
             g.header = Some((subject, n));
             g.run = None;

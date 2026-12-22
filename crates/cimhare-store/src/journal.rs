@@ -370,12 +370,16 @@ impl Journal {
         self.next
     }
     pub(crate) fn shift_tables(&mut self, at: u32) {
+        self.each_table(|t| *t += u32::from(*t >= at));
+    }
+    /// Runs `f` on every number of a table.
+    pub(crate) fn each_table(&mut self, mut f: impl FnMut(&mut u32)) {
         let all = self.commits.iter_mut().chain(&mut self.undone);
         for c in all {
-            c.log.shift_tables(at);
+            c.log.each_table(&mut f);
         }
         if let Some(l) = &mut self.load {
-            l.log.shift_tables(at);
+            l.log.each_table(&mut f);
         }
     }
     fn mark(&self, cp: Checkpoint) -> Result<&Mark, EditError> {

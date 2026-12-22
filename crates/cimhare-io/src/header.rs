@@ -400,7 +400,8 @@ pub fn set_header_field(
     let vocabulary = Vocabulary::of_instance(inst);
     let predicate = vocabulary.predicate(field.field());
     let takes_iri = vocabulary.takes_iri(field.field());
-    let kept: Vec<_> = inst.header().filter(|s| s.predicate != predicate).collect();
+    let other = |s: &Statement<'_>| Vocabulary::field(s.predicate) != Some(field.field());
+    let kept: Vec<_> = inst.header().filter(other).collect();
     let mut header: Vec<(&str, StatementValue<'_>)> = kept
         .iter()
         .map(|s| (s.predicate, s.value.clone()))

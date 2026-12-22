@@ -607,6 +607,10 @@ impl Dataset {
 
 impl Log {
     pub(crate) fn shift_tables(&mut self, at: u32) {
+        self.each_table(|t| *t += u32::from(*t >= at));
+    }
+    /// Runs `f` on every number of a table.
+    pub(crate) fn each_table(&mut self, mut f: impl FnMut(&mut u32)) {
         let in_undo = self.undo.iter_mut().map(|u| match u {
             Undo::Instance | Undo::Popped(_) | Undo::State { .. } | Undo::Header { .. } => None,
             Undo::Cells { table, .. }
@@ -622,7 +626,7 @@ impl Log {
             .flatten()
             .chain(self.dead.iter_mut().map(|d| &mut d.0))
         {
-            *t += u32::from(*t >= at);
+            f(t);
         }
     }
 }

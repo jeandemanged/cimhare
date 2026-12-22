@@ -223,8 +223,13 @@ impl Dataset {
         on_conflict: &str,
         message: Option<String>,
     ) -> PyResult<()> {
-        let loaded = self.data.with(py, |ds, _| ds.instances().len())?;
-        let inputs = self::inputs(inputs, loaded + 1)?;
+        let last = self.data.with(py, |ds, _| {
+            // differences took numbers too
+            let names = ds.instances().map(|i| i.info().name.strip_prefix("input-"));
+            let used = names.filter_map(|n| n?.parse::<usize>().ok()).max();
+            used.unwrap_or(0).max(ds.instances().len())
+        })?;
+        let inputs = self::inputs(inputs, last.saturating_add(1))?;
         let options = ReadOptions {
             record,
             difference: difference(to, on_conflict, message)?,

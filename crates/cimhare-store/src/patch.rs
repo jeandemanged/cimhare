@@ -136,6 +136,8 @@ struct Patch<'t, 'd> {
     statement_order: Vec<(ObjectId, InstanceId)>,
     /// Properties whose value was not the one to remove. A new one replaces it.
     unsure: HashSet<(ObjectId, PropertyId)>,
+    /// Classes that the difference takes out, also if it puts them in again.
+    was: HashSet<(ObjectId, Class)>,
     misfits: Vec<Misfit>,
 }
 
@@ -357,6 +359,11 @@ impl Patch<'_, '_> {
             };
             let (ds, log) = (&mut *self.t.ds, &mut self.t.log);
             ds.remove_fragment(log, place);
+            let mut rest = self.places(object).into_iter();
+            if rest.any(|p| self.instance_of(p) == i && self.class_of(p) == to) {
+                continue;
+            }
+            let (ds, log) = (&mut *self.t.ds, &mut self.t.log);
             ds.add_any_fragment(log, (object, i, class), iri, spelling, defines);
         }
     }
@@ -371,6 +378,9 @@ impl Patch<'_, '_> {
                     properties.extend(used.map(|c| c.property));
                 }
             }
+            // a file can describe it with two classes
+            let mut seen = HashSet::new();
+            properties.retain(|p| seen.insert(*p));
             for p in properties {
                 let left = self.pending((object, i, p)).now.clone();
                 self.cells.remove(&(object, i, p));
@@ -472,13 +482,24 @@ impl Patch<'_, '_> {
         let object = row.object;
         if row.class != Class::Untold {
             let places = self.places(object);
-            if !places.iter().any(|p| self.class_of(*p) == row.class) {
-                let to = self.target_for(row.class);
+            let to = self.target_for(row.class);
+            let defines = |i: InstanceId| match row.class {
+                Class::Known(c) => self.t.ds.instance(i).profiles().any(|p| p.defines(c)),
+                _ => false,
+            };
+            // a new object goes to the file that defines it, also if another one describes it already
+            let new = !self.was.contains(&(object, row.class)) && defines(to);
+            let there = |p: &(u32, u32)| {
+                self.class_of(*p) == row.class && (!new || defines(self.instance_of(*p)))
+            };
+            if !places.iter().any(there) {
                 let other = places.into_iter().find(|p| self.instance_of(*p) == to);
                 if let Some(other) = other {
                     let found = self.class_text(self.class_of(other));
                     let value = self.class_text(row.class);
+                    let old = self.class_of(other);
                     self.misfit(MisfitKind::Occupied, object, None, value, found);
+                    self.reclass(object, old, row.class);
                 } else {
                     let (class, iri, defines) = match row.class {
                         Class::Known(c) => {
@@ -556,10 +577,13 @@ impl Patch<'_, '_> {
             let Some(p) = self.cells.remove(&key) else {
                 continue;
             };
-            if p.old == p.now && !p.moved || p.moved && p.now.is_empty() {
+            if p.old == p.now && !p.moved {
                 continue;
             }
             let mut rows = self.rows_with(key);
+            if rows.is_empty() && p.now.is_empty() {
+                continue;
+            }
             if rows.is_empty() {
                 let place = self.t.place_in(key.1, key.0, key.2);
                 rows.extend(place.into_iter().map(|p| self.t.row(key.0, p)));
@@ -638,6 +662,7 @@ impl Transaction<'_> {
             statements: HashMap::new(),
             statement_order: vec![],
             unsure: HashSet::new(),
+            was: told(&removed),
             misfits: vec![],
         };
         let mut classes: HashMap<ObjectId, Class> = HashMap::new();

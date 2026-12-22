@@ -736,11 +736,15 @@ pub(crate) fn difference(
         of(&mut names, "reverseDifference"),
     ];
     let conditions = of(&mut names, "preconditions");
+    let mut read = false;
     with_parser(file, input, aliases, &mut names, |p, names| {
         while let Token::Start { name, empty } = p.next(names)? {
             p.no_text()?;
             if header != Some(name) {
                 return Err(p.error("a difference model has an object outside its differences"));
+            }
+            if std::mem::replace(&mut read, true) {
+                return Err(p.error("a file can have only one difference model"));
             }
             if empty {
                 continue;
