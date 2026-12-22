@@ -8,10 +8,10 @@ use crate::object::{Object, Objects};
 use crate::profiles::{Property, class_id};
 use crate::shared::{Data, Member, Shared};
 use crate::value::Out;
-use cimhare::binding::{Event, EventKind};
+use cimhare::binding::{Event, EventKind, Net};
 use cimhare::meta::{ClassId, PropertyId};
 use cimhare::names;
-use cimhare::store::{self, CommitKind, Dataset, ObjectId, Op};
+use cimhare::store::{self, CommitKind, ObjectId, Op};
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
@@ -181,6 +181,8 @@ fn datetime(py: Python<'_>, t: SystemTime) -> PyResult<Bound<'_, PyAny>> {
 pub(crate) struct Changes {
     data: Shared<Data>,
     ops: Arc<[Op]>,
+    /// The class of each object right after the changes.
+    after: Arc<[(ObjectId, ClassId)]>,
     #[pyo3(get)]
     /// Of the commit; None for a net effect.
     message: Option<String>,
@@ -201,15 +203,17 @@ impl Changes {
         Self {
             data: data.clone(),
             ops: Arc::clone(&e.ops),
+            after: Arc::clone(&e.classes),
             message: e.message.clone(),
             kind,
             entry: Some(e.number),
         }
     }
-    pub fn net(data: &Shared<Data>, ops: Vec<Op>) -> Self {
+    pub fn net(data: &Shared<Data>, (ops, classes): Net) -> Self {
         Self {
             data: data.clone(),
             ops: ops.into(),
+            after: classes.into(),
             message: None,
             kind: "net",
             entry: None,
@@ -230,9 +234,10 @@ impl Changes {
                 && op.object().is_some_and(|o| all.get(&o) == Some(&wanted))
         })
     }
-    /// Classes of the objects, also of those deleted since. All of them: a file can know an object only
-    /// roughly, and an object can be deleted and created again with another class.
-    fn classes(&self, ds: &Dataset) -> HashMap<ObjectId, Vec<ClassId>> {
+    /// Classes that the objects had around these changes: a file can know an object only roughly, and an
+    /// object can be deleted and created again with another class. Not the class it has now, which it can
+    /// have got later.
+    fn classes(&self) -> HashMap<ObjectId, Vec<ClassId>> {
         let mut found: HashMap<ObjectId, Vec<ClassId>> = HashMap::new();
         let mut add = |o: ObjectId, c: ClassId| {
             let known = found.entry(o).or_default();
@@ -255,16 +260,8 @@ impl Changes {
                 add(*object, *c);
             }
         }
-        for op in self.ops.iter() {
-            let targets = match op {
-                Op::Link { target, .. } | Op::Unlink { target, .. } => Some(*target),
-                _ => None,
-            };
-            for o in op.object().into_iter().chain(targets) {
-                if let Some(c) = ds.object_by_id(o).class() {
-                    add(o, c.id());
-                }
-            }
+        for (o, c) in self.after.iter() {
+            add(*o, *c);
         }
         found
     }
@@ -362,7 +359,6 @@ impl Changes {
     #[pyo3(signature = (class_name, property=None))]
     fn touches(
         &self,
-        py: Python<'_>,
         class_name: &Bound<'_, PyAny>,
         property: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<bool> {
@@ -375,7 +371,7 @@ impl Changes {
             }
             None => None,
         };
-        let classes = self.data.with(py, |ds, _| self.classes(ds))?;
+        let classes = self.classes();
         let is = |o: &ObjectId| {
             classes
                 .get(o)

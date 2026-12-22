@@ -18,7 +18,6 @@ use pyo3::types::{PyBytes, PyDict, PyTuple};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::thread::{self, ThreadId};
 
 /// Paths and bytes. `first` is the number of the first one, for names.
 fn inputs(all: &Bound<'_, PyTuple>, first: usize) -> PyResult<Vec<Input>> {
@@ -399,7 +398,7 @@ impl Dataset {
     fn edit(&self, message: Option<String>) -> Edit {
         Edit {
             data: self.data.clone(),
-            thread: Mutex::new(None),
+            block: Mutex::new(None),
             message,
         }
     }
@@ -435,7 +434,7 @@ impl Dataset {
     #[pyo3(signature = (since=None))]
     fn changes(&self, py: Python<'_>, since: Option<&Bound<'_, Checkpoint>>) -> PyResult<Changes> {
         let Some(cp) = self.since(since)? else {
-            return Ok(Changes::net(&self.data, vec![]));
+            return Ok(Changes::net(&self.data, Default::default()));
         };
         let ops = py.detach(|| self.data.model.changes_since(cp));
         let ops = ops.map_err(|e| model_error(py, &self.data, e))?;
@@ -560,13 +559,13 @@ impl Dataset {
 #[pyclass(frozen, module = "cimhare")]
 pub(crate) struct Edit {
     data: Shared<Data>,
-    /// The thread that is in the block.
-    thread: Mutex<Option<ThreadId>>,
+    /// The block, once a thread is in it.
+    block: Mutex<Option<u64>>,
     message: Option<String>,
 }
 impl Edit {
-    fn thread(&self) -> PyResult<std::sync::MutexGuard<'_, Option<ThreadId>>> {
-        self.thread
+    fn block(&self) -> PyResult<std::sync::MutexGuard<'_, Option<u64>>> {
+        self.block
             .lock()
             .map_err(|_| PyRuntimeError::new_err("an earlier call failed inside cimhare"))
     }
@@ -576,14 +575,14 @@ impl Edit {
     fn __enter__(slf: PyRef<'_, Self>) -> PyResult<PyRef<'_, Self>> {
         let wrong = |text: &str| Err(PyRuntimeError::new_err(text.to_owned()));
         {
-            let mut thread = slf.thread()?;
-            if thread.is_some() {
+            let mut block = slf.block()?;
+            if block.is_some() {
                 return wrong("this edit is already in use");
             }
-            if !slf.data.begin().map_err(errors::model)? {
+            let Some(begun) = slf.data.begin().map_err(errors::model)? else {
                 return wrong("this thread is already in an edit of the dataset");
-            }
-            *thread = Some(thread::current().id());
+            };
+            *block = Some(begun);
         }
         Ok(slf)
     }
@@ -595,10 +594,10 @@ impl Edit {
         traceback: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         let _ = (exc, traceback);
-        let Some(thread) = self.thread()?.take() else {
+        let Some(block) = self.block()?.take() else {
             return Err(PyRuntimeError::new_err("the edit is not in use"));
         };
-        let changes = self.data.end(thread).map_err(errors::model)?;
+        let changes = self.data.end(block).map_err(errors::model)?;
         if !exc_type.is_none() || changes.is_empty() {
             return Ok(());
         }

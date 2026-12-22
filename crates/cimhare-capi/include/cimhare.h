@@ -1079,6 +1079,15 @@ typedef struct cimhare_change {
    */
   bool alone;
   /**
+   * Most specific class of the object right after the commit, or now for net changes: a file can know it only
+   * roughly, and it can get another class later. `UINT32_MAX` if it has none, or is gone.
+   */
+  uint32_t object_class;
+  /**
+   * The same for the target of a link.
+   */
+  uint32_t target_class;
+  /**
    * Before: a value, or the target of a link (type `OBJECT`).
    */
   const struct cimhare_value *before;

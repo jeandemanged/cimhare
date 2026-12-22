@@ -401,6 +401,41 @@ def test_object_that_changes_class(ds):
     assert changes.touches("Line") and changes.touches("Pin")
 
 
+def test_class_at_the_time(ds):
+    """What a commit touches does not depend on the class that an object got later."""
+    cp = ds.checkpoint()
+    line = ds.create("Line", iri="_new", instance=ds.instances[0])
+    line.r = 1.0
+    ds.delete(line)
+    ds.create("Pin", iri="_new", instance=ds.instances[0])
+    created, changed, deleted, again = [c.changes for c in ds.history(cp)]
+    for c in created, changed, deleted:
+        assert c.touches("Line") and not c.touches("Pin")
+    assert changed.touches("Line", "r")
+    assert again.touches("Pin") and not again.touches("Line")
+    assert ds.changes(cp).touches("Pin")
+
+
+def test_listener_ends_block(ds):
+    line = ds["_1"]
+    block = ds.edit()
+
+    def listen(changes):
+        if changes[0].kind == "file":
+            block.__exit__(None, None, None)
+
+    with ds.subscribe(listen):
+        block.__enter__()
+        line.name = "kept"
+        ds.new_file("SSH")
+    assert line.name == "kept"
+    line.r = 9.0  # the thread is not in the block any more
+    assert line.r == 9.0
+    with ds.edit():
+        line.r = 10.0
+    assert line.r == 10.0
+
+
 def test_listener_outside_block(ds):
     """What a listener changes is not part of the block that is open when it is called."""
     line = ds["_1"]

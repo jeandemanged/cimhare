@@ -93,7 +93,11 @@ pub struct Event {
     pub commit: CommitKind,
     /// The changes; for an undo, those that undid it.
     pub ops: Arc<[Op]>,
+    /// The class each object had right after the commit, by object: see [`Dataset::classes_in`].
+    pub classes: Arc<[(ObjectId, ClassId)]>,
 }
+/// Changes with the class of each object: see [`Dataset::classes_in`].
+pub type Net = (Vec<Op>, Vec<(ObjectId, ClassId)>);
 type Listener = Arc<dyn Fn(&Model, &Event) + Send + Sync>;
 #[derive(Default)]
 struct Listeners {
@@ -123,6 +127,7 @@ fn event(ds: &Dataset, kind: EventKind, number: u64) -> Option<Event> {
         message: c.message.clone(),
         commit: c.kind,
         ops,
+        classes: c.classes.as_slice().into(),
     })
 }
 #[derive(Debug)]
@@ -193,8 +198,8 @@ pub enum Change {
         class: ClassId,
         instance: Option<InstanceId>,
     },
-    /// Gives a created object its mRID in the instance that defines it, if a profile of that instance makes
-    /// the attribute mandatory.
+    /// Gives a created object its mRID in the instance that defines it, or in the one that describes it if
+    /// none defines it, if a profile of that instance makes the attribute mandatory.
     Mrid { object: ObjectId, attribute: AttrId },
     /// Adds an object with a reserved id to an instance, without defining it.
     Describe {
@@ -443,8 +448,12 @@ impl Model {
                 .collect())
         })?
     }
-    pub fn changes_since(&self, since: Checkpoint) -> Result<Vec<Op>, ModelError> {
-        self.with(|ds, _| Ok(ds.changes_since(since)?))?
+    pub fn changes_since(&self, since: Checkpoint) -> Result<Net, ModelError> {
+        self.with(|ds, _| {
+            let ops = ds.changes_since(since)?;
+            let classes = ds.classes_in(&ops);
+            Ok((ops, classes))
+        })?
     }
     /// Undoes the last commit; `None` if there is nothing to undo.
     pub fn undo(&self) -> Result<Option<u64>, ModelError> {
@@ -671,8 +680,9 @@ impl Model {
                         // it is created by an earlier change
                         return Err(EditError::NotDefined(o.iri()).into());
                     }
-                    let defining = o.fragments().filter(|f| f.defines()).map(|f| f.instance());
-                    let mandatory = { defining }.find(|i| {
+                    let defined = o.is_defined();
+                    let usable = o.fragments().filter(|f| f.defines() || !defined);
+                    let mandatory = usable.map(|f| f.instance()).find(|i| {
                         let mut all = i.profiles().filter_map(|p| p.multiplicity(property));
                         all.any(|m| m.min > 0)
                     });

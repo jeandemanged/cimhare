@@ -583,4 +583,16 @@ fn mrid_where_defined() {
             }
         })
         .unwrap();
+
+    // created in SSH, which does not define the class: no file defines it, and SSH still needs the mRID
+    let object = model.reserve(None).unwrap();
+    let create = Change::Create {
+        object,
+        class,
+        instance: Some(ssh),
+    };
+    let mrid = Change::Mrid { object, attribute };
+    model.apply(&[create, mrid]).unwrap();
+    let written = model.with(|ds, _| ds.object_by_id(object).get(attribute).is_some());
+    assert!(written.unwrap());
 }

@@ -651,6 +651,7 @@ int main(int argc, char **argv) {
   OK(cimhare_changes(cp, &changes, &count));
   CHECK(changes[0].kind == CIMHARE_CHANGE_KIND_CREATE && changes[0].object == half && changes[0].alone);
   CHECK(count == 2 && !changes[1].alone);
+  CHECK(changes[1].object_class == line && changes[1].target_class == NONE);
   cimhare_checkpoint_free(cp);
 
   /* threads: the value only grows, so a later read never sees less */

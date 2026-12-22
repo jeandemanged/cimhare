@@ -20,8 +20,8 @@ public final class Changes extends AbstractList<Change> {
     private final Dataset dataset;
     private final List<Change> all;
     /**
-     * Classes of the created and deleted objects, as the latter no longer have one. All that were recorded: a file can
-     * know an object only roughly, and an object can be deleted and created again with another class.
+     * Classes that each object had around these changes: a file can know an object only roughly, and an object can be
+     * deleted and created again with another class. Not the class it has now, which it can have got later.
      */
     private final Map<CimObject, Set<ClassInfo>> classes;
     /** Whether each created or deleted object was there before, and is after. */
@@ -41,14 +41,16 @@ public final class Changes extends AbstractList<Change> {
     }
 
     private record Row(int kind, int object, int property, int file, int type, boolean alone,
+            int objectClass, int targetClass,
             List<Values.Raw> before, List<Values.Raw> after) {}
 
     /** Copies every row first: resolving objects and properties calls C, which frees the array. */
     static Changes read(Dataset ds, MemorySegment pointer, long n) {
         var rows = Native.structs(pointer, n, Native.CHANGE, c -> new Row(c.get(JAVA_INT, 0), c.get(JAVA_INT, 4),
                 c.get(JAVA_INT, 8), c.get(JAVA_INT, 12), c.get(JAVA_INT, 16), c.get(JAVA_BOOLEAN, 20),
-                Native.structsAt(c, 24, Native.VALUE.byteSize(), Values::raw),
-                Native.structsAt(c, 40, Native.VALUE.byteSize(), Values::raw)));
+                c.get(JAVA_INT, 24), c.get(JAVA_INT, 28),
+                Native.structsAt(c, 32, Native.VALUE.byteSize(), Values::raw),
+                Native.structsAt(c, 48, Native.VALUE.byteSize(), Values::raw)));
         var kinds = Change.Kind.values();
         var all = new ArrayList<Change>(rows.size());
         var classes = new HashMap<CimObject, Set<ClassInfo>>();
@@ -56,20 +58,25 @@ public final class Changes extends AbstractList<Change> {
         for (var r : rows) {
             var object = r.object() == Native.NONE ? null : ds.object(r.object());
             var property = r.property() == Native.NONE ? null : ds.profiles().property(r.property());
-            if (r.type() != Native.NONE) {
-                classes.computeIfAbsent(object, _ -> new HashSet<>()).add(ds.profiles().classInfo(r.type()));
-            }
+            add(classes, object, r.type());
+            add(classes, object, r.objectClass());
             var kind = kinds[r.kind()];
             if (kind == Change.Kind.CREATE || kind == Change.Kind.DELETE) {
                 boolean before = kind == Change.Kind.DELETE || !r.alone();
                 boolean after = kind == Change.Kind.CREATE || !r.alone();
                 existence.merge(object, new Existence(before, after), (a, b) -> new Existence(a.before(), b.after()));
             }
-            all.add(new Change(kind, object, property, ds.instance(r.file()), value(ds, r.before()), value(ds, r.after())));
+            var change = new Change(kind, object, property, ds.instance(r.file()), value(ds, r.before()), value(ds, r.after()));
+            add(classes, target(change), r.targetClass());
+            all.add(change);
         }
         return new Changes(ds, all, classes, existence);
     }
 
+    private static void add(Map<CimObject, Set<ClassInfo>> classes, CimObject o, int classId) {
+        if (classId == Native.NONE) return;
+        classes.computeIfAbsent(o, _ -> new HashSet<>()).add(o.dataset().profiles().classInfo(classId));
+    }
     /** Null for none, the value for one, a list for several. */
     private static Object value(Dataset ds, List<Values.Raw> all) {
         return switch (all.size()) {
@@ -136,9 +143,6 @@ public final class Changes extends AbstractList<Change> {
         };
     }
     private boolean is(CimObject o, ClassInfo c) {
-        if (o == null) return false;
-        if (classes.getOrDefault(o, Set.of()).stream().anyMatch(x -> x.isA(c))) return true;
-        var now = o.classInfo();
-        return now != null && now.isA(c);
+        return o != null && classes.getOrDefault(o, Set.of()).stream().anyMatch(x -> x.isA(c));
     }
 }

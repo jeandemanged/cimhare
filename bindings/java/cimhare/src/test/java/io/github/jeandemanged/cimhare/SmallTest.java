@@ -462,6 +462,23 @@ class SmallTest {
     }
 
     @Test
+    void classAtTheTime() {
+        try (var ds = read(); var cp = ds.checkpoint(null)) {
+            var file = ds.instances().get(0);
+            var line = ds.create("Line", "_new", file);
+            line.set("r", 1.0);
+            ds.delete(line);
+            ds.create("Pin", "_new", file);
+            var history = cp.history().stream().map(Commit::changes).toList();
+            assertEquals(4, history.size());
+            for (var c : history.subList(0, 3)) assertTrue(c.touches("Line") && !c.touches("Pin"));
+            assertTrue(history.get(1).touches("Line", "r"));
+            assertTrue(history.get(3).touches("Pin") && !history.get(3).touches("Line"));
+            assertTrue(cp.changes().touches("Pin"));
+        }
+    }
+
+    @Test
     void aForgottenEditEnds() throws Exception {
         try (var ds = read()) {
             forget(ds);

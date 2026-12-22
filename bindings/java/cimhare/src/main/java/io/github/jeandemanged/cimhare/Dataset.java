@@ -231,12 +231,14 @@ public class Dataset implements AutoCloseable {
      */
     private Edit joinedEdit() {
         var open = shared.edits.get(Thread.currentThread());
-        if (open != null && open.get() == null) {
+        if (open == null) return null;
+        var e = open.get(); // once: it can be collected between two reads
+        if (e == null) {
             shared.edits.remove(Thread.currentThread());
             throw new IllegalStateException(
                     "cimhare: an edit of this thread was never closed, and its changes are lost: open edits in a try");
         }
-        return openEdit();
+        return e.isOpen() ? e : null;
     }
     void closed(Edit e) {
         shared.edits.values().removeIf(r -> r.get() == e);

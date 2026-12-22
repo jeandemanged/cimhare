@@ -5,6 +5,7 @@
 use crate::support::*;
 use crate::*;
 use cimhare::binding::{Event, EventKind};
+use cimhare::meta::ClassId;
 use cimhare::store::{Checkpoint, CommitKind, Dataset, Op};
 use std::ffi::c_void;
 use std::time::UNIX_EPOCH;
@@ -76,6 +77,11 @@ pub struct cimhare_change {
     /// For `CREATE`: no file described the object before, so it is new. For `DELETE`: no file describes it
     /// after, so it is gone. Otherwise false. The other changes only start or stop what one file says.
     pub alone: bool,
+    /// Most specific class of the object right after the commit, or now for net changes: a file can know it only
+    /// roughly, and it can get another class later. `UINT32_MAX` if it has none, or is gone.
+    pub object_class: u32,
+    /// The same for the target of a link.
+    pub target_class: u32,
     /// Before: a value, or the target of a link (type `OBJECT`).
     pub before: *const cimhare_value,
     /// Number of values before: 0 if there was none, more than 1 for an attribute with several.
@@ -120,7 +126,16 @@ pub struct cimhare_event {
 pub type cimhare_listener =
     Option<unsafe extern "C" fn(user_data: *mut c_void, event: *const cimhare_event)>;
 
-fn changes(keep: &mut Keep, ds: &Dataset, ops: &[Op]) -> Result<Vec<cimhare_change>, Failure> {
+fn changes(
+    keep: &mut Keep,
+    ds: &Dataset,
+    ops: &[Op],
+    classes: &[(ObjectId, ClassId)],
+) -> Result<Vec<cimhare_change>, Failure> {
+    let class = |o: Option<ObjectId>| {
+        let at = o.and_then(|o| classes.binary_search_by_key(&o, |c| c.0).ok());
+        at.map_or(NO_ID, |i| classes[i].1.index())
+    };
     let set = ds.profile_set();
     let index = |o: ObjectId| o.index() as u32;
     let mut all = vec![];
@@ -132,6 +147,8 @@ fn changes(keep: &mut Keep, ds: &Dataset, ops: &[Op]) -> Result<Vec<cimhare_chan
             instance: op.instance().index() as u32,
             class_id: NO_ID,
             alone: false,
+            object_class: class(op.object()),
+            target_class: class(op.target()),
             before: std::ptr::null(),
             before_count: 0,
             after: std::ptr::null(),
@@ -277,7 +294,9 @@ pub unsafe extern "C" fn cimhare_commit_changes(
         let Some(e) = all.iter().find(|e| e.number == number) else {
             return Err(argument("no commit since the checkpoint has this number"));
         };
-        let all = cp.model.with(|ds, _| changes(keep, ds, &e.ops))??;
+        let all = cp
+            .model
+            .with(|ds, _| changes(keep, ds, &e.ops, &e.classes))??;
         count.write(all.len());
         out.write(keep.changes(all));
         Ok(())
@@ -321,8 +340,8 @@ pub unsafe extern "C" fn cimhare_changes(
     call(|keep| {
         // SAFETY: the caller follows the rules at the top of the header
         let (cp, out, count) = unsafe { (get(checkpoint)?, result(out)?, result(count)?) };
-        let ops = cp.model.changes_since(cp.id)?;
-        let all = cp.model.with(|ds, _| changes(keep, ds, &ops))??;
+        let (ops, classes) = cp.model.changes_since(cp.id)?;
+        let all = cp.model.with(|ds, _| changes(keep, ds, &ops, &classes))??;
         count.write(all.len());
         out.write(keep.changes(all));
         Ok(())
@@ -392,7 +411,7 @@ pub unsafe extern "C" fn cimhare_subscribe(
         let callback = Callback { f, user_data };
         let id = d.model.subscribe(move |model: &Model, e: &Event| {
             let mut keep = Keep::default();
-            let Ok(Ok(all)) = model.with(|ds, _| changes(&mut keep, ds, &e.ops)) else {
+            let Ok(Ok(all)) = model.with(|ds, _| changes(&mut keep, ds, &e.ops, &e.classes)) else {
                 return;
             };
             let event = cimhare_event {

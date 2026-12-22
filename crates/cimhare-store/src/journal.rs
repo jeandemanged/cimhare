@@ -199,6 +199,13 @@ impl Op {
             | Op::Unlink { object, .. } => Some(*object),
         }
     }
+    /// The target of a link made or removed.
+    pub fn target(&self) -> Option<ObjectId> {
+        match self {
+            Op::Link { target, .. } | Op::Unlink { target, .. } => Some(*target),
+            _ => None,
+        }
+    }
     /// The property it is about, if any.
     pub fn property(&self) -> Option<PropertyId> {
         match self {
@@ -245,6 +252,8 @@ pub struct Commit {
     pub kind: CommitKind,
     /// The changes, in order.
     pub ops: Vec<Op>,
+    /// See [`Dataset::classes_in`], right after the commit: an object can have another class later.
+    pub classes: Vec<(ObjectId, ClassId)>,
     /// Undoes it; for an undone commit, redoes it.
     log: Log,
     /// Number of instances before and after.
@@ -363,6 +372,7 @@ impl Journal {
     fn add(
         &mut self,
         mut log: Log,
+        classes: Vec<(ObjectId, ClassId)>,
         message: Option<String>,
         kind: CommitKind,
         instances: (usize, usize),
@@ -384,6 +394,7 @@ impl Journal {
             message,
             kind,
             ops: std::mem::take(&mut log.ops),
+            classes,
             log,
             instances,
         };
@@ -534,10 +545,22 @@ impl Dataset {
         }
         Ok(steps)
     }
+    /// The class each object in these changes has now, targets included, by object. Those that no instance
+    /// describes now are left out: a [`Op::Delete`] has their class.
+    pub fn classes_in(&self, ops: &[Op]) -> Vec<(ObjectId, ClassId)> {
+        let targets = ops.iter().filter_map(Op::target);
+        let mut all: Vec<_> = ops.iter().filter_map(Op::object).chain(targets).collect();
+        all.sort_unstable();
+        all.dedup();
+        let class = |o| Some((o, self.object_by_id(o).class()?.id()));
+        all.into_iter().filter_map(class).collect()
+    }
     /// Records a commit made by a transaction.
     pub(crate) fn record(&mut self, log: Log, message: Option<String>, instances_before: usize) {
         let instances = (instances_before, self.instances.len());
-        self.journal.add(log, message, CommitKind::Edit, instances);
+        let classes = self.classes_in(&log.ops);
+        self.journal
+            .add(log, classes, message, CommitKind::Edit, instances);
     }
     /// Records the instances from `first` on, just read, as one commit that undo removes. Does nothing
     /// unless a checkpoint is held or someone listens.
@@ -617,7 +640,9 @@ impl Dataset {
         }
         let instances = (first, self.instances.len());
         let message = message.map(str::to_owned);
-        self.journal.add(log, message, CommitKind::Load, instances);
+        let classes = self.classes_in(&log.ops);
+        self.journal
+            .add(log, classes, message, CommitKind::Load, instances);
     }
 }
 
