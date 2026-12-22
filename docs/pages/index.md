@@ -14,7 +14,7 @@ published as RDFS. One engine written in Rust, with the same API in Python and J
   way, and every value and link is checked against them.
 - **Grid-size models.** Data is stored by column: whole models load in parallel, and columns go to NumPy or
   Arrow without walking objects.
-- **Faithful.** What cimhare does not know is kept, and an unchanged file is written back byte for byte.
+- **Faithful.** What cimhare does not know is kept, and a file read and written again has the same content.
 - **Safe editing.** Changes are transactions with undo, redo and a history.
 
 ## Where to go

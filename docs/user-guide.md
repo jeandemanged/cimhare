@@ -217,8 +217,8 @@ report = ds.write("out/", instances=[ds.instances[0]])
 ```
 
 One file is written per instance; `profiles` (keywords) or `instances` choose which. Existing files are never
-overwritten. Files look like their sources (prefixes, identifier style, order), and an unchanged file is
-written byte for byte as read; `canonical=True` writes a normalised form where the same content always gives
+overwritten. Files look like their sources (prefixes, identifier style, order), and an unchanged file
+keeps its content, though line ends and spaces can differ; `canonical=True` writes a normalised form where the same content always gives
 the same bytes.
 
 **Headers.** With `headers="auto"` (the default), each file that changed since it was read gets a new header:

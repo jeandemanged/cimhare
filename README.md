@@ -30,8 +30,8 @@ other profile published as RDFS. One engine written in Rust, with Python, Java a
 - **Built for grid-size models.** Data sits in a compact columnar store, not in a general RDF graph or one
   object per triple: whole models load in parallel, use little memory, and give columns of a class to
   NumPy or Arrow without walking objects.
-- **Faithful.** Unknown content, invalid values and the spelling of files are kept: an unchanged file is
-  written back byte for byte. Every published ENTSO-E conformity model is checked, triple by triple, against
+- **Faithful.** Unknown content, invalid values and the prefixes and identifier style of files are kept: a
+  file read and written again has the same content. Every published ENTSO-E conformity model is checked, triple by triple, against
   a plain RDF parser after reading and after writing in each format.
 - **Model exchange built in.** Files keep their identity: writing renews the headers of changed files only
   (`Supersedes`, `DependentOn`, version), reports references that no file resolves, and points out the files
@@ -59,8 +59,8 @@ other profile published as RDFS. One engine written in Rust, with Python, Java a
 - **Journal.** Checkpoints, history with commit messages, net changes since a checkpoint, undo and redo,
   and listeners notified of every commit.
 - **Writing.** One file per instance, by profile or by file, with new headers for the files that changed
-  (`Supersedes`, `DependentOn`, version) and a check that every reference can be resolved. Byte-identical
-  output for unchanged files, or a canonical form.
+  (`Supersedes`, `DependentOn`, version) and a check that every reference can be resolved. Files
+  look like their sources, or have a canonical form.
 - **Formats.** CIM/XML, Turtle, N-Triples and TriG; `md:FullModel` and DCAT headers; a binary format of
   cimhare, about ten times faster than CIM/XML, for caching.
 - **Typed classes.** Generated per profile set: `line.r`, `line.has_r()`, `line.set_r(0.1)`, `ds.ac_line_segments()` in Python,
