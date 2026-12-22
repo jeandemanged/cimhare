@@ -40,7 +40,8 @@ fn collect(dir: &Path, out: &mut Vec<File>) {
     let mut all: Vec<_> = d.map(|e| e.unwrap().path()).collect();
     all.sort();
     for p in all {
-        let name = p.to_string_lossy().into_owned();
+        // Windows has another separator
+        let name = p.to_string_lossy().replace('\\', "/");
         match p.is_dir() {
             true => collect(&p, out),
             false if wanted(&name) => unpack(name, std::fs::read(&p).unwrap(), out),
