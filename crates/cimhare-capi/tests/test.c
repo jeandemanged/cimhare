@@ -772,6 +772,8 @@ int main(int argc, char **argv) {
   CHECK(misfit_count == 1 && is(conflict->kind, "missing") && is(conflict->file, "d.xml"));
   CHECK(is(conflict->property, "Line.r") && is(conflict->value, "7") && is(conflict->found, "600"));
   FAILS(cimhare_apply(ds, &change, 1, &how, NULL), ARGUMENT);
+  OK(cimhare_difference_conflicts(&conflict, &misfit_count));
+  CHECK(misfit_count == 0); /* not those of the call before */
   how.ignore_conflicts = true;
   OK(cimhare_apply(ds, &change, 1, &how, &applied));
   CHECK(applied.instances.len == 1 && applied.instances.ptr[0] == 0 && applied.conflict_count == 1);

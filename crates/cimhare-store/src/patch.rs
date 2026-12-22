@@ -136,6 +136,8 @@ struct Patch<'t, 'd> {
     statement_order: Vec<(ObjectId, InstanceId)>,
     /// Properties whose value was not the one to remove. A new one replaces it.
     unsure: HashSet<(ObjectId, PropertyId)>,
+    /// The same for the predicates of undeclared statements.
+    unsure_statements: HashSet<(ObjectId, u32)>,
     /// Classes that the difference takes out, also if it puts them in again.
     was: HashSet<(ObjectId, Class)>,
     misfits: Vec<Misfit>,
@@ -328,7 +330,15 @@ impl Patch<'_, '_> {
             if !done {
                 let name = self.t.ds.core.strings.get(s.predicate).to_owned();
                 let value = self.statement_text(s);
-                self.misfit(MisfitKind::Missing, object, Some(name), Some(value), None);
+                let mut found = vec![];
+                for &i in &here {
+                    let now = self.loose(object, i).now.clone();
+                    let same = now.iter().filter(|x| x.predicate == s.predicate);
+                    found.extend(same.map(|x| self.statement_text(x)));
+                }
+                self.unsure_statements.insert((object, s.predicate));
+                let found = (!found.is_empty()).then(|| found.join(", "));
+                self.misfit(MisfitKind::Missing, object, Some(name), Some(value), found);
             }
         }
     }
@@ -548,6 +558,19 @@ impl Patch<'_, '_> {
         }
         for s in &row.statements {
             let mut homes = self.describing(object);
+            if self.unsure_statements.remove(&(object, s.predicate)) {
+                for i in &homes {
+                    let loose = self.loose(object, *i);
+                    let mut same =
+                        (0..loose.now.len()).filter(|k| loose.now[*k].predicate == s.predicate);
+                    // several are a list, where the others stay
+                    if let (Some(at), None) = (same.next(), same.next()) {
+                        let old = loose.now.remove(at);
+                        loose.lost.push(old);
+                        loose.changed = true;
+                    }
+                }
+            }
             homes.retain(|i| {
                 let lost = &self.loose(object, *i).lost;
                 lost.iter().any(|l| l.predicate == s.predicate)
@@ -617,7 +640,7 @@ impl Transaction<'_> {
     /// - An object goes from the instances when its class is removed and it gets none. What other
     ///   instances say about it stays, and so do links to it: see
     ///   [`Dataset::unresolved`](crate::Dataset::unresolved).
-    /// - If it gets another class, what the difference does not mention stays.
+    /// - If it gets another class, or keeps one, what the difference does not mention stays.
     /// - With several instances, each value goes to the one whose profile has it. A value that several of
     ///   them have changes in all.
     /// - An object without class, as `rdf:Description` gives, is one that stays.
@@ -662,6 +685,7 @@ impl Transaction<'_> {
             statements: HashMap::new(),
             statement_order: vec![],
             unsure: HashSet::new(),
+            unsure_statements: HashSet::new(),
             was: told(&removed),
             misfits: vec![],
         };
@@ -684,9 +708,20 @@ impl Transaction<'_> {
                 gone.push((row.object, row.class));
             }
         }
+        let all: HashSet<_> = gone.iter().copied().collect();
         for (o, class) in gone {
-            match classes.get(&o) {
-                Some(new) => p.reclass(o, class, *new),
+            // the class that it gets, or another one that its file gives it and that stays
+            let new = classes.get(&o).copied().or_else(|| {
+                let places = p.places(o);
+                let here = |x: &(u32, u32)| {
+                    let mut own = places.iter().filter(|y| p.class_of(**y) == class);
+                    own.any(|y| p.instance_of(*y) == p.instance_of(*x))
+                };
+                let mut rest = places.iter().filter(|x| here(x)).map(|x| p.class_of(*x));
+                rest.find(|c| !all.contains(&(o, *c)))
+            });
+            match new {
+                Some(new) => p.reclass(o, class, new),
                 None => p.delete(o),
             }
         }

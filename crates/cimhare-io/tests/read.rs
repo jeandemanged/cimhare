@@ -1419,3 +1419,60 @@ fn ids_after_a_difference() {
     let h = Header::of(ds.instances().nth(1).unwrap()).unwrap();
     assert!(h.id != id(2) && h.supersedes == [id(2)], "{h:?}");
 }
+
+#[test]
+fn only_what_a_difference_describes_is_unchanged() {
+    let set = registry();
+    let o = ReadOptions::default();
+    let one = |base: u32, needs: &[u32]| {
+        let d = difference(2, 1, &[], "", &about("b", &r("5")));
+        [d, difference(3, base, needs, "", &about("p", &name("P")))]
+    };
+    let changed = |all: &[Input], o: &ReadOptions| {
+        let mut ds = read(&set, &[base()], o).unwrap().dataset;
+        apply(&mut ds, all, o).unwrap();
+        ds.instances().next().unwrap().is_changed()
+    };
+    assert!(!changed(&one(2, &[]), &o) && !changed(&one(1, &[2]), &o));
+    // the second says what changes in version 1, but the model is at 2
+    assert!(changed(&one(1, &[]), &o));
+    let mut to = ReadOptions::default();
+    to.difference.to = vec!["eq.xml".into()];
+    assert!(changed(
+        &[difference(2, 7, &[], "", &about("b", &r("5")))],
+        &to
+    ));
+}
+
+#[test]
+fn an_undeclared_value_that_does_not_fit() {
+    let set = registry();
+    let mut o = ReadOptions::default();
+    o.difference.on_conflict = OnConflict::Ignore;
+    let mut ds = read(&set, &[base()], &o).unwrap().dataset;
+    let note = |x: &str| about("a", &format!("<x:note>{x}</x:note>"));
+    let d = difference(2, 1, &[], &note("other"), &note("new"));
+    let done = apply(&mut ds, &[d], &o).unwrap();
+    assert_eq!(done.conflicts.len(), 1);
+    assert_eq!(done.conflicts[0].misfit.found.as_deref(), Some("old"));
+    let a = ds.object("_a").unwrap();
+    let all: Vec<_> = a.fragments().flat_map(|f| f.undeclared()).collect();
+    assert!(all.len() == 1 && format!("{:?}", all[0].value).contains("new"));
+}
+
+#[test]
+fn one_of_two_classes_goes() {
+    let set = registry();
+    let o = ReadOptions::default();
+    let both = "<c:Line rdf:about=\"#_a\"><c:Thing.name>A</c:Thing.name></c:Line><c:Pin rdf:about=\"#_a\"/>";
+    let model = bytes("eq.xml", bare(&format!("{MODEL}{both}")));
+    let mut ds = read(&set, &[model], &o).unwrap().dataset;
+    let d = difference(2, 1, &[], "<c:Line rdf:about=\"#_a\"/>", "");
+    assert_eq!(apply(&mut ds, &[d], &o).unwrap().conflicts, []);
+    let a = ds.object("_a").unwrap();
+    assert_eq!(
+        (a.fragments().count(), a.class().unwrap().local_name()),
+        (1, "Pin")
+    );
+    assert!(a.get(attr(ds.profile_set(), "Thing.name")).is_some());
+}

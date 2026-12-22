@@ -33,6 +33,11 @@ thread_local! {
     static RESULT: RefCell<Keep> = RefCell::default();
 }
 
+/// Forgets the conflicts of an earlier call, before one that can have its own.
+pub(crate) fn no_misfits() {
+    let _ = MISFITS.try_with(|m| m.borrow_mut().clear());
+}
+
 #[derive(Debug)]
 pub(crate) struct Failure {
     pub status: cimhare_status,

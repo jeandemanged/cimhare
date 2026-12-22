@@ -169,6 +169,9 @@ pub(crate) struct Step {
     targets: Vec<InstanceId>,
     /// If it changes one model: the ids that has and had before, and those of differences to it.
     had: Vec<String>,
+    /// Whether that is then exactly the model that the difference describes: the difference follows the
+    /// version that the model has.
+    follows: bool,
 }
 
 /// Decides from the headers alone in which order to apply the differences, and to which models, so that
@@ -191,9 +194,14 @@ pub(crate) fn plan(
             false => named(d, to, &models)?,
         };
         let id = key(&d.id).to_owned();
-        let mut had = vec![];
+        let (mut had, mut follows) = (vec![], false);
         if let [target] = targets[..] {
             let m = &models[target];
+            let mut before = d.supersedes.iter().chain(&d.dependent_on);
+            follows = m
+                .ids
+                .last()
+                .is_some_and(|now| before.any(|i| key(i) == now));
             had = m.ids.iter().chain(&m.shared).cloned().collect();
         }
         for i in targets.iter().filter(|_| !id.is_empty()) {
@@ -208,6 +216,7 @@ pub(crate) fn plan(
             difference,
             targets: ids.collect(),
             had,
+            follows,
         });
     }
     Ok(steps)
@@ -333,7 +342,7 @@ pub(crate) fn apply_all(
             let header = new_header(t.dataset(), target, &d.header, &step.had);
             let header: Vec<_> = header.iter().map(|(p, v)| (p.as_str(), v.get())).collect();
             t.set_header(target, Some(&d.header.id), &header);
-            if misfits.is_empty() && !edited[0] {
+            if step.follows && misfits.is_empty() && !edited[0] {
                 // it is now exactly the model with this id
                 t.written(target);
             } else {

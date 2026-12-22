@@ -558,6 +558,7 @@ pub unsafe extern "C" fn cimhare_apply(
     out: *mut cimhare_applied,
 ) -> cimhare_status {
     call(|keep| {
+        support::no_misfits();
         // SAFETY: the caller follows the rules at the top of the header
         let (d, inputs, options, out) = unsafe {
             (

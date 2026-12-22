@@ -483,6 +483,7 @@ pub unsafe extern "C" fn cimhare_read(
     out: *mut *mut cimhare_dataset,
 ) -> cimhare_status {
     call(|_| {
+        support::no_misfits();
         // SAFETY: the caller follows the rules at the top of the header
         let (sets, all_inputs, options, out) = unsafe {
             (
@@ -511,6 +512,7 @@ pub unsafe extern "C" fn cimhare_dataset_add(
     options: *const cimhare_read_options,
 ) -> cimhare_status {
     call(|_| {
+        support::no_misfits();
         // SAFETY: the caller follows the rules at the top of the header
         let (d, inputs, options) = unsafe {
             (
