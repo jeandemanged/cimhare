@@ -10,7 +10,8 @@ Take the one for your data:
 | Network Codes 2.5 | `cimhare-nc25` | `io.github.jeandemanged:cimhare-nc25` |
 | Other profiles | `cimhare`, the core | `io.github.jeandemanged:cimhare` |
 
-<!-- --8<-- [start:command] -->
+For example, for CGMES 3.0:
+
 === "Python"
 
     ```sh
@@ -26,7 +27,6 @@ Take the one for your data:
       <version>X.Y.Z</version> <!-- the last release -->
     </dependency>
     ```
-<!-- --8<-- [end:command] -->
 
 - **Python:** add `"cimhare[arrow]"` for the export to Arrow tables, which needs pyarrow.
 - **Java:** run with `--enable-native-access=ALL-UNNAMED`, as cimhare calls its compiled library.
