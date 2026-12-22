@@ -212,9 +212,14 @@ impl<'d> Transaction<'d> {
             _ => Err(EditError::ChooseInstance {
                 object: o.iri(),
                 property: self.name(property),
+                files: self.names(&candidates),
                 candidates,
             }),
         }
+    }
+    fn names(&self, instances: &[InstanceId]) -> Vec<String> {
+        let name = |i: &InstanceId| self.ds.instance(*i).info().name.clone();
+        instances.iter().map(name).collect()
     }
     fn instances_with(&self, profiles: &[ProfileId]) -> Vec<InstanceId> {
         let has = |i: &InstanceId| {
@@ -440,6 +445,7 @@ impl<'d> Transaction<'d> {
             _ => Err(EditError::ChooseInstance {
                 object: iri.unwrap_or("a new object").into(),
                 property: self.ds.profiles.class(class).iri().into(),
+                files: self.names(&candidates),
                 candidates,
             }),
         }
@@ -847,7 +853,7 @@ pub enum EditError {
     },
     /// No instance, or more than one, can take the value, link or object. Name one with
     /// [`Transaction::set_in`], [`Transaction::link_in`] or [`Transaction::create_in`].
-    #[error("cannot choose an instance for {property} of {object}; candidates: {candidates:?}")]
+    #[error("cannot choose an instance for {property} of {object}; candidates: {}", if .files.is_empty() { "none".into() } else { .files.join(", ") })]
     ChooseInstance {
         /// IRI of the object.
         object: String,
@@ -855,6 +861,8 @@ pub enum EditError {
         property: String,
         /// Instances that could take it.
         candidates: Vec<InstanceId>,
+        /// Their names.
+        files: Vec<String>,
     },
     /// The class of the object does not have the association end.
     #[error("{object} has no association {end}")]

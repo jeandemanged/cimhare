@@ -132,15 +132,19 @@ pub fn is_many(set: &ProfileSet, end: EndId) -> bool {
     uses.peek().is_none() || uses.any(|m| m.is_many())
 }
 
-/// Finds a profile by URI, or by keyword (`EQ`) if one profile of the set has it.
+/// Finds a profile by URI, or by keyword (`EQ`) if one profile with classes has it:
+/// the constraint files of CGMES 3.0 have the keywords of their profiles, and no classes.
 pub fn profile<'m>(set: &'m ProfileSet, name: &str) -> Result<Profile<'m>, NameError> {
     if let Some(p) = set.profile_by_uri(name) {
         return Ok(p);
     }
-    let found: Vec<_> = set
+    let mut found: Vec<_> = set
         .profiles()
         .filter(|p| p.keyword() == Some(name))
         .collect();
+    if found.len() > 1 && found.iter().any(|p| p.classes().next().is_some()) {
+        found.retain(|p| p.classes().next().is_some());
+    }
     match found[..] {
         [one] => Ok(one),
         [] => Err(NameError::Unknown {

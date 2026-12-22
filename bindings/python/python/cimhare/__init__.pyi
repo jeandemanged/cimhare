@@ -97,7 +97,7 @@ class ProfileSet:
     def class_infos(self) -> list[ClassInfo]:
         """All classes, described."""
     def profile(self, name: str) -> Profile:
-        """A profile by URI, or by keyword (`EQ`) if one profile has it."""
+        """A profile by URI, or by keyword (`EQ`) if one profile with classes has it."""
     @property
     def enumerations(self) -> list[EnumInfo]:
         """All enumerations, described."""

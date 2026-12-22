@@ -331,8 +331,9 @@ def test_links(ds):
 
 def test_create_and_delete(ds, profiles):
     eq = ds.instances[0]
-    with pytest.raises(cimhare.EditError, match="choose"):
+    with pytest.raises(cimhare.EditError, match="choose") as refused:
         ds.create("Line")              # both files are EQ
+    assert ", ".join(i.name for i in ds.instances[:2]) in str(refused.value)
     line = ds.create("Line", {"r": 2.0, "Pins": [ds["_p"]]}, iri="_new", instance=eq)
     assert (line.r, names(line.Pins), line.iri) == (2.0, ["_p"], "_new")
     assert ds["_new"] == line and line.instances == [eq]

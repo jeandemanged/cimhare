@@ -25,6 +25,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Generated classes for CGMES 3.0 on MicroGrid BE: typed and dynamic access agree. */
 class Cgmes3Test {
+    /** The constraint files of the RDFS folder have the keyword EQ too, but no classes. */
+    @Test
+    void profileByKeyword() {
+        assertEquals("http://iec.ch/TC57/ns/CIM/CoreEquipment-EU/3.0", Cgmes3Dataset.profileSet().profile("EQ").iri());
+    }
+
     static final Path BE = Path.of(System.getProperty("entsoe"), "conformity/3.0/casv3/"
             + "CGMES_ConformityAssessmentScheme_TestConfigurations_v3-0-3/v3.0/MicroGrid/MicroGid-BaseCase/MicroGrid-BE-MAS");
 
