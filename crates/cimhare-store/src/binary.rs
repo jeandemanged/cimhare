@@ -87,6 +87,8 @@ struct Cells {
     tag: Vec<u8>,
     a: Vec<u64>,
     b: Vec<u32>,
+    /// New numbers of the rows of compounds, by table.
+    rows: Arc<Vec<Vec<u32>>>,
 }
 impl Cells {
     fn push(&mut self, c: Cell) {
@@ -99,7 +101,9 @@ impl Cells {
             Cell::Lang(s, l) => (5, u64::from(s), l),
             Cell::Literal(l) => (6, u64::from(l.index()), 0),
             Cell::Invalid(s) => (7, u64::from(s), 0),
-            Cell::Compound { table, row } => (8, u64::from(table), row),
+            Cell::Compound { table, row } => {
+                (8, u64::from(table), self.rows[table as usize][row as usize])
+            }
             Cell::Object(o) => (9, u64::from(o.0), 0),
         };
         self.tag.push(tag);
@@ -211,9 +215,38 @@ impl Dataset {
         put("forgotten", prim::<UInt32Type>(forgotten));
 
         let mut t = TableArrays::default();
-        for (kind, tables) in [(0, &core.tables), (1, &core.compounds)] {
-            for tab in tables {
-                t.push(kind, tab)?;
+        // compounds that no value has any more, for example of a difference, are left out
+        let used = core.used_compounds();
+        let number = |used: &Vec<bool>| {
+            let mut next = 0;
+            let number = |u: &bool| {
+                next += u32::from(*u);
+                next.saturating_sub(1)
+            };
+            used.iter().map(number).collect()
+        };
+        t.cells.rows = Arc::new(used.iter().map(number).collect());
+        t.extra.rows = Arc::clone(&t.cells.rows);
+        for tab in &core.tables {
+            // an undone load leaves empty tables of instances that are gone
+            if (tab.instance as usize) < self.instances.len() {
+                t.push(0, tab)?;
+            }
+        }
+        for (tab, used) in core.compounds.iter().zip(&used) {
+            let gone = (0..).zip(used).filter(|u| !u.1);
+            let gone: Vec<u32> = gone.map(|u| u.0).collect();
+            if gone.is_empty() {
+                t.push(1, tab)?;
+            } else {
+                let mut tab = tab.clone();
+                tab.undeclared.retain(|u| used[u.0 as usize]);
+                for c in &mut tab.cols {
+                    c.extra.retain(|e| used[e.0 as usize]);
+                    c.source.retain(|e| used[e.0 as usize]);
+                }
+                tab.remove_rows(&gone);
+                t.push(1, &tab)?;
             }
         }
         t.arrays(&mut a);
@@ -486,6 +519,9 @@ struct InstanceArrays {
     aliases: Vec<u32>,
     prefix: Vec<String>,
     namespace: Vec<String>,
+    earlier: Vec<u32>,
+    shared: Vec<u32>,
+    other_model: Vec<String>,
     header: Vec<u32>,
     stmts: Stmts,
 }
@@ -512,6 +548,10 @@ impl InstanceArrays {
             self.prefix.push(p.clone());
             self.namespace.push(n.clone());
         }
+        self.earlier.push(count(info.earlier.len(), "models")?);
+        self.shared.push(count(info.shared.len(), "models")?);
+        let others = info.earlier.iter().chain(&info.shared);
+        self.other_model.extend(others.cloned());
         self.header.push(count(inst.header.len(), "statements")?);
         for s in &inst.header {
             self.stmts.push(0, s)?;
@@ -539,6 +579,9 @@ impl InstanceArrays {
         put("instance_aliases", prim::<UInt32Type>(self.aliases));
         put("prefix", Arc::new(StringArray::from(self.prefix)));
         put("namespace", Arc::new(StringArray::from(self.namespace)));
+        put("instance_earlier", prim::<UInt32Type>(self.earlier));
+        put("instance_shared", prim::<UInt32Type>(self.shared));
+        put("other_model", Arc::new(StringArray::from(self.other_model)));
         put("instance_header", prim::<UInt32Type>(self.header));
         self.stmts.arrays("header", out);
     }
@@ -1035,6 +1078,9 @@ impl<'a> Decoder<'a> {
         let mut alias_count = self.prim::<UInt32Type>("instance_aliases")?;
         let prefix = self.strings_of("prefix")?;
         let namespace = self.strings_of("namespace")?;
+        let mut earlier = self.prim::<UInt32Type>("instance_earlier")?;
+        let mut shared = self.prim::<UInt32Type>("instance_shared")?;
+        let other = self.strings_of("other_model")?;
         let mut header = self.prim::<UInt32Type>("instance_header")?;
         let mut stmts = self.stmts("header")?;
         let n = names.len();
@@ -1042,12 +1088,13 @@ impl<'a> Decoder<'a> {
             || model.len() != n
             || base.len() != n
             || prefix.len() != namespace.len()
-            || prefix.null_count() + namespace.null_count() > 0
+            || prefix.null_count() + namespace.null_count() + other.null_count() > 0
         {
             return Err(damaged("instances"));
         }
         let profiles = count(self.profiles.profiles().len(), "profiles")?;
         let mut next_prefix = 0;
+        let mut others = other.iter().flatten();
         let mut out = Vec::with_capacity(n);
         for i in 0..n {
             let text = |a: &StringArray| (!a.is_null(i)).then(|| a.value(i).to_owned());
@@ -1086,6 +1133,15 @@ impl<'a> Decoder<'a> {
                     }
                     .push(pair);
                     next_prefix += 1;
+                }
+            }
+            for (n, ids) in [
+                (earlier.one()?, &mut info.earlier),
+                (shared.one()?, &mut info.shared),
+            ] {
+                for _ in 0..n {
+                    let id = others.next().ok_or_else(|| damaged("models"))?;
+                    ids.push(id.to_owned());
                 }
             }
             let mut h = vec![];

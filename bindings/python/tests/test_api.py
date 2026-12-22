@@ -827,3 +827,80 @@ def test_typed_hooks(ds):
     assert ds["_1"].r == 2.0
     with pytest.raises(KeyError):
         typed._set_types({"http://example.org/none#X": Line})
+
+
+def difference(n: str, base: str, reverse: str, forward: str, needs: str = "") -> bytes:
+    text = model(n, "").decode()
+    links = f'<md:Model.Supersedes rdf:resource="urn:uuid:{base}"/>'
+    if needs:
+        links += f'<md:Model.DependentOn rdf:resource="urn:uuid:{needs}"/>'
+    parts = "".join(
+        f'<dm:{side}Differences rdf:parseType="Statements">{body}</dm:{side}Differences>'
+        for side, body in [("reverse", reverse), ("forward", forward)]
+    )
+    text = text.replace("<md:FullModel", "<dm:DifferenceModel")
+    text = text.replace("</md:FullModel>", links + parts + "</dm:DifferenceModel>")
+    return text.replace("xmlns:md", 'xmlns:dm="http://iec.ch/TC57/61970-552/DifferenceModel/1#" xmlns:md').encode()
+
+
+def r_of_1(value: str) -> str:
+    return f'<rdf:Description rdf:about="#_1"><c:Line.r>{value}</c:Line.r></rdf:Description>'
+
+
+def test_differences(ds, profiles):
+    line = ds["_1"]
+    first = difference("d1", "a", r_of_1("1.5"), r_of_1("2.5"))
+    second = difference("d2", "a", r_of_1("2.5"), r_of_1("3.5"), needs="d1")
+    heard = []
+    cp = ds.checkpoint()
+    with ds.subscribe(heard.append):
+        done = ds.apply(second, first, message="Two at once")
+    assert line.r == 3.5 and [i.name for i in done.instances] == ["input-1"] and done.conflicts == []
+    assert ds.instances[0].header.id == "urn:uuid:d2"
+    assert [c.message for c in ds.history(cp)] == ["Two at once"] and heard[0].touches("Line", "r")
+    ds.undo()
+    assert line.r == 1.5 and ds.instances[0].header.id == "urn:uuid:a"
+
+    with pytest.raises(cimhare.DifferenceError, match="does not fit") as e:
+        ds.apply(second)
+    (conflict,) = e.value.conflicts
+    assert (conflict.kind, conflict.file, conflict.object) == ("missing", "input-1", "_1")
+    assert (conflict.name, conflict.value, conflict.found) == ("Line.r", "2.5", "1.5")
+    assert line.r == 1.5
+    done = ds.apply(second, on_conflict="ignore")
+    assert line.r == 3.5 and len(done.conflicts) == 1
+    ds.undo()
+
+    with pytest.raises(cimhare.ReadError, match="no file is named"):
+        ds.apply(first, to="other.xml")
+    other = difference("d3", "unknown", "", r_of_1("9"))
+    with pytest.raises(cimhare.ReadError, match="which no file has"):
+        ds.apply(other)
+    with pytest.raises(ValueError):
+        ds.apply(first, on_conflict="maybe")
+    with pytest.raises(cimhare.ReadError, match="not a difference"):
+        ds.apply(B)
+    ds.add(first, to=["input-1"], message="Added")
+    assert line.r == 2.5 and ds.history(cp)[-1].message == "Added"
+
+    # differences take numbers too, so the next file has a name of its own
+    named = cimhare.read(first, A, profiles=profiles)
+    named.add(B)
+    assert [i.name for i in named.instances] == ["input-2", "input-3"]
+
+    # a load and a difference in one call are two events
+    listened = cimhare.read(A, profiles=profiles)
+    heard.clear()
+    with listened.subscribe(heard.append):
+        listened.add(B, first, record=True)
+    assert len(heard) == 2 and len(listened.instances) == 2
+    assert heard[1].touches("Line", "r") and not heard[0].touches("Line", "r")
+
+    # with the models, in any order
+    read = cimhare.read(second, first, A, B, profiles=profiles)
+    assert read["_1"].r == 3.5 and len(read.instances) == 2
+    with pytest.raises(cimhare.DifferenceError):
+        cimhare.read(A, second, profiles=profiles)
+    read = cimhare.read(A, second, profiles=profiles, on_conflict="ignore")
+    assert read["_1"].r == 3.5
+    assert [w.kind for w in read.warnings][-1] == "DifferenceConflict"

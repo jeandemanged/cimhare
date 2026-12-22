@@ -93,16 +93,12 @@ impl Loader {
         parts.sort_by_key(|(i, _)| (Some(*i) != biggest, *i));
         let mut new: Vec<(usize, InstanceData)> = vec![];
         for (i, mut p) in parts {
-            p.core
-                .tables
-                .iter_mut()
-                .chain(&mut p.core.compounds)
-                .for_each(Tab::finish);
-            let header = core.merge(p.core, (first_new + i) as u32, p.header);
+            let (header, info) = (std::mem::take(&mut p.header), std::mem::take(&mut p.info));
+            let header = core.merge(p.into_core(), (first_new + i) as u32, header);
             new.push((
                 i,
                 InstanceData {
-                    info: p.info,
+                    info,
                     header,
                     state: crate::dataset::FileState::READ,
                 },
@@ -205,6 +201,16 @@ impl InstanceBuilder {
             row,
             compound: false,
         }
+    }
+    pub(crate) fn profile_set(&self) -> &Arc<ProfileSet> {
+        &self.profiles
+    }
+    /// The finished tables.
+    pub(crate) fn into_core(self) -> Core {
+        let mut core = self.core;
+        let all = core.tables.iter_mut().chain(&mut core.compounds);
+        all.for_each(Tab::finish);
+        core
     }
     /// Starts an instance.
     pub fn new(profiles: Arc<ProfileSet>, info: InstanceInfo) -> Self {

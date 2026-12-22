@@ -9,7 +9,7 @@
 | Binary, `.chb` | yes | yes | cache, only for cimhare |
 | Arrow | no | yes | analysis, see [chapter 4](columns.md#arrow) |
 
-Difference models are not supported yet: reading one is an error.
+Difference models are read from CIM/XML only: see [Apply difference models](../howto/differences.md).
 
 ## TriG and Turtle
 

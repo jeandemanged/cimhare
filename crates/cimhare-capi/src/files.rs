@@ -5,6 +5,7 @@
 use crate::support::*;
 use crate::*;
 use cimhare::binding::SaidValue;
+use cimhare::io::DifferenceConflict;
 use cimhare::meta::ProfileId;
 use cimhare::store::Object;
 
@@ -495,4 +496,101 @@ pub(crate) fn set_each(
         });
     }
     Ok(changes)
+}
+
+// --- difference models
+
+/// Where a difference model does not fit the model it changes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cimhare_difference_conflict {
+    /// `missing`: it removes something, or changes an object, that is not there. `occupied`: it adds a value
+    /// where another one stays. `left`: it removes an object, but not all that the model says about it.
+    pub kind: cimhare_str,
+    /// The file with the difference.
+    pub file: cimhare_str,
+    /// IRI of the object.
+    pub object: cimhare_str,
+    /// Qualified name of the property; NULL if it is about the object itself.
+    pub property: cimhare_str,
+    /// What the difference removes or adds; NULL if nothing.
+    pub value: cimhare_str,
+    /// What the model has instead; NULL if nothing.
+    pub found: cimhare_str,
+}
+/// What `cimhare_apply` did. Valid until the next call on this thread.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cimhare_applied {
+    /// The files that the differences are for.
+    pub instances: cimhare_ids,
+    /// What did not fit, with `ignore_conflicts`.
+    pub conflicts: *const cimhare_difference_conflict,
+    /// Number of `conflicts`.
+    pub conflict_count: usize,
+}
+fn conflicts(keep: &mut Keep, all: &[DifferenceConflict]) -> *const cimhare_difference_conflict {
+    let mut out = vec![];
+    for c in all {
+        let m = &c.misfit;
+        let property = m.property.as_deref().map(cimhare::names::local);
+        let mut text = |t: Option<&str>| t.map_or(cimhare_str::NONE, |t| keep.text(t));
+        out.push(cimhare_difference_conflict {
+            kind: cimhare_str::of(cimhare::binding::misfit_kind(m)),
+            file: text(Some(&c.file)),
+            object: text(Some(&m.object)),
+            property: text(property),
+            value: text(m.value.as_deref()),
+            found: text(m.found.as_deref()),
+        });
+    }
+    keep.list(out)
+}
+/// Applies difference models to the models of the dataset that they supersede, as one commit. If it fails,
+/// the dataset is unchanged. The order of the inputs does not matter: a difference comes after those that it
+/// supersedes or depends on. `options` can be NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_apply(
+    dataset: *mut cimhare_dataset,
+    inputs: *const cimhare_input,
+    input_count: usize,
+    options: *const cimhare_read_options,
+    out: *mut cimhare_applied,
+) -> cimhare_status {
+    call(|keep| {
+        support::no_misfits();
+        // SAFETY: the caller follows the rules at the top of the header
+        let (d, inputs, options, out) = unsafe {
+            (
+                get(dataset)?,
+                support::inputs(inputs, input_count)?,
+                read_options(options)?,
+                result(out)?,
+            )
+        };
+        let done = d.model.apply_differences(&inputs, &options)?;
+        let ids = done.instances.iter().map(|i| i.index() as u32).collect();
+        out.write(cimhare_applied {
+            instances: keep.ids(ids),
+            conflicts: conflicts(keep, &done.conflicts),
+            conflict_count: done.conflicts.len(),
+        });
+        Ok(())
+    })
+}
+/// After reading, adding or applying files failed on this thread: where a difference did not fit the
+/// model. Empty if it failed for another reason. Valid until the next call on this thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_difference_conflicts(
+    out: *mut *const cimhare_difference_conflict,
+    count: *mut usize,
+) -> cimhare_status {
+    call(|keep| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (out, count) = unsafe { (result(out)?, result(count)?) };
+        let all = MISFITS.with(|m| m.borrow().clone());
+        count.write(all.len());
+        out.write(conflicts(keep, &all));
+        Ok(())
+    })
 }

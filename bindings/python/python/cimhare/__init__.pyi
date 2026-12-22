@@ -431,6 +431,8 @@ def read(
     strict: bool = False,
     namespace_aliases: Mapping[str, str] | None = None,
     threads: int = 0,
+    to: Path | Sequence[Path] | None = None,
+    on_conflict: Literal["error", "ignore"] = "error",
 ) -> Dataset:
     """Reads files, zips (also nested) and directories into one dataset. `bytes` are a model or a zip,
     and get the names `input-1`, `input-2`, and so on.
@@ -442,6 +444,9 @@ def read(
 
     A `.chb` file, written by `Dataset.write`, holds a whole dataset in the binary format: it opens
     only with the profiles it was written with, and other files given with it are added to it.
+
+    Difference models among the files are applied to the others, whatever the order they are given in.
+    `to` and `on_conflict` are for them: see `Dataset.apply`.
     """
 
 @disjoint_base
@@ -468,13 +473,45 @@ class Dataset:
         """The files, in load order."""
 
     def add(
-        self, *inputs: Path | bytes, strict: bool = False, threads: int = 0, record: bool = False
+        self,
+        *inputs: Path | bytes,
+        strict: bool = False,
+        threads: int = 0,
+        record: bool = False,
+        to: Path | Sequence[Path] | None = None,
+        on_conflict: Literal["error", "ignore"] = "error",
+        message: str | None = None,
     ) -> None:
         """Reads more files, for example SV for a loaded grid. Objects in use stay valid.
 
         If it fails, the dataset is unchanged. With `record=True` and a checkpoint held, the files are
         one commit, which `undo` removes. Otherwise a load is not a change: it cannot be undone, and
         commits from before it can no longer undo the adding of files.
+
+        Difference models among the files are applied to the whole dataset, as `apply` does, in a commit
+        of their own. `message` is for both commits.
+        """
+    def apply(
+        self,
+        *inputs: Path | bytes,
+        to: Path | Sequence[Path] | None = None,
+        on_conflict: Literal["error", "ignore"] = "error",
+        message: str | None = None,
+    ) -> Applied:
+        """Applies difference models (`dm:DifferenceModel`, `dcatcim:DifferenceSet`), as one commit.
+
+            ds = cgmes3.read("NL_EQ.xml", "BD.xml")
+            ds.apply("NL_EQ_diff.xml")
+
+        The order of the files does not matter: a difference comes after those that it supersedes or
+        depends on. Each changes the files whose model it supersedes, or those that `to` names, by their
+        name or model id. If it changes one file, that takes its model id and header.
+
+        A difference that does not fit raises `DifferenceError`, for example because it removes a value
+        that is not there. With `on_conflict="ignore"` it is applied as far as possible, and what it adds
+        replaces what is there. If the call fails, the dataset is unchanged.
+
+        References to objects that the difference removes stay, see `unresolved`.
         """
 
     # objects
@@ -1150,6 +1187,42 @@ class ReadWarning:
         """How often it occurs in the file."""
 
 @final
+class Applied:
+    """What `Dataset.apply` did."""
+
+    @property
+    def instances(self) -> list[Instance]:
+        """The files that the differences are for."""
+    @property
+    def conflicts(self) -> list[DifferenceConflict]:
+        """What did not fit, with `on_conflict="ignore"`."""
+
+@final
+class DifferenceConflict:
+    """Where a difference model does not fit the model it changes."""
+
+    @property
+    def kind(self) -> Literal["missing", "occupied", "left"]:
+        """`"missing"`: it removes something, or changes an object, that is not there. `"occupied"`: it
+        adds a value where another one stays. `"left"`: it removes an object, but not all that the
+        model says about it."""
+    @property
+    def file(self) -> str:
+        """Name of the file with the difference."""
+    @property
+    def object(self) -> str:
+        """IRI of the object, which the dataset may not have."""
+    @property
+    def name(self) -> str | None:
+        """Qualified name of the property, or None if it is about the object itself."""
+    @property
+    def value(self) -> str | None:
+        """What the difference removes or adds, as text; links as IRIs."""
+    @property
+    def found(self) -> str | None:
+        """What the model has instead, as text."""
+
+@final
 class Conflict:
     """A property for which files give different values."""
 
@@ -1171,6 +1244,11 @@ class ProfileError(CimError):
 
 class ReadError(CimError):
     """A file cannot be read. A missing file raises `FileNotFoundError`."""
+
+class DifferenceError(ReadError):
+    """A difference model does not fit the model it changes."""
+
+    conflicts: list[DifferenceConflict]
 
 class WriteError(CimError):
     """The model cannot be written. With `check="error"`, `missing` has the references, as in

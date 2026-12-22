@@ -30,6 +30,7 @@ pub(crate) enum Cell {
     Object(ObjectId),
 }
 
+#[derive(Clone)]
 pub(crate) enum Values {
     Float(Vec<f64>),
     Integer(Vec<i64>),
@@ -241,6 +242,13 @@ impl RowCells {
     pub fn iter(&self) -> impl Iterator<Item = Cell> + '_ {
         self.first.iter().chain(&self.extra).copied()
     }
+    /// The source text of the first value, see [`Col::source`].
+    pub fn source(&self) -> Option<u32> {
+        self.source
+    }
+    pub fn with_source(self, source: Option<u32>) -> Self {
+        RowCells { source, ..self }
+    }
     pub fn from_cells(cells: Vec<Cell>) -> Self {
         let mut all = cells.into_iter();
         RowCells {
@@ -251,6 +259,7 @@ impl RowCells {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Col {
     pub property: PropertyId,
     pub values: Values,
@@ -340,6 +349,14 @@ impl Col {
             .into_iter()
             .chain(of_row(&self.extra, row).iter().map(|e| e.1))
     }
+    /// Everything in a row of a finished table.
+    pub fn row(&self, row: u32) -> RowCells {
+        RowCells {
+            first: self.has(row).then(|| self.values.get(row as usize)),
+            extra: of_row(&self.extra, row).iter().map(|e| e.1).collect(),
+            source: of_row(&self.source, row).first().map(|s| s.1),
+        }
+    }
     fn finish(&mut self, rows: u32) {
         self.values.fit(rows as usize);
         self.present.resize((rows as usize).div_ceil(64), 0);
@@ -366,7 +383,7 @@ pub(crate) enum StmtValue {
 }
 
 /// All fragments of one class in one instance, or the compound values of one class.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Tab {
     pub instance: u32,
     /// `None` if the profile set does not have the class.
@@ -442,7 +459,10 @@ impl Tab {
     }
     /// Removes rows without values. `gone` is sorted. Returns how they were spelled.
     pub fn remove_rows(&mut self, gone: &[u32]) -> Vec<Spelling> {
-        let spelling = gone.iter().map(|r| self.spelling[*r as usize]).collect();
+        let spelling = gone
+            .iter()
+            .filter_map(|r| self.spelling.get(*r as usize).copied())
+            .collect();
         remove_at(&mut self.objects, gone);
         remove_at(&mut self.spelling, gone);
         shift_down(&mut self.undeclared, gone);
@@ -529,6 +549,53 @@ impl Core {
         Stmt { predicate, value }
     }
 
+    /// Adds the ids and strings of `part`.
+    fn map(&mut self, part: &Core) -> Map {
+        Map {
+            objects: (0..part.ids.len() as u32)
+                .map(|i| self.ids.intern_from(&part.ids, ObjectId(i)))
+                .collect(),
+            strings: (0..part.strings.len())
+                .map(|i| self.strings.add(part.strings.get(i)))
+                .collect(),
+            compounds: self.compounds.len() as u32,
+        }
+    }
+    /// For each table of compounds, which rows a value still refers to. Others are left by changes, as the
+    /// journal can need them.
+    pub fn used_compounds(&self) -> Vec<Vec<bool>> {
+        let new = |t: &Tab| vec![false; t.rows as usize];
+        let mut used: Vec<Vec<bool>> = self.compounds.iter().map(new).collect();
+        let mut open = vec![];
+        for c in self.tables.iter().flat_map(|t| &t.cols) {
+            let own: &[Cell] = match &c.values {
+                Values::Cells(v) => v,
+                _ => &[],
+            };
+            open.extend(own.iter().chain(c.extra.iter().map(|e| &e.1)).copied());
+        }
+        while let Some(cell) = open.pop() {
+            if let Cell::Compound { table, row } = cell
+                && !std::mem::replace(&mut used[table as usize][row as usize], true)
+            {
+                let cols = &self.compounds[table as usize].cols;
+                open.extend(cols.iter().flat_map(|c| c.cells(row)));
+            }
+        }
+        used
+    }
+    /// Takes the ids, strings and compounds of `part`, and returns its tables, translated.
+    pub fn absorb(&mut self, part: Core) -> Vec<Tab> {
+        let map = self.map(&part);
+        for mut t in part.compounds {
+            map.table(&mut t);
+            self.compounds.push(t);
+        }
+        let mut tables = part.tables;
+        tables.iter_mut().for_each(|t| map.table(t));
+        tables
+    }
+
     /// Moves everything from `part` here, as instance `instance`. Returns its header, translated.
     pub fn merge(&mut self, part: Core, instance: u32, mut header: Vec<Stmt>) -> Vec<Stmt> {
         let map = if self.ids.len() == 0 && self.tables.is_empty() && self.strings.len() == 1 {
@@ -542,16 +609,7 @@ impl Core {
             };
             None
         } else {
-            let offset = self.compounds.len() as u32;
-            let map = Map {
-                objects: (0..part.ids.len() as u32)
-                    .map(|i| self.ids.intern_from(&part.ids, ObjectId(i)))
-                    .collect(),
-                strings: (0..part.strings.len())
-                    .map(|i| self.strings.add(part.strings.get(i)))
-                    .collect(),
-                compounds: offset,
-            };
+            let map = self.map(&part);
             for mut t in part.compounds {
                 map.table(&mut t);
                 self.compounds.push(t);

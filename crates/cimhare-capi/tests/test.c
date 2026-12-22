@@ -744,6 +744,43 @@ int main(int argc, char **argv) {
   OK(cimhare_object_find(ds, str("_1"), &line_1));
   OK(cimhare_get(ds, line_1, r_id, &v));
   CHECK(v.number == 600);
+
+  /* a difference model; `to`, because the ids of files that were written are new */
+  const char *difference =
+      "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:c=\"http://example.org/cim#\" "
+      "xmlns:dm=\"http://iec.ch/TC57/61970-552/DifferenceModel/1#\"><dm:DifferenceModel rdf:about=\"urn:uuid:d\">"
+      "<dm:reverseDifferences rdf:parseType=\"Statements\"><rdf:Description rdf:about=\"#_1\">"
+      "<c:Line.r>7</c:Line.r></rdf:Description></dm:reverseDifferences>"
+      "<dm:forwardDifferences rdf:parseType=\"Statements\"><rdf:Description rdf:about=\"#_1\">"
+      "<c:Line.r>8</c:Line.r></rdf:Description></dm:forwardDifferences></dm:DifferenceModel></rdf:RDF>";
+  cimhare_input change = {
+      .name = str("d.xml"), .data = (const uint8_t *)difference, .size = strlen(difference)};
+  cimhare_str file;
+  OK(cimhare_instance_name(ds, 0, &file));
+  char *name = malloc(file.len); /* valid only until the next call */
+  memcpy(name, file.ptr, file.len);
+  cimhare_str to = {name, file.len};
+  cimhare_read_options how = {.to = &to, .to_count = 1, .message = str("difference")};
+  cimhare_applied applied;
+  const cimhare_difference_conflict *conflict;
+  size_t misfit_count;
+  FAILS(cimhare_apply(ds, &change, 1, NULL, &applied), FORMAT);
+  OK(cimhare_difference_conflicts(&conflict, &misfit_count));
+  CHECK(misfit_count == 0); /* it does not say what it changes */
+  FAILS(cimhare_apply(ds, &change, 1, &how, &applied), FORMAT);
+  OK(cimhare_difference_conflicts(&conflict, &misfit_count));
+  CHECK(misfit_count == 1 && is(conflict->kind, "missing") && is(conflict->file, "d.xml"));
+  CHECK(is(conflict->property, "Line.r") && is(conflict->value, "7") && is(conflict->found, "600"));
+  FAILS(cimhare_apply(ds, &change, 1, &how, NULL), ARGUMENT);
+  OK(cimhare_difference_conflicts(&conflict, &misfit_count));
+  CHECK(misfit_count == 0); /* not those of the call before */
+  how.ignore_conflicts = true;
+  OK(cimhare_apply(ds, &change, 1, &how, &applied));
+  CHECK(applied.instances.len == 1 && applied.instances.ptr[0] == 0 && applied.conflict_count == 1);
+  CHECK(is(applied.conflicts->object, "_1"));
+  OK(cimhare_get(ds, line_1, r_id, &v));
+  CHECK(v.number == 8);
+  free(name);
   cimhare_dataset_free(ds);
   cimhare_profiles_free(p);
   cimhare_profiles_free(NULL);

@@ -465,7 +465,7 @@ impl Plan {
     }
 }
 
-/// Which loaded instance a model id names: its own, or one that it superseded.
+/// Which loaded instance a model id names: its own, one that it had, or one that it superseded.
 struct Models {
     by_id: HashMap<String, InstanceId>,
     after: HashMap<InstanceId, String>,
@@ -478,6 +478,11 @@ impl Models {
         for inst in ds.instances() {
             if let Some(m) = &inst.info().model {
                 by_id.insert(m.clone(), inst.id());
+            }
+        }
+        for inst in ds.instances() {
+            for m in &inst.info().earlier {
+                by_id.entry(m.clone()).or_insert(inst.id());
             }
         }
         for inst in ds.instances() {

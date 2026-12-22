@@ -147,12 +147,20 @@ impl Dataset {
         ds.core.strings.shrink();
         let strings = &ds.core.strings;
         let key = |t: &Tab| (t.instance, t.class.is_none(), t.class, t.class_iri);
-        ds.core.tables.sort_by(|a, b| {
+        let mut tables: Vec<_> = (0..).zip(std::mem::take(&mut ds.core.tables)).collect();
+        tables.sort_by(|(_, a), (_, b)| {
             let ((i, u, c, s), (j, v, d, t)) = (key(a), key(b));
             // unknown classes by name: the number depends on what else was read
             let names = || strings.get(s).cmp(strings.get(t));
             (i, u, c).cmp(&(j, v, d)).then_with(names)
         });
+        // new tables can come before empty ones that a redo will fill
+        let mut now = vec![0u32; tables.len()];
+        for (new, (old, _)) in (0..).zip(&tables) {
+            now[*old as usize] = new;
+        }
+        ds.core.tables = tables.into_iter().map(|t| t.1).collect();
+        ds.journal.each_table(|t| *t = now[*t as usize]);
         ds.index();
         ds
     }
@@ -449,6 +457,11 @@ pub struct InstanceInfo {
     pub name: String,
     /// IRI of the model, from the header.
     pub model: Option<String>,
+    /// IRIs that the model had before in this dataset, oldest first. Only the binary format keeps them.
+    pub earlier: Vec<String>,
+    /// IRIs of the difference models that changed it together with other instances. Only the binary
+    /// format keeps them.
+    pub shared: Vec<String>,
     /// Profiles from the header. An instance can have several.
     pub profiles: Vec<ProfileId>,
     /// `xmlns` declarations in source order: prefix, namespace.

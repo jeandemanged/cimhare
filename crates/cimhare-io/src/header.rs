@@ -13,6 +13,8 @@ use std::sync::Arc;
 pub(crate) const MD: &str = "http://iec.ch/TC57/61970-552/ModelDescription/1#";
 /// Namespace of `DifferenceModel`.
 pub(crate) const DM: &str = "http://iec.ch/TC57/61970-552/DifferenceModel/1#";
+/// Namespace of `DifferenceSet`, the difference model of the Network Codes.
+pub(crate) const DCATCIM: &str = "https://cim4.eu/ns/dcatcim#";
 /// Namespace of DCAT, whose `Dataset` is the other kind of header.
 pub(crate) const DCAT: &str = "http://www.w3.org/ns/dcat#";
 /// Namespace of Dublin Core terms, which DCAT headers use.
@@ -114,6 +116,10 @@ impl Vocabulary {
     }
     /// The field of a predicate, in either vocabulary.
     pub fn field(predicate: &str) -> Option<Field> {
+        // what the headers of the Network Codes can have for `dct:replaces`
+        if predicate.strip_prefix(DCAT) == Some("previousVersion") {
+            return Some(Field::Supersedes);
+        }
         [Vocabulary::FullModel, Vocabulary::Dcat]
             .into_iter()
             .find_map(|v| {
@@ -150,7 +156,7 @@ pub struct Header<'d> {
     pub profiles: Vec<&'d str>,
     /// `Model.DependentOn`, `dct:requires`: identifiers of other models.
     pub dependent_on: Vec<&'d str>,
-    /// `Model.Supersedes`, `dct:replaces`: identifiers of other models.
+    /// `Model.Supersedes`, `dct:replaces`, `dcat:previousVersion`: identifiers of other models.
     pub supersedes: Vec<&'d str>,
     /// Anything else in the header.
     pub other: Vec<Statement<'d>>,
@@ -394,7 +400,8 @@ pub fn set_header_field(
     let vocabulary = Vocabulary::of_instance(inst);
     let predicate = vocabulary.predicate(field.field());
     let takes_iri = vocabulary.takes_iri(field.field());
-    let kept: Vec<_> = inst.header().filter(|s| s.predicate != predicate).collect();
+    let other = |s: &Statement<'_>| Vocabulary::field(s.predicate) != Some(field.field());
+    let kept: Vec<_> = inst.header().filter(other).collect();
     let mut header: Vec<(&str, StatementValue<'_>)> = kept
         .iter()
         .map(|s| (s.predicate, s.value.clone()))

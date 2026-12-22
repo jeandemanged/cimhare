@@ -19,6 +19,7 @@
 //! ```
 
 mod cimxml;
+mod difference;
 mod fill;
 mod format;
 mod header;
@@ -29,6 +30,8 @@ mod ttl_write;
 mod write;
 mod xml_write;
 
+pub use cimhare_store::{Misfit, MisfitKind};
+pub use difference::{Applied, DifferenceConflict, DifferenceOptions, OnConflict, apply};
 pub use format::Format;
 pub use header::{Header, HeaderField, NewModel, add_model, peek, set_header_field};
 pub use read::{

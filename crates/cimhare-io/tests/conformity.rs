@@ -56,6 +56,11 @@ fn contents(name: &str, data: Vec<u8>, out: &mut Vec<Vec<u8>>) {
     }
 }
 
+fn is_difference(data: &[u8]) -> bool {
+    let start = &data[..data.len().min(5000)];
+    String::from_utf8_lossy(start).contains(":DifferenceModel")
+}
+
 /// Repairs `rdf:resource="#_a#_b"`, which the plain parser refuses: one element per reference.
 fn split_joined(data: &[u8]) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(data) else {
@@ -208,13 +213,14 @@ fn check(dirs: Vec<PathBuf>, keep: &dyn Fn(&str) -> bool) {
     let (mut files, mut triples, mut differences, mut changed) = (0, 0, 0, 0);
     let mut kinds: BTreeMap<String, (usize, String)> = BTreeMap::new();
     for m in &all {
-        // difference models are refused, so take them out
+        // difference models have tests of their own
         let mut plain = vec![];
         for p in m {
-            let x = read(&r, &[Input::path(p)], &ReadOptions::default());
-            match x {
-                Err(ReadError::DifferenceModel(_)) => differences += 1,
-                _ => plain.push(Input::path(p)),
+            let mut data = vec![];
+            contents(&p.to_string_lossy(), std::fs::read(p).unwrap(), &mut data);
+            match data.iter().any(|d| is_difference(d)) {
+                true => differences += 1,
+                false => plain.push(Input::path(p)),
             }
         }
         if plain.is_empty() {

@@ -309,8 +309,9 @@ impl Model {
             dataset,
             warnings,
             problems,
+            conflicts,
         } = io::read(&registry, inputs, options)?;
-        let warnings = notices(&dataset, warnings, problems);
+        let warnings = notices(&dataset, warnings, problems, &conflicts);
         let state = State {
             dataset: Some(dataset),
             warnings,
@@ -350,7 +351,8 @@ impl Model {
         let before = dataset.journal().next_number();
         match io::read_more(dataset, inputs, options) {
             Ok(loaded) => {
-                let new = notices(&loaded.dataset, loaded.warnings, loaded.problems);
+                let (warnings, problems) = (loaded.warnings, loaded.problems);
+                let new = notices(&loaded.dataset, warnings, problems, &loaded.conflicts);
                 state.warnings.extend(new);
                 let events = self.committed(&loaded.dataset, before);
                 state.dataset = Some(loaded.dataset);
@@ -364,6 +366,26 @@ impl Model {
                 Err(e.into())
             }
         }
+    }
+
+    /// Applies difference models as one commit. If it fails, nothing has changed.
+    pub fn apply_differences(
+        &self,
+        inputs: &[Input],
+        options: &ReadOptions,
+    ) -> Result<io::Applied, ModelError> {
+        let (applied, events) = {
+            let mut state = self.state.write().map_err(|_| ModelError::Broken)?;
+            let state = &mut *state;
+            let ds = state.dataset.as_mut().ok_or(ModelError::Broken)?;
+            let before = ds.journal().next_number();
+            let applied = io::apply(ds, inputs, options)?;
+            let new = notices(ds, applied.warnings.clone(), vec![], &[]);
+            state.warnings.extend(new);
+            (applied, self.committed(ds, before))
+        };
+        self.deliver(events);
+        Ok(applied)
     }
 
     /// Writes a zip if the path ends in `.zip`, the whole dataset in the binary format if it ends in
@@ -538,15 +560,14 @@ impl Model {
     fn has_listeners(&self) -> bool {
         self.listeners.all.lock().is_ok_and(|a| !a.is_empty())
     }
-    /// The event of the commit made since `before`, if any and if someone listens.
+    /// The events of the commits made since `before`, if someone listens.
     fn committed(&self, ds: &Dataset, before: u64) -> Vec<Event> {
         if !self.has_listeners() {
             return vec![];
         }
-        let latest = ds.journal().latest().filter(|c| c.number >= before);
-        let number = latest.map(|c| c.number);
-        let made = number.and_then(|n| event(ds, EventKind::Commit, n));
-        made.into_iter().collect()
+        let made = ds.journal().since(before);
+        made.filter_map(|c| event(ds, EventKind::Commit, c.number))
+            .collect()
     }
     fn deliver(&self, events: Vec<Event>) {
         let l = &self.listeners;
@@ -743,7 +764,32 @@ fn value_for<'v>(set: &ProfileSet, attribute: AttrId, value: &'v NewValue) -> Va
     }
 }
 
-fn notices(ds: &Dataset, warnings: Vec<io::Warning>, problems: Vec<Problem>) -> Vec<Notice> {
+/// Short name of a kind of conflict, for the bindings.
+pub fn misfit_kind(m: &io::Misfit) -> &'static str {
+    match m.kind {
+        io::MisfitKind::Missing => "missing",
+        io::MisfitKind::Occupied => "occupied",
+        _ => "left",
+    }
+}
+/// Where the differences of a failed call did not fit.
+pub fn misfits(e: &ModelError) -> Vec<io::DifferenceConflict> {
+    let ModelError::Read(ReadError::Conflicts { file, conflicts }) = e else {
+        return vec![];
+    };
+    let one = |m: &io::Misfit| io::DifferenceConflict {
+        file: file.clone(),
+        misfit: m.clone(),
+    };
+    conflicts.iter().map(one).collect()
+}
+
+fn notices(
+    ds: &Dataset,
+    warnings: Vec<io::Warning>,
+    problems: Vec<Problem>,
+    conflicts: &[io::DifferenceConflict],
+) -> Vec<Notice> {
     let of_files = warnings.into_iter().map(|w| Notice {
         kind: format!("{:?}", w.kind),
         file: w.location.source,
@@ -758,7 +804,14 @@ fn notices(ds: &Dataset, warnings: Vec<io::Warning>, problems: Vec<Problem>) -> 
         message: p.message,
         count: 1,
     });
-    of_files.chain(of_all).collect()
+    let of_differences = conflicts.iter().map(|c| Notice {
+        kind: "DifferenceConflict".into(),
+        file: c.file.clone(),
+        line: 0,
+        message: c.misfit.to_string(),
+        count: 1,
+    });
+    of_files.chain(of_all).chain(of_differences).collect()
 }
 
 /// Unit as text, such as `kV`.

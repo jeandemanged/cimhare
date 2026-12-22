@@ -21,8 +21,8 @@ use std::collections::HashSet;
 /// `_in` name one.
 #[derive(Debug)]
 pub struct Transaction<'d> {
-    ds: &'d mut Dataset,
-    log: Log,
+    pub(crate) ds: &'d mut Dataset,
+    pub(crate) log: Log,
     deleted: Vec<ObjectId>,
     /// Mandatory links that were removed. They must be replaced before the end.
     removed: Vec<(ObjectId, EndId)>,
@@ -45,7 +45,7 @@ enum New {
 
 /// Where a value goes.
 #[derive(Clone, Copy)]
-enum Place {
+pub(crate) enum Place {
     Row((u32, u32)),
     /// The instance does not describe the object yet.
     New(InstanceId),
@@ -95,10 +95,10 @@ fn is_mandatory(ds: &Dataset, instance: u32, property: PropertyId) -> bool {
             .is_some_and(Multiplicity::is_mandatory)
     })
 }
-/// Whether all profiles that have the end allow only one target.
-fn is_single(ds: &Dataset, end: EndId) -> bool {
+/// Whether all profiles that have the property allow only one value.
+fn is_single(ds: &Dataset, property: PropertyId) -> bool {
     let profiles = ds.profiles.profiles();
-    let mut all = profiles.filter_map(|p| p.multiplicity(PropertyId::End(end)));
+    let mut all = profiles.filter_map(|p| p.multiplicity(property));
     let first = all.next();
     first.is_some_and(|m| m.max == Some(1)) && all.all(|m| m.max == Some(1))
 }
@@ -178,7 +178,12 @@ impl<'d> Transaction<'d> {
     }
     /// The fragment to write to: one that has the property, or else the one with the most specific
     /// class (an instance rarely describes an object with two classes).
-    fn place_in(&self, instance: InstanceId, object: ObjectId, property: PropertyId) -> Vec<Place> {
+    pub(crate) fn place_in(
+        &self,
+        instance: InstanceId,
+        object: ObjectId,
+        property: PropertyId,
+    ) -> Vec<Place> {
         let mut places = self.with_value(object, property);
         places.retain(|p| self.is_in(p, instance));
         if !places.is_empty() {
@@ -228,7 +233,10 @@ impl<'d> Transaction<'d> {
         };
         self.ds.instances().map(|i| i.id()).filter(has).collect()
     }
-    fn name(&self, property: PropertyId) -> String {
+    pub(crate) fn is_single(&self, property: PropertyId) -> bool {
+        is_single(self.ds, property)
+    }
+    pub(crate) fn name(&self, property: PropertyId) -> String {
         match property {
             PropertyId::Attribute(a) => self.ds.profiles.attribute(a).iri().into(),
             PropertyId::End(e) => self.ds.profiles.end(e).iri().into(),
@@ -246,7 +254,7 @@ impl<'d> Transaction<'d> {
         self.ds.object_by_id(object).is_defined()
     }
     /// The row of a place, which is added if it is new.
-    fn row(&mut self, object: ObjectId, place: Place) -> (u32, u32) {
+    pub(crate) fn row(&mut self, object: ObjectId, place: Place) -> (u32, u32) {
         let instance = match place {
             Place::Row(row) => return row,
             Place::New(i) => i,
@@ -486,6 +494,20 @@ impl<'d> Transaction<'d> {
         let model = model.map(str::to_owned);
         self.ds.set_header(&mut self.log, instance.0, model, header);
     }
+    /// Remembers that a difference model changed this instance together with others, see
+    /// [`InstanceInfo::shared`].
+    pub fn add_shared(&mut self, instance: InstanceId, difference: &str) {
+        self.ds.add_shared(&mut self.log, instance.0, difference);
+    }
+    /// Says that the model IRI of an instance is that of a published model, so that it gets a new one when
+    /// it is written with changes.
+    pub fn published(&mut self, instance: InstanceId) {
+        let state = crate::dataset::FileState {
+            published: true,
+            ..self.ds.instances[instance.index()].state
+        };
+        self.ds.set_state(&mut self.log, instance.0, state);
+    }
     /// Says that an instance was written as it is now: it no longer counts as changed, and its model IRI
     /// counts as published.
     pub fn written(&mut self, instance: InstanceId) {
@@ -638,7 +660,7 @@ impl<'d> Transaction<'d> {
                 target: self.ds.object_by_id(target).iri(),
             });
         }
-        let single = is_single(self.ds, link.end);
+        let single = is_single(self.ds, property);
         let exists = {
             let from = self.ds.object_by_id(link.object);
 
@@ -675,7 +697,7 @@ impl<'d> Transaction<'d> {
                 });
             }
         }
-        if is_single(self.ds, opposite) {
+        if is_single(self.ds, PropertyId::End(opposite)) {
             let others = self.ds.object_by_id(link.target).targets(opposite);
             let others: Vec<_> = others.map(|o| o.id()).collect();
             for object in others.into_iter().filter(|o| *o != link.object) {

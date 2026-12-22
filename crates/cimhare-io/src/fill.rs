@@ -3,7 +3,8 @@
 //! From the statements of a file to the store: name lookup, checks and warnings. Independent of the
 //! file format.
 
-use crate::header::Header;
+use crate::header::{DCATCIM, DM, Header};
+use crate::write::OwnedValue;
 use crate::{Mode, ReadError, ReadOptions, Warning, WarningKind};
 use cimhare_meta::{
     AttrId, ClassId, Datatype, EndId, Primitive, ProfileSet, PropertyId, SourceLocation,
@@ -113,6 +114,22 @@ impl Head {
                 .map(|p| header_statement(p, &self.names)),
         ))
     }
+    /// The statements of the header, without the parts of a difference: an empty one looks like text.
+    pub fn header_statements(&self) -> Vec<(String, OwnedValue)> {
+        let all = self.header.iter().flat_map(|h| &h.properties);
+        let all = all.map(|p| header_statement(p, &self.names));
+        let is_part = |p: &str| {
+            let name = p.strip_prefix(DM).or_else(|| p.strip_prefix(DCATCIM));
+            name.is_some_and(|n| {
+                n.starts_with("forwardDifference")
+                    || n.starts_with("reverseDifference")
+                    || n == "preconditions"
+            })
+        };
+        all.filter(|s| !is_part(s.predicate))
+            .filter_map(|s| Some((s.predicate.to_owned(), OwnedValue::of(&s.value)?)))
+            .collect()
+    }
     pub fn profiles(&self) -> Vec<&str> {
         self.header().map_or_else(Vec::new, |h| h.profiles)
     }
@@ -180,6 +197,8 @@ pub(crate) struct Fill<'a> {
     /// Which aliases the file used.
     used: Vec<bool>,
     builder: InstanceBuilder,
+    /// Of a difference: the statements to remove, while `builder` has those to add.
+    removed: Option<InstanceBuilder>,
     pub names: Names,
     /// The header was read before, and is not an object.
     pub has_header: bool,
@@ -257,6 +276,7 @@ impl<'a> Fill<'a> {
             aliases,
             used: vec![false; aliases.len()],
             builder,
+            removed: None,
             names: head.names,
             has_header: head.header.is_some(),
             header_class: head.header.as_ref().and_then(|h| h.class),
@@ -305,6 +325,24 @@ impl<'a> Fill<'a> {
             }
         }
         Ok(f)
+    }
+
+    /// Says that the file is a difference: objects without class are normal.
+    pub fn start_difference(&mut self) {
+        let info = InstanceInfo::default();
+        self.removed = Some(InstanceBuilder::new(Arc::clone(self.set), info));
+    }
+    /// Changes between the statements to add, at first, and those to remove.
+    pub fn swap(&mut self) {
+        if let Some(r) = &mut self.removed {
+            std::mem::swap(r, &mut self.builder);
+        }
+    }
+    /// What to remove, and what to add.
+    pub fn finish_difference(self) -> (InstanceBuilder, InstanceBuilder, Vec<Warning>) {
+        let empty = || InstanceBuilder::new(Arc::clone(self.set), InstanceInfo::default());
+        let removed = self.removed.unwrap_or_else(empty);
+        (removed, self.builder, self.warnings)
     }
 
     pub fn finish(mut self) -> (InstanceBuilder, Vec<Warning>) {
@@ -408,6 +446,9 @@ impl<'a> Fill<'a> {
                 self.warn(WarningKind::UnknownClass, n.0, line, || message)?;
                 self.builder
                     .unknown_object(iri, spelling, self.names.iri(n))
+            }
+            (None, None) if self.removed.is_some() => {
+                self.builder.unknown_object(iri, spelling, "")
             }
             (None, None) => {
                 self.warn(WarningKind::UnknownClass, u32::MAX, line, || {

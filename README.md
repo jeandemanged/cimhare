@@ -179,8 +179,8 @@ Run with `--enable-native-access=ALL-UNNAMED`.
 
 In rough order; nothing here is promised for a date.
 
-- **Difference models and merging:** export the changes since a checkpoint as a difference model, apply and
-  invert difference models, and assemble individual grid models with their boundary into a common grid model,
+- **Difference models and merging:** export the changes since a checkpoint as a difference model, invert
+  difference models (applying them already works), and assemble individual grid models with their boundary into a common grid model,
   with a conflict report; `cimhare diff` and `cimhare merge`.
 - **More languages:** a Julia binding, and typed classes for Julia, C++ and Rust.
 - **Conversion between profile versions:** compare profile sets, a mapping format and engine, and a curated

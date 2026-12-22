@@ -32,7 +32,7 @@ final class Native {
             JAVA_INT.withName("object"), JAVA_INT.withName("class_id"), JAVA_DOUBLE.withName("number"),
             JAVA_LONG.withName("integer"), STR.withName("text"), STR.withName("language"),
             ADDRESS.withName("part_names"), ADDRESS.withName("part_values"), JAVA_LONG.withName("part_count"));
-    static final long OBJECT_INFO = 40, READ_OPTIONS = 24, INPUT = 32, ALIAS = 32, PROFILES_INFO = 32, CHECKPOINT_INFO = 32, PART = 112, WARNING = 64, WRITE_OPTIONS = 56, MISSING = 16,
+    static final long OBJECT_INFO = 40, READ_OPTIONS = 56, APPLIED = 32, DIFFERENCE_CONFLICT = 96, INPUT = 32, ALIAS = 32, PROFILES_INFO = 32, CHECKPOINT_INFO = 32, PART = 112, WARNING = 64, WRITE_OPTIONS = 56, MISSING = 16,
             WRITE_REPORT = 64, WRITTEN = 64, INSTANCE_INFO = 176, CONFLICT = 24, LINK = 12, DELETION = 48, NEW_FILE = 144, COLUMN = 80, CLASS_INFO = 184, PROPERTY_INFO = 144, PROFILE_INFO = 208, RESOURCE_INFO = 136, ENUM_INFO = 64,
             LITERAL_INFO = 56, COMMIT = 48, CHANGE = 64,
             EVENT = 48;
@@ -111,6 +111,8 @@ final class Native {
     static final MethodHandle literal_describe = status("cimhare_literal_describe", ADDRESS, JAVA_INT, ADDRESS);
     static final MethodHandle read = status("cimhare_read", ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS);
     static final MethodHandle dataset_add = status("cimhare_dataset_add", ADDRESS, ADDRESS, JAVA_LONG, ADDRESS);
+    static final MethodHandle apply = status("cimhare_apply", ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS);
+    static final MethodHandle difference_conflicts = status("cimhare_difference_conflicts", ADDRESS, ADDRESS);
     static final MethodHandle dataset_free = fn("cimhare_dataset_free", null, ADDRESS);
     static final MethodHandle dataset_profiles = status("cimhare_dataset_profiles", ADDRESS, ADDRESS);
     static final MethodHandle warning_count = fn("cimhare_warning_count", JAVA_LONG, ADDRESS);

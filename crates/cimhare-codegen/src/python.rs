@@ -449,6 +449,7 @@ const API_HEAD: &str = r#""""Reading, and the check of the profiles."""
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import Literal
 
 import cimhare
 
@@ -501,6 +502,8 @@ def read(
     strict: bool = False,
     namespace_aliases: Mapping[str, str] | None = None,
     threads: int = 0,
+    to: cimhare.Path | Sequence[cimhare.Path] | None = None,
+    on_conflict: Literal["error", "ignore"] = "error",
 ) -> Dataset:
     """Reads files, zips and directories, as `cimhare.read`, by default with the profiles of the
     package. Raises `ProfileError` if `profiles` do not match the package."""
@@ -511,6 +514,8 @@ def read(
             strict=strict,
             namespace_aliases=namespace_aliases,
             threads=threads,
+            to=to,
+            on_conflict=on_conflict,
         )
     )
 "#;

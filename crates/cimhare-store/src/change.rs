@@ -18,6 +18,12 @@ pub(crate) enum Undo {
         property: PropertyId,
         old: RowCells,
     },
+    /// The undeclared statements of a row before.
+    Undeclared {
+        table: u32,
+        row: u32,
+        old: Vec<Stmt>,
+    },
     /// A row was added at the end of a table.
     Added { table: u32 },
     /// A row is to come back at the end of a table: the opposite of `Added`.
@@ -55,6 +61,8 @@ pub(crate) enum Undo {
         instance: u32,
         model: Option<String>,
         header: Vec<Stmt>,
+        earlier: Vec<String>,
+        shared: Vec<String>,
     },
 }
 
@@ -101,6 +109,23 @@ impl Dataset {
         let instance = self.core.tables[table as usize].instance;
         self.touch(log, instance);
     }
+    /// Replaces the undeclared statements of a row. They are not among the changes that callers see.
+    pub(crate) fn write_undeclared(
+        &mut self,
+        log: &mut Log,
+        (table, row): (u32, u32),
+        new: Vec<Stmt>,
+    ) {
+        let old = self.replace_undeclared(table, row, new);
+        log.undo.push(Undo::Undeclared { table, row, old });
+        self.touch(log, self.core.tables[table as usize].instance);
+    }
+    fn replace_undeclared(&mut self, table: u32, row: u32, new: Vec<Stmt>) -> Vec<Stmt> {
+        let tab = &mut self.core.tables[table as usize];
+        let old = tab.take_undeclared(row);
+        tab.put_undeclared(row, new);
+        old
+    }
     /// Marks an instance as changed.
     pub(crate) fn touch(&mut self, log: &mut Log, instance: u32) {
         let state = self.instances[instance as usize].state;
@@ -134,12 +159,21 @@ impl Dataset {
         header: Vec<Stmt>,
     ) {
         let data = &mut self.instances[instance as usize];
+        let (earlier, shared) = (data.info.earlier.clone(), data.info.shared.clone());
         let model = std::mem::replace(&mut data.info.model, model);
+        if let Some(m) = &model
+            && data.info.model != model
+            && !data.info.earlier.contains(m)
+        {
+            data.info.earlier.push(m.clone());
+        }
         let header = std::mem::replace(&mut data.header, header);
         log.undo.push(Undo::Header {
             instance,
             model,
             header,
+            earlier,
+            shared,
         });
         if self.journal.collecting() {
             log.ops.push(Op::Header {
@@ -147,6 +181,18 @@ impl Dataset {
             });
         }
         self.touch(log, instance);
+    }
+    /// Remembers a difference that changed this instance and others.
+    pub(crate) fn add_shared(&mut self, log: &mut Log, instance: u32, id: &str) {
+        let data = &mut self.instances[instance as usize];
+        log.undo.push(Undo::Header {
+            instance,
+            model: data.info.model.clone(),
+            header: data.header.clone(),
+            earlier: data.info.earlier.clone(),
+            shared: data.info.shared.clone(),
+        });
+        data.info.shared.push(id.to_owned());
     }
     /// Records a write as values set, or links made and removed.
     fn note_write(
@@ -264,15 +310,32 @@ impl Dataset {
         spelling: Spelling,
         defines: bool,
     ) -> (u32, u32) {
+        self.add_any_fragment(log, (object, instance, Some(class)), 0, spelling, defines)
+    }
+    /// The same, also for a class that the profile set does not have, given as the number of its IRI.
+    pub(crate) fn add_any_fragment(
+        &mut self,
+        log: &mut Log,
+        (object, instance, class): (ObjectId, InstanceId, Option<ClassId>),
+        class_iri: u32,
+        spelling: Spelling,
+        defines: bool,
+    ) -> (u32, u32) {
         // the order of `Dataset::new`
-        let key = (instance.0, false, Some(class));
+        let key = (instance.0, class.is_none(), class);
+        let strings = &self.core.strings;
         let tables = &mut self.core.tables;
-        let at = tables.partition_point(|t| (t.instance, t.class.is_none(), t.class) < key);
+        let at = tables.partition_point(|t| {
+            let order = (t.instance, t.class.is_none(), t.class).cmp(&key);
+            let names = || strings.get(t.class_iri).cmp(strings.get(class_iri));
+            order.then_with(names).is_lt()
+        });
         let table = at as u32;
         let found = tables.get(at);
-        if !found.is_some_and(|t| (t.instance, t.class) == (instance.0, Some(class))) {
+        let wanted = (instance.0, class, class_iri);
+        if !found.is_some_and(|t| (t.instance, t.class, t.class_iri) == wanted) {
             // stays when the change is undone: tables without rows are not shown
-            let mut tab = Tab::new(Some(class), 0);
+            let mut tab = Tab::new(class, class_iri);
             tab.instance = instance.0;
             tables.insert(at, tab);
             self.shift_tables(table);
@@ -287,7 +350,7 @@ impl Dataset {
         if self.journal.collecting() {
             log.ops.push(Op::Create {
                 object,
-                class: Some(class),
+                class,
                 instance,
                 defines,
                 alone,
@@ -396,6 +459,10 @@ impl Dataset {
                         old: now,
                     }
                 }
+                Undo::Undeclared { table, row, old } => {
+                    let old = self.replace_undeclared(table, row, old);
+                    Undo::Undeclared { table, row, old }
+                }
                 Undo::State { instance, old } => {
                     let state = &mut self.instances[instance as usize].state;
                     Undo::State {
@@ -407,12 +474,16 @@ impl Dataset {
                     instance,
                     model,
                     header,
+                    earlier,
+                    shared,
                 } => {
                     let data = &mut self.instances[instance as usize];
                     Undo::Header {
                         instance,
                         model: std::mem::replace(&mut data.info.model, model),
                         header: std::mem::replace(&mut data.header, header),
+                        earlier: std::mem::replace(&mut data.info.earlier, earlier),
+                        shared: std::mem::replace(&mut data.info.shared, shared),
                     }
                 }
                 Undo::Instance => match self.instances.pop() {
@@ -536,9 +607,14 @@ impl Dataset {
 
 impl Log {
     pub(crate) fn shift_tables(&mut self, at: u32) {
+        self.each_table(|t| *t += u32::from(*t >= at));
+    }
+    /// Runs `f` on every number of a table.
+    pub(crate) fn each_table(&mut self, mut f: impl FnMut(&mut u32)) {
         let in_undo = self.undo.iter_mut().map(|u| match u {
             Undo::Instance | Undo::Popped(_) | Undo::State { .. } | Undo::Header { .. } => None,
             Undo::Cells { table, .. }
+            | Undo::Undeclared { table, .. }
             | Undo::Added { table }
             | Undo::Pushed { table, .. }
             | Undo::Dead { table, .. }
@@ -550,7 +626,7 @@ impl Log {
             .flatten()
             .chain(self.dead.iter_mut().map(|d| &mut d.0))
         {
-            *t += u32::from(*t >= at);
+            f(t);
         }
     }
 }

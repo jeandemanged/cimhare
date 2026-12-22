@@ -424,7 +424,7 @@ pub unsafe extern "C" fn cimhare_property_describe(
 
 // --- reading and writing files
 
-/// Options of `cimhare_read`. Fill with zeros for the defaults.
+/// Options of `cimhare_read`, `cimhare_dataset_add` and `cimhare_apply`. Fill with zeros for the defaults.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct cimhare_read_options {
@@ -435,10 +435,20 @@ pub struct cimhare_read_options {
     /// For `cimhare_dataset_add`: the new files are one commit, which `cimhare_undo` removes, if a
     /// checkpoint is held.
     pub record: bool,
+    /// Whether to apply difference models that do not fit the model as far as they can be. Otherwise
+    /// they are an error, see `cimhare_difference_conflicts`.
+    pub ignore_conflicts: bool,
     /// Wrong namespaces, with the right ones to read instead.
     pub namespace_aliases: *const cimhare_alias,
     /// Number of `namespace_aliases`.
     pub namespace_alias_count: usize,
+    /// The files that difference models change: names, or model ids. By default, those of the models that
+    /// they supersede.
+    pub to: *const cimhare_str,
+    /// Number of `to`.
+    pub to_count: usize,
+    /// Message of the commit, for `cimhare_dataset_add` and `cimhare_apply`; can be NULL.
+    pub message: cimhare_str,
 }
 /// A namespace that files use by mistake.
 #[repr(C)]
@@ -461,7 +471,8 @@ pub struct cimhare_input {
     pub size: usize,
 }
 /// Reads files, zips and directories into one dataset. If several profile sets are given, the headers
-/// decide which one is used. `options` can be NULL.
+/// decide which one is used. Difference models among them are applied to the others, see `cimhare_apply`.
+/// `options` can be NULL.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_read(
     profiles: *const *const cimhare_profiles,
@@ -472,6 +483,7 @@ pub unsafe extern "C" fn cimhare_read(
     out: *mut *mut cimhare_dataset,
 ) -> cimhare_status {
     call(|_| {
+        support::no_misfits();
         // SAFETY: the caller follows the rules at the top of the header
         let (sets, all_inputs, options, out) = unsafe {
             (
@@ -491,7 +503,7 @@ pub unsafe extern "C" fn cimhare_read(
         Ok(())
     })
 }
-/// Adds files to a dataset. If it fails, the dataset is unchanged.
+/// Adds files to a dataset, and applies difference models. If it fails, the dataset is unchanged.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_dataset_add(
     dataset: *mut cimhare_dataset,
@@ -500,6 +512,7 @@ pub unsafe extern "C" fn cimhare_dataset_add(
     options: *const cimhare_read_options,
 ) -> cimhare_status {
     call(|_| {
+        support::no_misfits();
         // SAFETY: the caller follows the rules at the top of the header
         let (d, inputs, options) = unsafe {
             (
