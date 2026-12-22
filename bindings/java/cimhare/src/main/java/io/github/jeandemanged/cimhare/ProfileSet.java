@@ -31,10 +31,18 @@ public final class ProfileSet implements AutoCloseable {
 
     /** Same for all handles of one set: that of the user and those of the datasets read with it. */
     private final Object identity;
+    private final List<String> diagnostics;
 
     ProfileSet(MemorySegment pointer, ProfileSet same) {
         this.identity = same == null ? new Object() : same.identity;
         this.handle = Handle.of(this, pointer, Native.profiles_free);
+        if (same != null) {
+            this.diagnostics = same.diagnostics; // the C library only tells the set that was loaded
+        } else {
+            try (var arena = Arena.ofConfined()) {
+                this.diagnostics = Native.textsAt(describe(arena), 16);
+            }
+        }
     }
 
     /** Imports RDFS files or directories as one profile set, through the disk cache. */
@@ -49,6 +57,22 @@ public final class ProfileSet implements AutoCloseable {
                     cache, out);
             return new ProfileSet(out.get(ADDRESS, 0), null);
         }
+    }
+
+    /** The name given to {@link #load}, or the first path. */
+    public String name() {
+        try (var arena = Arena.ofConfined()) {
+            return Native.textAt(describe(arena), 0);
+        }
+    }
+    /** Quirks of the RDFS files that were repaired. */
+    public List<String> diagnostics() {
+        return diagnostics;
+    }
+    private MemorySegment describe(Arena arena) {
+        var out = arena.allocate(Native.PROFILES_INFO, 8);
+        Native.invoke(Native.profiles_describe, pointer(), out);
+        return out;
     }
 
     boolean same(ProfileSet other) {

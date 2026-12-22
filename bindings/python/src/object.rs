@@ -7,7 +7,7 @@ use crate::errors::{self, UnresolvedError};
 use crate::profiles::{ClassInfo, Property, class_id};
 use crate::shared::{Data, Member, Shared};
 use crate::value::{Out, dict, gather, new_value};
-use cimhare::binding::{Change, ModelError, NewValue};
+use cimhare::binding::{self, Change, ModelError, NewValue, SaidValue};
 use cimhare::columns::{self, Column, Values};
 use cimhare::meta::{AttrId, ClassId, EndId, PropertyId};
 use cimhare::names::{self, NameError};
@@ -253,7 +253,14 @@ impl Object {
                 }
             })
         };
-        let found = self.with(py, read)?;
+        let mut found = self.with(py, read)?;
+        // created in this block: no targets yet, but `add` works
+        if let Err(Miss::Unresolved(_)) = found
+            && let Some(class) = data.pending_class(self.id)
+            && let Ok(Member::Many(e, target)) = data.meta.member(class, name)
+        {
+            found = Ok(Out::Targets(self.id, e, vec![], target));
+        }
         found
             .map_err(|m: Miss| m.error(or))?
             .into_python(py, &self.data)
@@ -434,53 +441,32 @@ impl Object {
 /// Names and values of an object, in the order of the files. Files that agree give one value.
 fn everything(ds: &Dataset, o: store::Object<'_>) -> Vec<(String, Out)> {
     let set = ds.profile_set();
-    // a short name that two properties have is no use as a key
-    let mut short: HashMap<&str, PropertyId> = HashMap::new();
-    let mut key = |p: PropertyId| {
-        let iri = names::iri(set, p);
-        match *short.entry(names::short(iri)).or_insert(p) == p {
-            true => names::short(iri).to_owned(),
-            false => iri.to_owned(),
-        }
-    };
-    let mut values: Vec<(AttrId, store::Value<'_>)> = vec![];
-    let mut targets: Vec<(cimhare::meta::EndId, Vec<ObjectId>)> = vec![];
-    let mut undeclared: Vec<store::Statement<'_>> = vec![];
-    for f in o.fragments() {
-        for v in f.attributes() {
-            if !values.contains(&v) {
-                values.push(v);
-            }
-        }
-        for (e, t) in f.references() {
-            match targets.iter_mut().find(|x| x.0 == e) {
-                Some((_, all)) if all.contains(&t) => {}
-                Some((_, all)) => all.push(t),
-                None => targets.push((e, vec![t])),
-            }
-        }
-        for s in f.undeclared() {
-            if !undeclared.contains(&s) {
-                undeclared.push(s);
-            }
+    let (mut values, mut undeclared) = (vec![], vec![]);
+    let mut targets: Vec<(String, bool, Vec<Out>)> = vec![];
+    for said in binding::everything(set, o) {
+        match said.value {
+            SaidValue::Value(v) => values.push((said.name, Out::of(set, v))),
+            SaidValue::Undeclared(v) => undeclared.push((said.name, Out::of_statement(v))),
+            SaidValue::Target(t) => match targets.last_mut() {
+                Some((name, _, all)) if *name == said.name => all.push(Out::Object(t)),
+                _ => {
+                    let many =
+                        matches!(said.property, Some(PropertyId::End(e)) if names::is_many(set, e));
+                    targets.push((said.name, many, vec![Out::Object(t)]));
+                }
+            },
         }
     }
-    let mut all = vec![];
-    for (a, v) in values {
-        all.push((key(PropertyId::Attribute(a)), Out::of(set, v)));
-    }
-    let mut all = gather(all.into_iter());
-    for (e, ids) in targets {
-        let value = match ids[..] {
-            // as for attributes of the object, a list only depends on the profiles
-            [one] if !names::is_many(set, e) => Out::Object(one),
-            _ => Out::List(ids.into_iter().map(Out::Object).collect()),
+    let mut all = gather(values.into_iter());
+    for (name, many, mut ids) in targets {
+        // as for attributes of the object, a list only depends on the profiles
+        let value = match ids.len() {
+            1 if !many => ids.remove(0),
+            _ => Out::List(ids),
         };
-        all.push((key(PropertyId::End(e)), value));
+        all.push((name, value));
     }
-    let undeclared = undeclared.into_iter();
-    let entry = |s: store::Statement<'_>| (s.predicate.to_owned(), Out::of_statement(s.value));
-    all.extend(gather(undeclared.map(entry)));
+    all.extend(gather(undeclared.into_iter()));
     all
 }
 

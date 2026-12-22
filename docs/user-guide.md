@@ -283,6 +283,18 @@ has its own module (`cimhare_cgmes3/classes/ac_line_segment.py`), with the enume
 dataset in `dataset.py`, so that editors read and complete them. Collections are typed for type checkers:
 `ds.ac_line_segments()` is an `Objects[ACLineSegment]`.
 
+Objects are created with one method per class, and setters join the `edit` block like any other change:
+
+```python
+with ds.edit("Add line L9"):
+    line = ds.create_ac_line_segment()       # new urn:uuid:, or give iri= and instance=
+    line.set_name("L9")
+    line.set_r(0.12)
+    ds.create_terminal().set_conducting_equipment(line)   # also fills line.terminals
+```
+
+Where the profiles make the mRID mandatory (CGMES 3.0, NC), it is filled in from the identifier.
+
 The typed dataset is a `cimhare.Dataset`: editing, journal and writing are the same. `cgmes3.wrap(ds)` adds typed
 access to a dataset read with the core API, and `cgmes3.check(ds)` verifies its profiles match the package.
 
@@ -314,7 +326,7 @@ try (var profiles = ProfileSet.load(Path.of("CGMES-3.0/RDFS"));
 
     var cp = ds.checkpoint("loaded");
     try (var e = ds.edit("New impedance")) {
-        e.set(ds.get("_L1"), "r", 0.12);
+        ds.get("_L1").set("r", 0.12);
         e.commit();                       // closing without commit drops the edit
     }
     var report = ds.write(Path.of("out"), WriteOptions.defaults().withProfiles("SSH"));
@@ -332,6 +344,21 @@ try (var ds = Cgmes3Dataset.read(Path.of("MicroGrid.zip"))) {
 }
 ```
 
+Every change that a thread makes while it has an open `edit` is part of it, also through setters; without one, each
+change is a commit of its own. Reads give the old values until the commit, and objects created in the edit can be
+read after it:
+
+```java
+try (var e = ds.edit("Add line L9")) {
+    ACLineSegment line = ds.createACLineSegment();   // new urn:uuid:, with its mRID
+    line.setName("L9");
+    line.setR(0.12);
+    Terminal t = ds.createTerminal();
+    t.setConductingEquipment(line);                  // the same as line.addTerminals(t)
+    e.commit();
+}
+```
+
 Collections are `CimObjects<T>`: read-only lists that also read or follow all their objects at once. Columns are
 found by their path, and files are `Instance` objects:
 
@@ -346,6 +373,41 @@ var report = ds.write(Path.of("out"));
 for (var m : report.missing())                     // references that reach no object
     System.out.println(m.file().name() + ": " + m.object() + " " + m.property().name() + " " + m.target().iri());
 ```
+
+Files know their profiles and header, and objects their files. Setting a header field is an edit like any other:
+
+```java
+Instance eq = ds.instances().get(0);
+System.out.println(eq.profiles() + " " + eq.header().id() + " " + eq.header().scenarioTime());
+
+Instance ssh = ds.newFile(NewFile.of("SSH").withDependentOn(eq.header().id()));
+ssh.header().setDescription("Day ahead");
+ssh.describe("_L1", "ACLineSegment");              // adds to an object that EQ defines
+
+line.instances();                                  // the files that describe it
+line.getAll("name");                               // every value, with its file
+line.referrers();                                  // every reference to it
+for (Conflict c : ds.conflicts()) System.out.println(c.object() + " " + c.property().name() + " " + c.files());
+```
+
+Attributes of many objects are set in one call, and one commit: `lines.set("r", 0.1)` gives all the same value,
+`lines.setEach("r", values)` one each (NaN or null leaves an object as it is). After a write, `report.files()` lists
+the files written, with their model ids.
+
+Checkpoints, history and listeners tell what changed:
+
+```java
+try (var cp = ds.checkpoint("before the study")) {
+    line.setR(0.2);
+    for (Commit c : ds.history()) System.out.println(c.message() + ": " + c.changes().changed());
+    if (ds.changes().touches("ACLineSegment", "r")) recompute();
+    ds.undoTo(cp);                                 // cp.isValid() until a change after an undo drops what it needs
+}
+```
+
+Files can also come from memory, and the headers choose among several profile sets:
+`Dataset.read(List.of(cgmes3, nc), ReadOptions.defaults(), List.of(Input.of(path), Input.of("ssh.xml", bytes)))`.
+`object.toMap()` gives everything the files say about an object.
 
 Requirements: Java 25 or newer, run with `--enable-native-access=ALL-UNNAMED` (or the module name
 `io.github.jeandemanged.cimhare`). The jar contains the C library for Linux x86_64 and aarch64, Windows x86_64

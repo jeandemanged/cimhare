@@ -6,10 +6,12 @@
 // what callers must do is in the header, once for all functions
 #![allow(clippy::missing_safety_doc, non_camel_case_types)]
 
+mod files;
 mod journal;
 mod model;
 mod support;
 mod typed;
+pub use files::*;
 pub use journal::*;
 pub use model::*;
 pub use typed::*;
@@ -85,6 +87,8 @@ pub struct cimhare_strs {
 /// Imported profiles. Immutable.
 pub struct cimhare_profiles {
     set: Arc<ProfileSet>,
+    /// Repairs made by the import, for `cimhare_profiles_describe`.
+    diagnostics: Vec<String>,
 }
 /// A model in memory.
 pub struct cimhare_dataset {
@@ -136,8 +140,52 @@ pub unsafe extern "C" fn cimhare_profiles_load(
         if paths.is_empty() {
             return Err(argument("no path given"));
         }
-        let (set, _) = binding::load_profiles(name, &paths, cache)?;
-        out.write(Box::into_raw(Box::new(cimhare_profiles { set })));
+        let (set, found) = binding::load_profiles(name, &paths, cache)?;
+        let diagnostics = found.iter().map(ToString::to_string).collect();
+        out.write(Box::into_raw(Box::new(cimhare_profiles {
+            set,
+            diagnostics,
+        })));
+        Ok(())
+    })
+}
+/// What a profile set is.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cimhare_profiles_info {
+    /// Name given to `cimhare_profiles_load`, or the first path.
+    pub name: cimhare_str,
+    /// Quirks of the RDFS files that were repaired. Empty for a handle from `cimhare_dataset_profiles`.
+    pub diagnostics: cimhare_strs,
+}
+/// Describes a profile set.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_profiles_describe(
+    profiles: *const cimhare_profiles,
+    out: *mut cimhare_profiles_info,
+) -> cimhare_status {
+    call(|keep| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (p, out) = unsafe { (get(profiles)?, result(out)?) };
+        out.write(cimhare_profiles_info {
+            name: keep.text(p.set.name()),
+            diagnostics: keep.owned_strs(p.diagnostics.clone()),
+        });
+        Ok(())
+    })
+}
+/// Whether two handles are of the same profile set, so that ids of one are valid for the other. Tells
+/// which one a dataset uses, after a read with several.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_profiles_same(
+    a: *const cimhare_profiles,
+    b: *const cimhare_profiles,
+    out: *mut bool,
+) -> cimhare_status {
+    call(|_| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (a, b, out) = unsafe { (get(a)?, get(b)?, result(out)?) };
+        out.write(Arc::ptr_eq(&a.set, &b.set));
         Ok(())
     })
 }
@@ -387,6 +435,30 @@ pub struct cimhare_read_options {
     /// For `cimhare_dataset_add`: the new files are one commit, which `cimhare_undo` removes, if a
     /// checkpoint is held.
     pub record: bool,
+    /// Wrong namespaces, with the right ones to read instead.
+    pub namespace_aliases: *const cimhare_alias,
+    /// Number of `namespace_aliases`.
+    pub namespace_alias_count: usize,
+}
+/// A namespace that files use by mistake.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cimhare_alias {
+    /// As in the files.
+    pub wrong: cimhare_str,
+    /// What it should be.
+    pub right: cimhare_str,
+}
+/// Something to read: a file, a zip or a directory, or the content of a file.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cimhare_input {
+    /// The path. With `data`, a name for messages, whose extension, if any, helps to find the format.
+    pub name: cimhare_str,
+    /// Content of a model file or a zip, which is copied; NULL to read the path.
+    pub data: *const u8,
+    /// Number of bytes of `data`.
+    pub size: usize,
 }
 /// Reads files, zips and directories into one dataset. If several profile sets are given, the headers
 /// decide which one is used. `options` can be NULL.
@@ -394,17 +466,17 @@ pub struct cimhare_read_options {
 pub unsafe extern "C" fn cimhare_read(
     profiles: *const *const cimhare_profiles,
     profiles_count: usize,
-    paths: *const cimhare_str,
-    path_count: usize,
+    inputs: *const cimhare_input,
+    input_count: usize,
     options: *const cimhare_read_options,
     out: *mut *mut cimhare_dataset,
 ) -> cimhare_status {
     call(|_| {
         // SAFETY: the caller follows the rules at the top of the header
-        let (sets, inputs, options, out) = unsafe {
+        let (sets, all_inputs, options, out) = unsafe {
             (
                 slice(profiles, profiles_count)?,
-                inputs(paths, path_count)?,
+                support::inputs(inputs, input_count)?,
                 read_options(options)?,
                 result(out)?,
             )
@@ -414,7 +486,7 @@ pub unsafe extern "C" fn cimhare_read(
             // SAFETY: the caller follows the rules at the top of the header
             all.push(Arc::clone(unsafe { &get(*p)?.set }));
         }
-        let model = Arc::new(Model::read(&all, &inputs, &options)?);
+        let model = Arc::new(Model::read(&all, &all_inputs, &options)?);
         out.write(Box::into_raw(Box::new(cimhare_dataset { model })));
         Ok(())
     })
@@ -423,8 +495,8 @@ pub unsafe extern "C" fn cimhare_read(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_dataset_add(
     dataset: *mut cimhare_dataset,
-    paths: *const cimhare_str,
-    path_count: usize,
+    inputs: *const cimhare_input,
+    input_count: usize,
     options: *const cimhare_read_options,
 ) -> cimhare_status {
     call(|_| {
@@ -432,7 +504,7 @@ pub unsafe extern "C" fn cimhare_dataset_add(
         let (d, inputs, options) = unsafe {
             (
                 get(dataset)?,
-                inputs(paths, path_count)?,
+                support::inputs(inputs, input_count)?,
                 read_options(options)?,
             )
         };
@@ -455,7 +527,11 @@ pub unsafe extern "C" fn cimhare_dataset_profiles(
         // SAFETY: the caller follows the rules at the top of the header
         let (d, out) = unsafe { (get(dataset)?, result(out)?) };
         let set = d.model.with(|ds, _| Arc::clone(ds.profile_set()))?;
-        out.write(Box::into_raw(Box::new(cimhare_profiles { set })));
+        let diagnostics = vec![];
+        out.write(Box::into_raw(Box::new(cimhare_profiles {
+            set,
+            diagnostics,
+        })));
         Ok(())
     })
 }
@@ -609,6 +685,26 @@ pub struct cimhare_write_report {
     pub missing_count: usize,
     /// Files not written that name a model by an id it no longer has.
     pub stale: cimhare_ids,
+    /// The files written, in the order of the instances.
+    pub files: *const cimhare_written,
+    /// Model ids that files written depend on but no loaded file has. References that could be in them
+    /// are not reported.
+    pub not_loaded: cimhare_strs,
+}
+/// One file that a write made.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cimhare_written {
+    /// The file of the dataset.
+    pub instance: u32,
+    /// Name of the file written, in the directory or zip.
+    pub name: cimhare_str,
+    /// Model id written; `ptr` is NULL without a header.
+    pub id: cimhare_str,
+    /// The model id it replaces, if it got a new header; otherwise `ptr` is NULL.
+    pub supersedes: cimhare_str,
+    /// Whether it got a new header.
+    pub new_header: bool,
 }
 /// Writes one Arrow IPC file per class with objects into a directory, made if needed:
 /// `ACLineSegment.arrow`, … with one row per object, for analysis; it cannot be read back. Existing
@@ -690,19 +786,16 @@ pub unsafe extern "C" fn cimhare_write_files(
             if !keywords.is_empty() {
                 let mut all = vec![];
                 for k in keywords {
-                    let found: Vec<_> = set.profiles_by_keyword(k).map(|p| p.id()).collect();
-                    if found.is_empty() {
-                        return Err(argument("no profile has this keyword"));
-                    }
-                    all.extend(found);
+                    all.extend(profiles_of(&set, k)?);
                 }
                 w.profiles = Some(all);
             }
         }
         let fill = |keep: &mut Keep,
-                    files: usize,
+                    files: &[io::Written],
                     missing: &[io::Missing],
-                    stale: &[cimhare::store::InstanceId]| {
+                    stale: &[cimhare::store::InstanceId],
+                    not_loaded: &[String]| {
             let all: Vec<_> = missing
                 .iter()
                 .map(|m| cimhare_missing {
@@ -713,11 +806,25 @@ pub unsafe extern "C" fn cimhare_write_files(
                 })
                 .collect();
             let count = all.len();
+            let mut written = vec![];
+            for f in files {
+                let mut one =
+                    |t: &Option<String>| t.as_ref().map_or(cimhare_str::NONE, |t| keep.text(t));
+                written.push(cimhare_written {
+                    instance: f.instance.index() as u32,
+                    id: one(&f.id),
+                    supersedes: one(&f.supersedes),
+                    name: keep.text(&f.name),
+                    new_header: f.new_header,
+                });
+            }
             cimhare_write_report {
-                file_count: files,
-                missing: keep.missing(all),
+                file_count: files.len(),
+                missing: keep.list(all),
                 missing_count: count,
                 stale: keep.ids(stale.iter().map(|i| i.index() as u32).collect()),
+                files: keep.list(written),
+                not_loaded: keep.owned_strs(not_loaded.to_vec()),
             }
         };
         // SAFETY: as above; NULL means no report
@@ -725,13 +832,13 @@ pub unsafe extern "C" fn cimhare_write_files(
         match d.model.write(Path::new(path), &w) {
             Ok(r) => {
                 if let Some(out) = out {
-                    *out = fill(keep, r.files.len(), &r.missing, &r.stale);
+                    *out = fill(keep, &r.files, &r.missing, &r.stale, &r.not_loaded);
                 }
                 Ok(())
             }
             Err(ModelError::Write(io::WriteError::Missing(m))) => {
                 if let Some(out) = out {
-                    *out = fill(keep, 0, &m, &[]);
+                    *out = fill(keep, &[], &m, &[], &[]);
                 }
                 Err(ModelError::Write(io::WriteError::Missing(m)).into())
             }
@@ -905,6 +1012,8 @@ pub struct cimhare_value {
     pub boolean: bool,
     /// For `OBJECT`.
     pub object: u32,
+    /// For `COMPOUND`: its class; `UINT32_MAX` if unknown.
+    pub class_id: u32,
     /// For `FLOAT`.
     pub number: f64,
     /// For `INTEGER`.
@@ -913,6 +1022,23 @@ pub struct cimhare_value {
     pub text: cimhare_str,
     /// Language of a text; `ptr` is NULL if it has none.
     pub language: cimhare_str,
+    /// For `COMPOUND`: names of its parts, short, or the IRI if the profiles do not declare one.
+    pub part_names: *const cimhare_str,
+    /// Values of the parts, in the order of `part_names`.
+    pub part_values: *const cimhare_value,
+    /// Number of parts.
+    pub part_count: usize,
+}
+/// One thing that files say about an object.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cimhare_part {
+    /// Short name; the IRI if it would be ambiguous, or if the profiles do not declare the property.
+    pub name: cimhare_str,
+    /// `UINT32_MAX` if the profiles do not declare it.
+    pub property: u32,
+    /// The value, or for an association the target (type `OBJECT`).
+    pub value: cimhare_value,
 }
 /// The value of an attribute, or the target of an association. If files disagree, the first in load
 /// order. No value is not an error, but gives the type `NONE`. An association that allows several targets
@@ -1192,27 +1318,8 @@ pub unsafe extern "C" fn cimhare_edit_set_numbers(
             )
         };
         let changes = e.with(|ds| {
-            let mut known = HashMap::new();
-            let mut changes = vec![];
-            for (o, x) in objects.iter().zip(values).filter(|(_, x)| !x.is_nan()) {
-                let object = object_id(ds, *o)?;
-                let class = ds.object_by_id(object).class().map(|c| c.id());
-                let attribute = match known.get(&class) {
-                    Some(a) => *a,
-                    None => {
-                        let a = binding::attribute_of(ds, object, name)?;
-                        known.insert(class, a);
-                        a
-                    }
-                };
-                changes.push(Change::Set {
-                    object,
-                    attribute,
-                    value: Some(NewValue::Float(*x)),
-                    instance: None,
-                });
-            }
-            Ok(changes)
+            let each = objects.iter().zip(values).filter(|(_, x)| !x.is_nan());
+            set_each(ds, name, each.map(|(o, x)| (*o, NewValue::Float(*x))))
         })?;
         e.push(changes)
     })
@@ -1316,87 +1423,6 @@ pub unsafe extern "C" fn cimhare_edit_delete(
         let (e, objects) = unsafe { (get(edit)?, slice(objects, count)?) };
         let objects = e.with(|ds| object_ids(ds, objects))?;
         e.push(vec![Change::Delete { objects, cascade }])
-    })
-}
-/// What deleting objects would do, without changing anything: the objects that would be deleted (those
-/// given, then the cascade), and the objects that refuse it (none with `cascade`).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cimhare_deletion(
-    dataset: *const cimhare_dataset,
-    objects: *const u32,
-    count: usize,
-    cascade: bool,
-    deleted: *mut cimhare_ids,
-    refusing: *mut cimhare_ids,
-) -> cimhare_status {
-    call(|keep| {
-        // SAFETY: the caller follows the rules at the top of the header
-        let (d, objects) = unsafe { (get(dataset)?, slice(objects, count)?) };
-        // SAFETY: as above
-        let (deleted, refusing) = unsafe { (result(deleted)?, result(refusing)?) };
-        let mode = match cascade {
-            true => DeleteMode::Cascade,
-            false => DeleteMode::Refuse,
-        };
-        let plan = d.with(|ds| Ok(ds.deletion(&object_ids(ds, objects)?, mode)))?;
-        let index = |o: &ObjectId| o.index() as u32;
-        let mut by: Vec<_> = plan.needed_by.iter().map(|l| index(&l.object)).collect();
-        by.dedup();
-        deleted.write(keep.ids(plan.objects.iter().map(index).collect()));
-        refusing.write(keep.ids(by));
-        Ok(())
-    })
-}
-/// Adds an empty file at once, for example an SSH file, with a header that names its profiles (by
-/// keyword, such as `SSH`) and the models it depends on, which do not have to be loaded. `scenario_time`
-/// can be empty. Gives the id of the instance.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cimhare_new_file(
-    dataset: *mut cimhare_dataset,
-    name: cimhare_str,
-    profiles: *const cimhare_str,
-    profile_count: usize,
-    depends_on: *const cimhare_str,
-    depends_on_count: usize,
-    scenario_time: cimhare_str,
-    out: *mut u32,
-) -> cimhare_status {
-    call(|_| {
-        // SAFETY: the caller follows the rules at the top of the header
-        let (d, name, keywords, depends_on, time, out) = unsafe {
-            (
-                get(dataset)?,
-                text(name)?,
-                texts(profiles, profile_count)?,
-                texts(depends_on, depends_on_count)?,
-                optional_text(scenario_time)?,
-                result(out)?,
-            )
-        };
-        let ids = d.with(|ds| {
-            let mut ids = vec![];
-            for k in &keywords {
-                let found: Vec<_> = ds
-                    .profile_set()
-                    .profiles_by_keyword(k)
-                    .map(|p| p.id())
-                    .collect();
-                if found.is_empty() {
-                    return Err(argument("no profile has this keyword"));
-                }
-                ids.extend(found);
-            }
-            Ok(ids)
-        })?;
-        let model = io::NewModel {
-            name: name.into(),
-            profiles: ids,
-            scenario_time: time.filter(|t| !t.is_empty()).map(str::to_owned),
-            dependent_on: depends_on.iter().map(|s| (*s).to_owned()).collect(),
-            ..io::NewModel::default()
-        };
-        out.write(d.model.add_model(&model)?.index() as u32);
-        Ok(())
     })
 }
 /// Applies all changes, or none if it fails, and frees the edit in both cases.

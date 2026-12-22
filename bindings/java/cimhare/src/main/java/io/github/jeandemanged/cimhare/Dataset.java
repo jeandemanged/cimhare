@@ -5,6 +5,7 @@ package io.github.jeandemanged.cimhare;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandles;
+import java.lang.ref.WeakReference;
 import java.lang.invoke.MethodType;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -12,6 +13,7 @@ import java.util.function.Function;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -32,17 +34,26 @@ public class Dataset implements AutoCloseable {
         volatile GeneratedCode.Binding binding, typer;
         /** Names of files by id, kept for the changes that name a removed one. */
         final Map<Integer, String> names = new ConcurrentHashMap<>();
+        /** The open edit of each thread, which its changes join. */
+        final Map<Thread, Edit> edits = new ConcurrentHashMap<>();
+        /** Checkpoints not closed, by number. */
+        final Map<Long, WeakReference<Checkpoint>> checkpoints = new ConcurrentHashMap<>();
 
-        Shared(MemorySegment pointer, ProfileSet from) {
+        Shared(MemorySegment pointer, List<ProfileSet> from) {
             this.handle = Handle.of(this, pointer, Native.dataset_free);
             try (var arena = Arena.ofConfined()) {
                 var out = arena.allocate(ADDRESS);
                 Native.invoke(Native.dataset_profiles, pointer, out);
-                this.profiles = new ProfileSet(out.get(ADDRESS, 0), from);
+                var own = out.get(ADDRESS, 0);
+                var same = arena.allocate(JAVA_BOOLEAN);
+                this.profiles = new ProfileSet(own, from.stream().filter(p -> {
+                    Native.invoke(Native.profiles_same, own, p.pointer(), same);
+                    return same.get(JAVA_BOOLEAN, 0);
+                }).findFirst().orElseThrow());
             }
         }
     }
-    private Dataset(MemorySegment pointer, ProfileSet from) {
+    private Dataset(MemorySegment pointer, List<ProfileSet> from) {
         this.shared = new Shared(pointer, from);
     }
     /**
@@ -60,19 +71,30 @@ public class Dataset implements AutoCloseable {
     }
     /** Reads files, zips and directories. */
     public static Dataset read(ProfileSet profiles, ReadOptions options, Path... paths) {
+        return read(List.of(profiles), options, Input.of(paths));
+    }
+    /**
+     * Reads files, also from memory, into one dataset. With several profile sets, the headers of the files decide which
+     * one is used: see {@link #profiles()}.
+     */
+    public static Dataset read(List<ProfileSet> profiles, ReadOptions options, List<Input> inputs) {
         try (var arena = Arena.ofConfined()) {
-            var sets = arena.allocate(ADDRESS);
-            sets.set(ADDRESS, 0, profiles.pointer());
+            var sets = arena.allocate(ADDRESS, Math.max(profiles.size(), 1));
+            for (int i = 0; i < profiles.size(); i++) sets.setAtIndex(ADDRESS, i, profiles.get(i).pointer());
             var out = arena.allocate(ADDRESS);
-            Native.invoke(Native.read, sets, 1L, Native.strs(arena, paths), (long) paths.length, options.segment(arena),
-                    out);
+            Native.invoke(Native.read, sets, (long) profiles.size(), Input.segment(arena, inputs), (long) inputs.size(),
+                    options.segment(arena), out);
             return new Dataset(out.get(ADDRESS, 0), profiles);
         }
     }
     /** Reads more files into the dataset. */
     public void add(ReadOptions options, Path... paths) {
+        add(options, Input.of(paths));
+    }
+    /** Reads more files into the dataset, also from memory. */
+    public void add(ReadOptions options, List<Input> inputs) {
         try (var arena = Arena.ofConfined()) {
-            Native.invoke(Native.dataset_add, pointer(), Native.strs(arena, paths), (long) paths.length,
+            Native.invoke(Native.dataset_add, pointer(), Input.segment(arena, inputs), (long) inputs.size(),
                     options.segment(arena));
         }
     }
@@ -166,16 +188,54 @@ public class Dataset implements AutoCloseable {
     /** The object with this id, typed if a generated package is in use. */
     CimObject object(int id) {
         var plain = new CimObject(this, id);
+        return shared.typer == null ? plain : object(id, plain.classId());
+    }
+    /** The same, of a class that the dataset may not know yet. */
+    CimObject object(int id, int classId) {
+        var plain = new CimObject(this, id);
         var typer = shared.typer;
-        return typer == null ? plain : typer.type(plain);
+        return typer == null ? plain : typer.type(plain, classId);
     }
 
-    /** A group of changes, committed together by {@link Edit#commit}; rolled back if closed before. */
+    /** A group of changes without a message: see {@link #edit(String)}. */
     public Edit edit() {
         return edit(null);
     }
-    /** A group of changes with a commit message. */
+    /**
+     * A group of changes, committed together by {@link Edit#commit}, or dropped if closed before. Until then every
+     * change that this thread makes to the dataset is part of it, also through setters:
+     *
+     * <pre>{@code try (var e = ds.edit("New impedance")) { line.setR(0.1); line.setX(0.2); e.commit(); }}</pre>
+     *
+     * Reads give the old values until the commit. A thread can have one open edit per dataset.
+     *
+     * @param message the commit message; null for none
+     * @throws IllegalStateException if this thread has one open already
+     */
     public Edit edit(String message) {
+        if (openEdit() != null) throw new IllegalStateException("cimhare: this thread has an open edit of the dataset");
+        var e = newEdit(message);
+        shared.edits.put(Thread.currentThread(), e);
+        return e;
+    }
+    /** The open edit of this thread; null if none. */
+    Edit openEdit() {
+        return shared.edits.get(Thread.currentThread());
+    }
+    void closed(Edit e) {
+        shared.edits.values().remove(e);
+    }
+    /** Makes a change in the open edit of this thread, or as a commit of its own. */
+    <R> R change(Function<Edit, R> change) {
+        var open = openEdit();
+        if (open != null) return change.apply(open);
+        try (var e = newEdit(null)) {
+            var r = change.apply(e);
+            e.commit();
+            return r;
+        }
+    }
+    private Edit newEdit(String message) {
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(ADDRESS);
             Native.invoke(Native.edit_new, pointer(), out);
@@ -184,34 +244,109 @@ public class Dataset implements AutoCloseable {
             return e;
         }
     }
+    /** Creates an object with a new {@code urn:uuid:} identifier: see {@link #create(String, String, Instance)}. */
+    public CimObject create(String className) {
+        return create(className, null, null);
+    }
+    /**
+     * Creates an object, in the open edit of this thread or as a commit of its own. Missing mandatory properties are not
+     * checked.
+     *
+     * @param className local name or IRI of the class
+     * @param iri its identifier; null for a new {@code urn:uuid:}
+     * @param file the file that defines it; null for the one whose profile defines the class
+     */
+    public CimObject create(String className, String iri, Instance file) {
+        return change(e -> e.create(className, iri, file));
+    }
+    /** Creates an object with a new identifier and these values and links, by name of the property. */
+    public CimObject create(String className, Map<String, ?> values) {
+        return create(className, null, null, values);
+    }
+    /** Creates an object with values and links, as one commit. {@code iri} and {@code file} may be null. */
+    public CimObject create(String className, String iri, Instance file, Map<String, ?> values) {
+        return change(e -> e.create(className, iri, file, values));
+    }
+    /** For generated code: creates an object, and gives it its mRID if {@code mrid}, the IRI of the property, is not null. */
+    protected final <T extends CimObject> T create(String className, String iri, Instance file, String mrid, Class<T> type,
+            Function<CimObject, T> make) {
+        return change(e -> {
+            var o = e.create(className, iri, file);
+            if (mrid != null) e.set(o, mrid, o.mrid());
+            return CimObjects.as(o, type, make);
+        });
+    }
+    /** Deletes objects, in the open edit of this thread or as a commit of its own. Refused if anything needs them. */
+    public void delete(CimObject... objects) {
+        delete(List.of(objects), false);
+    }
+    /** Deletes objects; with {@code cascade}, also what needs them. Refused otherwise if anything needs them. */
+    public void delete(List<? extends CimObject> objects, boolean cascade) {
+        change(e -> e.delete(objects, cascade));
+    }
     /** What deleting would delete, and what refuses, without changing anything. */
     public Deletion deletion(List<? extends CimObject> objects, boolean cascade) {
         try (var arena = Arena.ofConfined()) {
-            var ids = Native.ints(arena, CimObjects.idsOf(objects));
-            var deleted = arena.allocate(Native.IDS);
-            var refusing = arena.allocate(Native.IDS);
-            Native.invoke(Native.deletion, pointer(), ids, (long) objects.size(), cascade, deleted, refusing);
-            // the second array is valid with the first: both come from the same call
-            int[] d = Native.ids(deleted), r = Native.ids(refusing);
-            return new Deletion(CimObjects.of(this, d), CimObjects.of(this, r));
+            var out = arena.allocate(Native.DELETION, 8);
+            Native.invoke(Native.deletion, pointer(), Native.ints(arena, CimObjects.idsOf(objects)), (long) objects.size(),
+                    cascade, out);
+            // copy everything before the next call frees it
+            int[] deleted = Native.idsAt(out, 0);
+            var unlinked = Native.structsAt(out, 16, Native.LINK, m -> m.toArray(JAVA_INT));
+            var neededBy = Native.structsAt(out, 32, Native.LINK, m -> m.toArray(JAVA_INT));
+            return new Deletion(CimObjects.of(this, deleted), links(unlinked), links(neededBy));
         }
     }
+    List<Link> links(List<int[]> all) {
+        return all.stream().map(l -> new Link(object(l[0]), profiles().property(l[1]), object(l[2]))).toList();
+    }
+    /** Adds an empty file with a header: see {@link #newFile(NewFile)}. Takes keywords of profiles, such as {@code SSH}. */
+    public Instance newFile(String... profiles) {
+        return newFile(NewFile.of(profiles));
+    }
     /**
-     * A new empty file with its header, such as an SSH file for objects another file defines.
+     * Adds an empty file with a header, such as an SSH file for objects another file defines. It is added at once, also
+     * in an edit.
      *
-     * @param name its name
-     * @param profiles keywords of its profiles, such as {@code SSH}
-     * @param dependsOn ids of the models it needs; can be empty
-     * @param scenarioTime the time it is for, as text; null for none
+     * <pre>{@code
+     * var ssh = ds.newFile(NewFile.of("SSH").withDependentOn(eq.header().id()));
+     * ssh.describe("_8fdc…", "EnergyConsumer").set("p", 10.0);
+     * }</pre>
      */
-    public Instance newFile(String name, List<String> profiles, List<String> dependsOn, String scenarioTime) {
+    public Instance newFile(NewFile file) {
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(JAVA_INT);
-            Native.invoke(Native.new_file, pointer(), Native.str(arena, name),
-                    Native.strs(arena, profiles.toArray(String[]::new)), (long) profiles.size(),
-                    Native.strs(arena, dependsOn.toArray(String[]::new)), (long) dependsOn.size(),
-                    Native.str(arena, scenarioTime), out);
+            Native.invoke(Native.new_file, pointer(), file.segment(arena), out);
             return instance(out.get(JAVA_INT, 0));
+        }
+    }
+
+    /** Values on which files disagree. Goes through the whole dataset. */
+    public List<Conflict> conflicts() {
+        record Raw(int object, int property, int[] files) {}
+        List<Raw> all;
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(16, 8);
+            Native.invoke(Native.conflicts, pointer(), out, out.asSlice(8, 8));
+            all = Native.structsAt(out, 0, Native.CONFLICT,
+                    c -> new Raw(c.get(JAVA_INT, 0), c.get(JAVA_INT, 4), Native.idsAt(c, 8)));
+        }
+        return all.stream().map(c -> new Conflict(object(c.object()), profiles().property(c.property()),
+                Arrays.stream(c.files()).mapToObj(this::instance).toList())).toList();
+    }
+    /** Objects that are referred to, but that no file describes. */
+    public CimObjects<CimObject> unresolved() {
+        return list(Native.unresolved);
+    }
+    /** Objects that files add to, but that none defines, for example because the EQ is not loaded. */
+    public CimObjects<CimObject> undefined() {
+        return list(Native.undefined);
+    }
+    private CimObjects<CimObject> list(java.lang.invoke.MethodHandle h) {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(Native.IDS);
+            Native.invoke(h, pointer(), out);
+            return CimObjects.of(this, Native.ids(out));
         }
     }
 
@@ -227,21 +362,22 @@ public class Dataset implements AutoCloseable {
             int status = Native.call(Native.write_files, pointer(), Native.str(arena, path.toString()),
                     options.segment(arena, this), report);
             // copy everything before the next call frees it
-            int[] staleIds = status == Native.OK ? Native.idsAt(report, 24) : new int[0];
-            int files = (int) report.get(JAVA_LONG, 0);
-            var rows = new ArrayList<int[]>();
-            long n = report.get(JAVA_LONG, 16);
-            if (n > 0) {
-                var m = report.get(ADDRESS, 8).reinterpret(n * Native.MISSING);
-                for (long i = 0; i < n; i++)
-                    rows.add(m.asSlice(i * Native.MISSING, Native.MISSING).toArray(JAVA_INT));
-            }
-            String error = status == Native.FORMAT && n > 0 ? Native.lastError() : null;
+            record File(int file, String name, String id, String supersedes, boolean isNew) {}
+            var rows = Native.structsAt(report, 8, Native.MISSING, m -> m.toArray(JAVA_INT));
+            boolean ok = status == Native.OK;
+            String error = status == Native.FORMAT && !rows.isEmpty() ? Native.lastError() : null;
             if (error == null) Native.check(status);
+            int[] staleIds = ok ? Native.idsAt(report, 24) : new int[0];
+            var files = Native.structs(report.get(ADDRESS, 40), report.get(JAVA_LONG, 0), Native.WRITTEN,
+                    f -> new File(f.get(JAVA_INT, 0), Native.textAt(f, 8), Native.textAt(f, 24), Native.textAt(f, 40),
+                            f.get(JAVA_BOOLEAN, 56)));
+            var notLoaded = Native.textsAt(report, 48);
             var missing = rows.stream().map(r -> new WriteReport.Missing(instance(r[0]), object(r[1]),
                     profiles().property(r[2]), object(r[3]))).toList();
             if (error != null) throw new WriteException(error, missing);
-            return new WriteReport(files, missing, Arrays.stream(staleIds).mapToObj(this::instance).toList());
+            return new WriteReport(files.stream().map(f -> new WriteReport.Written(instance(f.file()), f.name(), f.id(),
+                    f.supersedes(), f.isNew())).toList(), missing, notLoaded,
+                    Arrays.stream(staleIds).mapToObj(this::instance).toList());
         }
     }
     /**
@@ -272,8 +408,32 @@ public class Dataset implements AutoCloseable {
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(ADDRESS);
             Native.invoke(Native.checkpoint_new, pointer(), Native.str(arena, label), out);
-            return new Checkpoint(this, out.get(ADDRESS, 0), label);
+            var made = new Checkpoint(this, out.get(ADDRESS, 0), label);
+            shared.checkpoints.values().removeIf(c -> c.get() == null);
+            shared.checkpoints.put(made.number, new WeakReference<>(made));
+            return made;
         }
+    }
+    void released(Checkpoint c) {
+        shared.checkpoints.remove(c.number);
+    }
+    record Held(long number, boolean isValid) {}
+    /** Those the C library holds, oldest first. */
+    List<Held> held() {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(16, 8);
+            Native.invoke(Native.checkpoints, pointer(), out, out.asSlice(8, 8));
+            return Native.structsAt(out, 0, Native.CHECKPOINT_INFO, c -> new Held(c.get(JAVA_LONG, 0), c.get(JAVA_BOOLEAN, 24)));
+        }
+    }
+    /** The checkpoints that are not closed, oldest first. */
+    public List<Checkpoint> checkpoints() {
+        return held().stream().map(h -> shared.checkpoints.get(h.number())).filter(Objects::nonNull)
+                .map(WeakReference::get).filter(Objects::nonNull).toList();
+    }
+    /** The oldest checkpoint that can be used; null if none. */
+    private Checkpoint oldest() {
+        return checkpoints().stream().filter(Checkpoint::isValid).findFirst().orElse(null);
     }
     /** Takes back the last commit; false if there is none to take back. */
     public boolean undo() {
@@ -298,8 +458,18 @@ public class Dataset implements AutoCloseable {
     public List<Commit> history(Checkpoint checkpoint) {
         return checkpoint.history();
     }
+    /** Commits since the oldest valid checkpoint, oldest first; empty if none is held. */
+    public List<Commit> history() {
+        var c = oldest();
+        return c == null ? List.of() : c.history();
+    }
+    /** Net changes since the oldest valid checkpoint; empty if none is held. */
+    public Changes changes() {
+        var c = oldest();
+        return c == null ? Changes.none(this) : c.changes();
+    }
     /** Net changes since the checkpoint. */
-    public List<Change> changes(Checkpoint checkpoint) {
+    public Changes changes(Checkpoint checkpoint) {
         return checkpoint.changes();
     }
 
@@ -343,8 +513,8 @@ public class Dataset implements AutoCloseable {
             var e = event.reinterpret(Native.EVENT);
             var kind = Event.Kind.values()[e.get(JAVA_INT, 0)];
             long number = e.get(JAVA_LONG, 8);
-            String message = Native.textAt(e, 16); // before Change.list makes calls
-            var changes = Change.list(target.dataset(), e.get(ADDRESS, 32), e.get(JAVA_LONG, 40));
+            String message = Native.textAt(e, 16); // before Changes.read makes calls
+            var changes = Changes.read(target.dataset(), e.get(ADDRESS, 32), e.get(JAVA_LONG, 40));
             target.listener().accept(new Event(kind, number, message, changes));
         } catch (Throwable t) {
             // nothing may cross back into C

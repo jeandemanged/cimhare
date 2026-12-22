@@ -246,6 +246,12 @@ pub struct Commit {
 /// A position in the journal of one dataset. Copy it freely; [`Dataset::release`] ends it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Checkpoint(u64);
+impl Checkpoint {
+    /// Its number, which no other checkpoint of the dataset has.
+    pub fn number(self) -> u64 {
+        self.0
+    }
+}
 
 /// One step of [`Dataset::undo_to`]: a commit undone or redone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

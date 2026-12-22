@@ -146,6 +146,18 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
             w,
             "    def {s}(self, iri: str) -> {n} | None:\n        \"\"\"The {n} with this IRI; None if there is none, or it is of another class.\"\"\"\n        o = self.get(iri)\n        return o if isinstance(o, {n}) else None\n"
         );
+        if let Some(create) = &c.create {
+            let mrid = c.mrid.as_deref().map_or("None".to_owned(), quote);
+            let with_mrid = if c.mrid.is_some() {
+                ", with its mRID"
+            } else {
+                ""
+            };
+            let _ = writeln!(
+                w,
+                "    def {create}(self, iri: str | None = None, instance: cimhare.Instance | None = None) -> {n}:\n        \"\"\"Creates a new {n}{with_mrid}. By default it gets a new `urn:uuid:`, and goes to the file whose\n        profile defines it.\"\"\"\n        return {n}(self._create({n}.IRI, iri, instance, {mrid}))\n"
+            );
+        }
     }
     files.push((format!("{dir}/dataset.py"), s));
 
@@ -303,11 +315,11 @@ fn class_module(w: &mut String, model: &Model, c: &crate::model::Class) {
         );
         let _ = writeln!(
             w,
-            "\n    def set_{n}(self, value: {ty}) -> None:\n        \"\"\"Sets `{n}`: one commit.\"\"\"\n        self[{iri}] = {set}"
+            "\n    def set_{n}(self, value: {ty}) -> None:\n        \"\"\"Sets `{n}`.\"\"\"\n        self[{iri}] = {set}"
         );
         let _ = writeln!(
             w,
-            "\n    def unset_{n}(self) -> None:\n        \"\"\"Removes `{n}`: one commit.\"\"\"\n        del self[{iri}]"
+            "\n    def unset_{n}(self) -> None:\n        \"\"\"Removes `{n}`.\"\"\"\n        del self[{iri}]"
         );
     }
     for e in &c.ends {
@@ -333,7 +345,7 @@ fn class_module(w: &mut String, model: &Model, c: &crate::model::Class) {
             );
             let _ = writeln!(
                 w,
-                "\n    def set_{n}(self, value: Sequence[{target}]) -> None:\n        \"\"\"Replaces the targets of `{n}`: one commit.\"\"\"\n        self[{iri}] = list(value)"
+                "\n    def set_{n}(self, value: Sequence[{target}]) -> None:\n        \"\"\"Replaces the targets of `{n}`.\"\"\"\n        self[{iri}] = list(value)"
             );
         } else {
             let _ = writeln!(w, "\n    @property\n    def {n}(self) -> {target} | None:");
@@ -349,12 +361,12 @@ fn class_module(w: &mut String, model: &Model, c: &crate::model::Class) {
             );
             let _ = writeln!(
                 w,
-                "\n    def set_{n}(self, value: {target} | None) -> None:\n        \"\"\"Links `{n}`; None removes: one commit.\"\"\"\n        self[{iri}] = value"
+                "\n    def set_{n}(self, value: {target} | None) -> None:\n        \"\"\"Links `{n}`; None removes.\"\"\"\n        self[{iri}] = value"
             );
         }
         let _ = writeln!(
             w,
-            "\n    def unset_{n}(self) -> None:\n        \"\"\"Removes the links of `{n}`: one commit.\"\"\"\n        del self[{iri}]"
+            "\n    def unset_{n}(self) -> None:\n        \"\"\"Removes the links of `{n}`.\"\"\"\n        del self[{iri}]"
         );
     }
 }

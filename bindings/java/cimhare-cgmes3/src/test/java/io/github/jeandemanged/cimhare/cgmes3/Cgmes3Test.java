@@ -114,7 +114,7 @@ class Cgmes3Test {
 
             // the binary format, by option or by extension, reads back typed
             var report = typed.write(dir.resolve("whole.bin"), WriteOptions.defaults().withFormat(WriteOptions.Format.BINARY));
-            assertEquals(0, report.fileCount());
+            assertTrue(report.files().isEmpty());
             Files.copy(dir.resolve("whole.bin"), dir.resolve("whole.chb"));
             typed.write(dir.resolve("again.chb"));
             assertArrayEquals(Files.readAllBytes(dir.resolve("whole.chb")), Files.readAllBytes(dir.resolve("again.chb")));
@@ -127,6 +127,70 @@ class Cgmes3Test {
             var arrows = typed.toArrow(dir.resolve("arrow"));
             assertTrue(arrows.contains(dir.resolve("arrow").resolve("ACLineSegment.arrow")), arrows.toString());
             assertThrows(java.io.UncheckedIOException.class, () -> typed.toArrow(dir.resolve("arrow"))); // never overwrites
+        }
+    }
+
+    @Test
+    void typedEditing() throws Exception {
+        try (var ds = Cgmes3Dataset.read(BE); var cp = ds.checkpoint("loaded")) {
+            int before = ds.acLineSegments().size();
+            var old = ds.acLineSegments().get(0);
+            double r = old.r();
+            ACLineSegment line;
+            Terminal one, two;
+            try (var e = ds.edit("Add line L9")) {
+                line = ds.createACLineSegment();
+                line.setName("L9");
+                line.setR(0.12);
+                one = ds.createTerminal("_t9");
+                one.setConductingEquipment(line); // from one end
+                two = ds.createTerminal();
+                line.addTerminals(two);           // and from the other
+                old.setR(r + 1);
+                assertEquals(r, old.r());         // the old value until the commit
+                assertThrows(IllegalStateException.class, () -> ds.edit());
+                // another thread is not in this edit
+                var other = new Thread(() -> old.setX(9.0));
+                other.start();
+                other.join();
+                assertEquals(9.0, old.x());
+                e.commit();
+            }
+            assertEquals(2, ds.history(cp).size()); // the other thread's, and the edit
+            assertEquals(before + 1, ds.acLineSegments().size());
+            assertEquals("L9", line.name());
+            assertEquals(0.12, line.r());
+            assertEquals(r + 1, old.r());
+            assertEquals(line.mrid(), line.mRID());
+            assertEquals("t9", one.mRID());
+            assertEquals(java.util.Set.of(one, two), java.util.Set.copyOf(line.terminals()));
+            assertEquals(line, one.conductingEquipment());
+            assertEquals(line, two.conductingEquipment());
+
+            // a terminal has one equipment: it leaves the old one, from either end
+            old.addTerminals(two);
+            assertEquals(java.util.List.of(one), java.util.List.copyOf(line.terminals()));
+            two.setConductingEquipment(line);
+            assertFalse(old.terminals().contains(two));
+            // it needs one, so it cannot just leave; its node is optional
+            assertThrows(io.github.jeandemanged.cimhare.EditException.class, () -> line.removeTerminals(two));
+            var node = ds.connectivityNodes().get(0);
+            node.addTerminals(one, two);
+            assertEquals(node, two.connectivityNode());
+            node.removeTerminals(one, two);
+            assertFalse(two.hasConnectivityNode() || node.terminals().contains(one));
+
+            // closed without commit: nothing stays, and the thread can edit again
+            try (var _ = ds.edit()) {
+                line.setR(5.0);
+                ds.createACLineSegment();
+            }
+            assertEquals(0.12, line.r());
+            assertEquals(before + 1, ds.acLineSegments().size());
+            line.setR(0.2); // of its own
+            assertEquals(0.2, line.r());
+            ds.delete(java.util.List.of(line), true);
+            assertEquals(before, ds.acLineSegments().size());
         }
     }
 

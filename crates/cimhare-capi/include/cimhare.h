@@ -143,6 +143,10 @@ typedef enum cimhare_change_kind {
    * A file was removed.
    */
   CIMHARE_CHANGE_KIND_REMOVE_FILE = 6,
+  /**
+   * Fields of the header of a file; `object` and `property` are `UINT32_MAX`.
+   */
+  CIMHARE_CHANGE_KIND_HEADER = 7,
 } cimhare_change_kind;
 
 /**
@@ -161,6 +165,10 @@ typedef enum cimhare_event_kind {
    * An undone commit was made again.
    */
   CIMHARE_EVENT_KIND_REDO = 2,
+  /**
+   * Files were added with `record`, as one commit.
+   */
+  CIMHARE_EVENT_KIND_LOAD = 3,
 } cimhare_event_kind;
 
 /**
@@ -357,20 +365,6 @@ typedef struct cimhare_str {
 } cimhare_str;
 
 /**
- * Several numbers, such as object ids.
- */
-typedef struct cimhare_ids {
-  /**
-   * NULL if `len` is 0.
-   */
-  const uint32_t *ptr;
-  /**
-   * Number of ids.
-   */
-  size_t len;
-} cimhare_ids;
-
-/**
  * Several texts.
  */
 typedef struct cimhare_strs {
@@ -383,6 +377,34 @@ typedef struct cimhare_strs {
    */
   size_t len;
 } cimhare_strs;
+
+/**
+ * What a profile set is.
+ */
+typedef struct cimhare_profiles_info {
+  /**
+   * Name given to `cimhare_profiles_load`, or the first path.
+   */
+  struct cimhare_str name;
+  /**
+   * Quirks of the RDFS files that were repaired. Empty for a handle from `cimhare_dataset_profiles`.
+   */
+  struct cimhare_strs diagnostics;
+} cimhare_profiles_info;
+
+/**
+ * Several numbers, such as object ids.
+ */
+typedef struct cimhare_ids {
+  /**
+   * NULL if `len` is 0.
+   */
+  const uint32_t *ptr;
+  /**
+   * Number of ids.
+   */
+  size_t len;
+} cimhare_ids;
 
 /**
  * A class.
@@ -501,6 +523,38 @@ typedef struct cimhare_property_info {
 } cimhare_property_info;
 
 /**
+ * Something to read: a file, a zip or a directory, or the content of a file.
+ */
+typedef struct cimhare_input {
+  /**
+   * The path. With `data`, a name for messages, whose extension, if any, helps to find the format.
+   */
+  struct cimhare_str name;
+  /**
+   * Content of a model file or a zip, which is copied; NULL to read the path.
+   */
+  const uint8_t *data;
+  /**
+   * Number of bytes of `data`.
+   */
+  size_t size;
+} cimhare_input;
+
+/**
+ * A namespace that files use by mistake.
+ */
+typedef struct cimhare_alias {
+  /**
+   * As in the files.
+   */
+  struct cimhare_str wrong;
+  /**
+   * What it should be.
+   */
+  struct cimhare_str right;
+} cimhare_alias;
+
+/**
  * Options of `cimhare_read`. Fill with zeros for the defaults.
  */
 typedef struct cimhare_read_options {
@@ -517,6 +571,14 @@ typedef struct cimhare_read_options {
    * checkpoint is held.
    */
   bool record;
+  /**
+   * Wrong namespaces, with the right ones to read instead.
+   */
+  const struct cimhare_alias *namespace_aliases;
+  /**
+   * Number of `namespace_aliases`.
+   */
+  size_t namespace_alias_count;
 } cimhare_read_options;
 
 /**
@@ -606,6 +668,32 @@ typedef struct cimhare_missing {
 } cimhare_missing;
 
 /**
+ * One file that a write made.
+ */
+typedef struct cimhare_written {
+  /**
+   * The file of the dataset.
+   */
+  uint32_t instance;
+  /**
+   * Name of the file written, in the directory or zip.
+   */
+  struct cimhare_str name;
+  /**
+   * Model id written; `ptr` is NULL without a header.
+   */
+  struct cimhare_str id;
+  /**
+   * The model id it replaces, if it got a new header; otherwise `ptr` is NULL.
+   */
+  struct cimhare_str supersedes;
+  /**
+   * Whether it got a new header.
+   */
+  bool new_header;
+} cimhare_written;
+
+/**
  * What a write did. Valid until the next call on this thread.
  */
 typedef struct cimhare_write_report {
@@ -625,6 +713,15 @@ typedef struct cimhare_write_report {
    * Files not written that name a model by an id it no longer has.
    */
   struct cimhare_ids stale;
+  /**
+   * The files written, in the order of the instances.
+   */
+  const struct cimhare_written *files;
+  /**
+   * Model ids that files written depend on but no loaded file has. References that could be in them
+   * are not reported.
+   */
+  struct cimhare_strs not_loaded;
 } cimhare_write_report;
 
 /**
@@ -668,6 +765,10 @@ typedef struct cimhare_value {
    */
   uint32_t object;
   /**
+   * For `COMPOUND`: its class; `UINT32_MAX` if unknown.
+   */
+  uint32_t class_id;
+  /**
    * For `FLOAT`.
    */
   double number;
@@ -683,6 +784,18 @@ typedef struct cimhare_value {
    * Language of a text; `ptr` is NULL if it has none.
    */
   struct cimhare_str language;
+  /**
+   * For `COMPOUND`: names of its parts, short, or the IRI if the profiles do not declare one.
+   */
+  const struct cimhare_str *part_names;
+  /**
+   * Values of the parts, in the order of `part_names`.
+   */
+  const struct cimhare_value *part_values;
+  /**
+   * Number of parts.
+   */
+  size_t part_count;
 } cimhare_value;
 
 /**
@@ -733,6 +846,252 @@ typedef struct cimhare_column {
 } cimhare_column;
 
 /**
+ * A file, with its model header. Text of the header is as in the file.
+ */
+typedef struct cimhare_instance_info {
+  /**
+   * The path of the file.
+   */
+  struct cimhare_str name;
+  /**
+   * Its profiles, from the header, or chosen by its content.
+   */
+  struct cimhare_ids profiles;
+  /**
+   * Model id, such as `urn:uuid:…`. `ptr` is NULL if the file has no header, and all below is empty.
+   */
+  struct cimhare_str id;
+  /**
+   * When the model was made. `ptr` is NULL if the header does not say; the same below.
+   */
+  struct cimhare_str created;
+  /**
+   * The time the model is for.
+   */
+  struct cimhare_str scenario_time;
+  /**
+   * Version of the model.
+   */
+  struct cimhare_str version;
+  /**
+   * Description of the model.
+   */
+  struct cimhare_str description;
+  /**
+   * IRI of the modelling authority.
+   */
+  struct cimhare_str modeling_authority_set;
+  /**
+   * URIs of the profiles, as the header has them.
+   */
+  struct cimhare_strs profile_uris;
+  /**
+   * Ids of the models it needs.
+   */
+  struct cimhare_strs dependent_on;
+  /**
+   * Ids of the models it replaces.
+   */
+  struct cimhare_strs supersedes;
+} cimhare_instance_info;
+
+/**
+ * One thing that files say about an object.
+ */
+typedef struct cimhare_part {
+  /**
+   * Short name; the IRI if it would be ambiguous, or if the profiles do not declare the property.
+   */
+  struct cimhare_str name;
+  /**
+   * `UINT32_MAX` if the profiles do not declare it.
+   */
+  uint32_t property;
+  /**
+   * The value, or for an association the target (type `OBJECT`).
+   */
+  struct cimhare_value value;
+} cimhare_part;
+
+/**
+ * A property for which files give different values.
+ */
+typedef struct cimhare_conflict {
+  /**
+   * The object the files disagree on.
+   */
+  uint32_t object;
+  /**
+   * The property.
+   */
+  uint32_t property;
+  /**
+   * The files that have a value, the one that counts first.
+   */
+  struct cimhare_ids instances;
+} cimhare_conflict;
+
+/**
+ * A reference from an object to another.
+ */
+typedef struct cimhare_link {
+  /**
+   * The object that refers.
+   */
+  uint32_t object;
+  /**
+   * The property.
+   */
+  uint32_t property;
+  /**
+   * The object referred to.
+   */
+  uint32_t target;
+} cimhare_link;
+
+/**
+ * What a deletion would do. Valid until the next call on this thread.
+ */
+typedef struct cimhare_deletion_plan {
+  /**
+   * The objects that would be deleted: those given, then the cascade.
+   */
+  struct cimhare_ids objects;
+  /**
+   * Optional references to them, which would be removed.
+   */
+  const struct cimhare_link *unlinked;
+  /**
+   * Number of `unlinked`.
+   */
+  size_t unlinked_count;
+  /**
+   * Mandatory references to them from objects that stay. If there are any, the deletion is refused.
+   * None with `cascade`.
+   */
+  const struct cimhare_link *needed_by;
+  /**
+   * Number of `needed_by`.
+   */
+  size_t needed_by_count;
+} cimhare_deletion_plan;
+
+/**
+ * A new file and its header. Zero what you do not set.
+ */
+typedef struct cimhare_new_file_options {
+  /**
+   * File name when written; if `ptr` is NULL, one is made from the profiles.
+   */
+  struct cimhare_str name;
+  /**
+   * Keywords of its profiles, such as `SSH`.
+   */
+  const struct cimhare_str *profiles;
+  /**
+   * Number of `profiles`.
+   */
+  size_t profile_count;
+  /**
+   * Model id; a new `urn:uuid:` if `ptr` is NULL.
+   */
+  struct cimhare_str id;
+  /**
+   * Ids of the models it needs, which do not have to be loaded.
+   */
+  const struct cimhare_str *dependent_on;
+  /**
+   * Number of `dependent_on`.
+   */
+  size_t dependent_on_count;
+  /**
+   * Ids of the models it replaces.
+   */
+  const struct cimhare_str *supersedes;
+  /**
+   * Number of `supersedes`.
+   */
+  size_t supersedes_count;
+  /**
+   * The time it is for.
+   */
+  struct cimhare_str scenario_time;
+  /**
+   * Version of the model.
+   */
+  struct cimhare_str version;
+  /**
+   * Description of the model.
+   */
+  struct cimhare_str description;
+  /**
+   * IRI of the modelling authority.
+   */
+  struct cimhare_str modeling_authority_set;
+} cimhare_new_file_options;
+
+/**
+ * A checkpoint held.
+ */
+typedef struct cimhare_checkpoint_info {
+  /**
+   * Number of the checkpoint: see `cimhare_checkpoint_number`.
+   */
+  uint64_t number;
+  /**
+   * `ptr` is NULL if there is none.
+   */
+  struct cimhare_str label;
+  /**
+   * False once a change after an undo dropped the commits it needs. Using it is then an error.
+   */
+  bool is_valid;
+} cimhare_checkpoint_info;
+
+/**
+ * One change. A link is given once, on the end that files write.
+ */
+typedef struct cimhare_change {
+  /**
+   * What it does.
+   */
+  enum cimhare_change_kind kind;
+  /**
+   * The object; `UINT32_MAX` for a file.
+   */
+  uint32_t object;
+  /**
+   * Attribute or end; `UINT32_MAX` if none.
+   */
+  uint32_t property;
+  /**
+   * The file.
+   */
+  uint32_t instance;
+  /**
+   * For `CREATE` and `DELETE`: class of the object, which a deleted one no longer has; otherwise, or
+   * if unknown, `UINT32_MAX`.
+   */
+  uint32_t class_id;
+  /**
+   * Before: a value, or the target of a link (type `OBJECT`).
+   */
+  const struct cimhare_value *before;
+  /**
+   * Number of values before: 0 if there was none, more than 1 for an attribute with several.
+   */
+  size_t before_count;
+  /**
+   * After.
+   */
+  const struct cimhare_value *after;
+  /**
+   * Number of values after.
+   */
+  size_t after_count;
+} cimhare_change;
+
+/**
  * One commit.
  */
 typedef struct cimhare_commit {
@@ -757,37 +1116,6 @@ typedef struct cimhare_commit {
    */
   size_t change_count;
 } cimhare_commit;
-
-/**
- * One change. A link is given once, on the end that files write. For an attribute with several values,
- * `before` and `after` have the first.
- */
-typedef struct cimhare_change {
-  /**
-   * What it does.
-   */
-  enum cimhare_change_kind kind;
-  /**
-   * The object; `UINT32_MAX` for a file.
-   */
-  uint32_t object;
-  /**
-   * Attribute or end; `UINT32_MAX` if none.
-   */
-  uint32_t property;
-  /**
-   * The file.
-   */
-  uint32_t instance;
-  /**
-   * Before: a value, or the target of a link (type `OBJECT`).
-   */
-  struct cimhare_value before;
-  /**
-   * After.
-   */
-  struct cimhare_value after;
-} cimhare_change;
 
 /**
  * A commit, undo or redo. Valid during the call of the listener only.
@@ -994,6 +1322,20 @@ enum cimhare_status cimhare_profiles_load(struct cimhare_str name,
                                           struct cimhare_profiles **out);
 
 /**
+ * Describes a profile set.
+ */
+enum cimhare_status cimhare_profiles_describe(const struct cimhare_profiles *profiles,
+                                              struct cimhare_profiles_info *out);
+
+/**
+ * Whether two handles are of the same profile set, so that ids of one are valid for the other. Tells
+ * which one a dataset uses, after a read with several.
+ */
+enum cimhare_status cimhare_profiles_same(const struct cimhare_profiles *a,
+                                          const struct cimhare_profiles *b,
+                                          bool *out);
+
+/**
  * Frees the handle. Datasets that use the profiles stay valid.
  */
 void cimhare_profiles_free(struct cimhare_profiles *profiles);
@@ -1039,8 +1381,8 @@ enum cimhare_status cimhare_property_describe(const struct cimhare_profiles *pro
  */
 enum cimhare_status cimhare_read(const struct cimhare_profiles *const *profiles,
                                  size_t profiles_count,
-                                 const struct cimhare_str *paths,
-                                 size_t path_count,
+                                 const struct cimhare_input *inputs,
+                                 size_t input_count,
                                  const struct cimhare_read_options *options,
                                  struct cimhare_dataset **out);
 
@@ -1048,8 +1390,8 @@ enum cimhare_status cimhare_read(const struct cimhare_profiles *const *profiles,
  * Adds files to a dataset. If it fails, the dataset is unchanged.
  */
 enum cimhare_status cimhare_dataset_add(struct cimhare_dataset *dataset,
-                                        const struct cimhare_str *paths,
-                                        size_t path_count,
+                                        const struct cimhare_input *inputs,
+                                        size_t input_count,
                                         const struct cimhare_read_options *options);
 
 /**
@@ -1269,31 +1611,6 @@ enum cimhare_status cimhare_edit_delete(struct cimhare_edit *edit,
                                         bool cascade);
 
 /**
- * What deleting objects would do, without changing anything: the objects that would be deleted (those
- * given, then the cascade), and the objects that refuse it (none with `cascade`).
- */
-enum cimhare_status cimhare_deletion(const struct cimhare_dataset *dataset,
-                                     const uint32_t *objects,
-                                     size_t count,
-                                     bool cascade,
-                                     struct cimhare_ids *deleted,
-                                     struct cimhare_ids *refusing);
-
-/**
- * Adds an empty file at once, for example an SSH file, with a header that names its profiles (by
- * keyword, such as `SSH`) and the models it depends on, which do not have to be loaded. `scenario_time`
- * can be empty. Gives the id of the instance.
- */
-enum cimhare_status cimhare_new_file(struct cimhare_dataset *dataset,
-                                     struct cimhare_str name,
-                                     const struct cimhare_str *profiles,
-                                     size_t profile_count,
-                                     const struct cimhare_str *depends_on,
-                                     size_t depends_on_count,
-                                     struct cimhare_str scenario_time,
-                                     uint32_t *out);
-
-/**
  * Applies all changes, or none if it fails, and frees the edit in both cases.
  */
 enum cimhare_status cimhare_edit_commit(struct cimhare_edit *edit);
@@ -1302,6 +1619,101 @@ enum cimhare_status cimhare_edit_commit(struct cimhare_edit *edit);
  * Drops the changes. Not needed after `cimhare_edit_commit`.
  */
 void cimhare_edit_free(struct cimhare_edit *edit);
+
+/**
+ * Describes an instance.
+ */
+enum cimhare_status cimhare_instance_describe(const struct cimhare_dataset *dataset,
+                                              uint32_t instance,
+                                              struct cimhare_instance_info *out);
+
+/**
+ * The files that describe an object, in load order.
+ */
+enum cimhare_status cimhare_object_instances(const struct cimhare_dataset *dataset,
+                                             uint32_t object,
+                                             struct cimhare_ids *out);
+
+/**
+ * Every value of an attribute, with the file that gives it: `values[i]` is from `instances.ptr[i]`.
+ */
+enum cimhare_status cimhare_get_all(const struct cimhare_dataset *dataset,
+                                    uint32_t object,
+                                    uint32_t property,
+                                    struct cimhare_ids *instances,
+                                    const struct cimhare_value **values);
+
+/**
+ * Everything the files say about an object: attributes, then associations as written, then what the
+ * profiles do not declare. A property with several values or targets has one entry for each.
+ */
+enum cimhare_status cimhare_object_values(const struct cimhare_dataset *dataset,
+                                          uint32_t object,
+                                          const struct cimhare_part **out,
+                                          size_t *count);
+
+/**
+ * Every object that refers to this one, and the property it uses: `objects.ptr[i]` refers with
+ * `properties.ptr[i]`.
+ */
+enum cimhare_status cimhare_referrers(const struct cimhare_dataset *dataset,
+                                      uint32_t object,
+                                      struct cimhare_ids *properties,
+                                      struct cimhare_ids *objects);
+
+/**
+ * Values on which files disagree. Goes through the whole dataset.
+ */
+enum cimhare_status cimhare_conflicts(const struct cimhare_dataset *dataset,
+                                      const struct cimhare_conflict **out,
+                                      size_t *count);
+
+/**
+ * Objects that are referred to, but that no file describes.
+ */
+enum cimhare_status cimhare_unresolved(const struct cimhare_dataset *dataset,
+                                       struct cimhare_ids *out);
+
+/**
+ * Objects that files add to, but that none defines, for example because the EQ is not loaded.
+ */
+enum cimhare_status cimhare_undefined(const struct cimhare_dataset *dataset,
+                                      struct cimhare_ids *out);
+
+/**
+ * After a deletion was refused with `CIMHARE_STATUS_ERROR_EDIT`: the references that refused it, on
+ * this thread. Empty if the edit was refused for another reason.
+ */
+enum cimhare_status cimhare_refused_by(const struct cimhare_dataset *dataset,
+                                       const struct cimhare_link **out,
+                                       size_t *count);
+
+/**
+ * What deleting objects would do, without changing anything.
+ */
+enum cimhare_status cimhare_deletion(const struct cimhare_dataset *dataset,
+                                     const uint32_t *objects,
+                                     size_t count,
+                                     bool cascade,
+                                     struct cimhare_deletion_plan *out);
+
+/**
+ * Adds an empty file at once, for example an SSH file, with a header. Gives the id of the instance.
+ */
+enum cimhare_status cimhare_new_file(struct cimhare_dataset *dataset,
+                                     const struct cimhare_new_file_options *options,
+                                     uint32_t *out);
+
+/**
+ * Sets an attribute of many objects, found by its name in the class of each. `value_count` is 1, to
+ * give all objects the same value, or `object_count`; the type `NONE` leaves an object as it is.
+ */
+enum cimhare_status cimhare_edit_set_many(struct cimhare_edit *edit,
+                                          const uint32_t *objects,
+                                          size_t object_count,
+                                          struct cimhare_str property,
+                                          const struct cimhare_value *values,
+                                          size_t value_count);
 
 /**
  * Gives the commit a message for the journal.
@@ -1320,6 +1732,26 @@ enum cimhare_status cimhare_checkpoint_new(struct cimhare_dataset *dataset,
  * Releases a checkpoint: the journal keeps only what the oldest remaining one needs.
  */
 void cimhare_checkpoint_free(struct cimhare_checkpoint *checkpoint);
+
+/**
+ * The checkpoints held, by their position in the journal, oldest first.
+ */
+enum cimhare_status cimhare_checkpoints(const struct cimhare_dataset *dataset,
+                                        const struct cimhare_checkpoint_info **out,
+                                        size_t *count);
+
+/**
+ * The number that `cimhare_checkpoints` gives this checkpoint; 0 for NULL.
+ */
+uint64_t cimhare_checkpoint_number(const struct cimhare_checkpoint *checkpoint);
+
+/**
+ * What one commit changed. `number` is one that `cimhare_history` gives for this checkpoint.
+ */
+enum cimhare_status cimhare_commit_changes(const struct cimhare_checkpoint *checkpoint,
+                                           uint64_t number,
+                                           const struct cimhare_change **out,
+                                           size_t *count);
 
 /**
  * The commits since the checkpoint, oldest first.

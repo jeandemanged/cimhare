@@ -54,10 +54,11 @@ pub enum cimhare_change_kind {
     File = 5,
     /// A file was removed.
     RemoveFile = 6,
+    /// Fields of the header of a file; `object` and `property` are `UINT32_MAX`.
+    Header = 7,
 }
 
-/// One change. A link is given once, on the end that files write. For an attribute with several values,
-/// `before` and `after` have the first.
+/// One change. A link is given once, on the end that files write.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct cimhare_change {
@@ -69,10 +70,17 @@ pub struct cimhare_change {
     pub property: u32,
     /// The file.
     pub instance: u32,
+    /// For `CREATE` and `DELETE`: class of the object, which a deleted one no longer has; otherwise, or
+    /// if unknown, `UINT32_MAX`.
+    pub class_id: u32,
     /// Before: a value, or the target of a link (type `OBJECT`).
-    pub before: cimhare_value,
+    pub before: *const cimhare_value,
+    /// Number of values before: 0 if there was none, more than 1 for an attribute with several.
+    pub before_count: usize,
     /// After.
-    pub after: cimhare_value,
+    pub after: *const cimhare_value,
+    /// Number of values after.
+    pub after_count: usize,
 }
 
 /// What a listener hears.
@@ -85,6 +93,8 @@ pub enum cimhare_event_kind {
     Undo = 1,
     /// An undone commit was made again.
     Redo = 2,
+    /// Files were added with `record`, as one commit.
+    Load = 3,
 }
 /// A commit, undo or redo. Valid during the call of the listener only.
 #[repr(C)]
@@ -117,8 +127,11 @@ fn changes(keep: &mut Keep, ds: &Dataset, ops: &[Op]) -> Result<Vec<cimhare_chan
             object: op.object().map_or(NO_ID, index),
             property: op.property().map_or(NO_ID, |p| number(set, p)),
             instance: op.instance().index() as u32,
-            before: cimhare_value::NONE,
-            after: cimhare_value::NONE,
+            class_id: NO_ID,
+            before: std::ptr::null(),
+            before_count: 0,
+            after: std::ptr::null(),
+            after_count: 0,
         };
         let target = |o: ObjectId| {
             let mut v = cimhare_value::NONE;
@@ -127,25 +140,33 @@ fn changes(keep: &mut Keep, ds: &Dataset, ops: &[Op]) -> Result<Vec<cimhare_chan
             v
         };
         match op {
-            Op::Create { .. } => c.kind = cimhare_change_kind::Create,
-            Op::Delete { .. } => c.kind = cimhare_change_kind::Delete,
+            Op::Create { class, .. } => {
+                c.kind = cimhare_change_kind::Create;
+                c.class_id = class.map_or(NO_ID, |c| c.index());
+            }
+            Op::Delete { class, .. } => {
+                c.kind = cimhare_change_kind::Delete;
+                c.class_id = class.map_or(NO_ID, |c| c.index());
+            }
+            Op::Header { .. } => c.kind = cimhare_change_kind::Header,
             Op::AddInstance { .. } => c.kind = cimhare_change_kind::File,
             Op::RemoveInstance { .. } => c.kind = cimhare_change_kind::RemoveFile,
             Op::Set { old, new, .. } => {
-                if let Some(v) = old.get(ds).next() {
-                    c.before = keep.value(set, v)?;
-                }
-                if let Some(v) = new.get(ds).next() {
-                    c.after = keep.value(set, v)?;
-                }
+                let mut values = |all: &cimhare::store::Values| -> Result<_, Failure> {
+                    let all: Result<Vec<_>, _> = all.get(ds).map(|v| keep.value(set, v)).collect();
+                    let all = all?;
+                    Ok((all.len(), keep.list(all)))
+                };
+                (c.before_count, c.before) = values(old)?;
+                (c.after_count, c.after) = values(new)?;
             }
             Op::Link { target: t, .. } => {
                 c.kind = cimhare_change_kind::Link;
-                c.after = target(*t);
+                (c.after_count, c.after) = (1, keep.list(vec![target(*t)]));
             }
             Op::Unlink { target: t, .. } => {
                 c.kind = cimhare_change_kind::Unlink;
-                c.before = target(*t);
+                (c.before_count, c.before) = (1, keep.list(vec![target(*t)]));
             }
             _ => continue,
         }
@@ -194,6 +215,67 @@ pub unsafe extern "C" fn cimhare_checkpoint_new(
 pub unsafe extern "C" fn cimhare_checkpoint_free(checkpoint: *mut cimhare_checkpoint) {
     // SAFETY: the caller follows the rules at the top of the header
     unsafe { free(checkpoint) }
+}
+/// A checkpoint held.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cimhare_checkpoint_info {
+    /// Number of the checkpoint: see `cimhare_checkpoint_number`.
+    pub number: u64,
+    /// `ptr` is NULL if there is none.
+    pub label: cimhare_str,
+    /// False once a change after an undo dropped the commits it needs. Using it is then an error.
+    pub is_valid: bool,
+}
+/// The checkpoints held, by their position in the journal, oldest first.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_checkpoints(
+    dataset: *const cimhare_dataset,
+    out: *mut *const cimhare_checkpoint_info,
+    count: *mut usize,
+) -> cimhare_status {
+    call(|keep| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (d, out, count) = unsafe { (get(dataset)?, result(out)?, result(count)?) };
+        let all = d.model.checkpoints()?.into_iter();
+        let all: Vec<_> = all
+            .map(|(c, label, is_valid)| cimhare_checkpoint_info {
+                number: c.number(),
+                label: message(keep, label.as_deref()),
+                is_valid,
+            })
+            .collect();
+        count.write(all.len());
+        out.write(keep.list(all));
+        Ok(())
+    })
+}
+/// The number that `cimhare_checkpoints` gives this checkpoint; 0 for NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_checkpoint_number(checkpoint: *const cimhare_checkpoint) -> u64 {
+    // SAFETY: the caller follows the rules at the top of the header
+    unsafe { checkpoint.as_ref() }.map_or(0, |c| c.id.number())
+}
+/// What one commit changed. `number` is one that `cimhare_history` gives for this checkpoint.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_commit_changes(
+    checkpoint: *const cimhare_checkpoint,
+    number: u64,
+    out: *mut *const cimhare_change,
+    count: *mut usize,
+) -> cimhare_status {
+    call(|keep| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (cp, out, count) = unsafe { (get(checkpoint)?, result(out)?, result(count)?) };
+        let all = cp.model.history(cp.id)?;
+        let Some(e) = all.iter().find(|e| e.number == number) else {
+            return Err(argument("no commit since the checkpoint has this number"));
+        };
+        let all = cp.model.with(|ds, _| changes(keep, ds, &e.ops))??;
+        count.write(all.len());
+        out.write(keep.changes(all));
+        Ok(())
+    })
 }
 /// The commits since the checkpoint, oldest first.
 #[unsafe(no_mangle)]
@@ -309,6 +391,7 @@ pub unsafe extern "C" fn cimhare_subscribe(
             };
             let event = cimhare_event {
                 kind: match e.kind {
+                    EventKind::Commit if e.commit == CommitKind::Load => cimhare_event_kind::Load,
                     EventKind::Commit => cimhare_event_kind::Commit,
                     EventKind::Undo => cimhare_event_kind::Undo,
                     EventKind::Redo => cimhare_event_kind::Redo,

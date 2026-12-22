@@ -61,9 +61,9 @@ class MicroGridTest {
                 e.commit();
             }
             var report = ds.write(dir, WriteOptions.defaults().withProfiles("SSH").withCheck(WriteOptions.Check.OFF));
-            assertEquals(1, report.fileCount()); // r is EQ: SSH is unchanged, written as it was
+            assertEquals(1, report.files().size()); // r is EQ: SSH is unchanged, written as it was
             report = ds.write(dir.resolve("eq"), WriteOptions.defaults().withProfiles("EQ").withCheck(WriteOptions.Check.OFF));
-            assertEquals(1, report.fileCount());
+            assertEquals(1, report.files().size());
             assertFalse(report.stale().isEmpty()); // the other files name the old EQ
         }
     }

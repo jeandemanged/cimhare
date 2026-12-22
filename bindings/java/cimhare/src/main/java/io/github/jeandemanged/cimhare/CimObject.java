@@ -5,6 +5,12 @@ package io.github.jeandemanged.cimhare;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandle;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.Collections;
 import java.util.function.Function;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -71,6 +77,15 @@ public class CimObject {
         var c = classInfo();
         return c == null ? null : c.name();
     }
+    /** Whether its class is this one or a subclass of it; false if unresolved. Takes a local name or an IRI. */
+    public final boolean isA(String className) {
+        return isA(dataset.profiles().classInfo(className));
+    }
+    /** Whether its class is this one or a subclass of it; false if unresolved. */
+    public final boolean isA(ClassInfo c) {
+        var own = classInfo();
+        return own != null && own.isA(c);
+    }
     /** Whether a file describes it with a class. */
     public final boolean isResolved() {
         try (var arena = Arena.ofConfined()) {
@@ -81,16 +96,20 @@ public class CimObject {
     /** A property of its class by short name ({@code r}), local name or IRI. */
     public final PropertyInfo property(String name) {
         int c = classId();
+        if (c == Native.NONE) {
+            var open = dataset.openEdit();
+            if (open != null) c = open.classOfCreated(this);
+        }
         if (c == Native.NONE) throw new java.util.NoSuchElementException(iri() + " has no class: give a PropertyInfo");
         return dataset.profiles().property(c, name);
     }
 
-    /** The value: Double, Long, Boolean, String, {@link Literal}, {@link CimObject}, {@link Compound}, {@link Invalid}; null if none. */
+    /** The value: Double, Long, Boolean, String, {@link LangString}, {@link Literal}, {@link CimObject}, {@link Compound}, {@link Invalid}; null if none. */
     public final Object get(PropertyInfo p) {
         try (var arena = Arena.ofConfined()) {
             var v = arena.allocate(Native.VALUE);
             Native.invoke(Native.get, dataset.pointer(), id, p.id(), v);
-            return Values.read(dataset, v, this, p);
+            return Values.value(dataset, Values.raw(v));
         }
     }
     /** The value of a property by name. */
@@ -196,31 +215,121 @@ public class CimObject {
         return new CimObjects<>(dataset, targetIds(p), type, make);
     }
 
-    /** Sets a value, or links to a CimObject; null removes. One commit. */
+    /**
+     * Sets a value, or links to a CimObject; null removes. Part of the open {@link Dataset#edit edit} of this thread, or
+     * a commit of its own.
+     */
     public final void set(PropertyInfo p, Object value) {
-        try (var e = dataset.edit()) {
-            e.set(this, p, value);
-            e.commit();
-        }
+        dataset.change(e -> e.set(this, p, value));
     }
-    /** Sets by name. One commit. */
+    /** Sets by name. */
     public final void set(String name, Object value) {
         set(property(name), value);
     }
-    /** Sets a Float attribute. One commit. */
-    public final void setDouble(PropertyInfo p, double value) {
-        try (var e = dataset.edit()) {
-            e.setDouble(this, p, value);
-            e.commit();
-        }
+    /**
+     * Sets a value in a given file, where {@link #set(PropertyInfo, Object)} cannot choose one. The file does not have to
+     * describe the object yet.
+     */
+    public final void set(PropertyInfo p, Object value, Instance file) {
+        dataset.change(e -> e.set(this, p, value, file));
     }
-    /** Removes the value, or all links. One commit. */
+    /** Sets by name in a given file. */
+    public final void set(String name, Object value, Instance file) {
+        set(property(name), value, file);
+    }
+    /** Sets a Float attribute. */
+    public final void setDouble(PropertyInfo p, double value) {
+        dataset.change(e -> e.setDouble(this, p, value));
+    }
+    /** Removes the value, or all links. */
     public final void unset(PropertyInfo p) {
         set(p, null);
     }
-    /** Removes by name. One commit. */
+    /** Removes by name. */
     public final void unset(String name) {
         set(property(name), null);
+    }
+
+    /** The files that describe the object, in load order. */
+    public final List<Instance> instances() {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(Native.IDS);
+            Native.invoke(Native.object_instances, dataset.pointer(), id, out);
+            return Arrays.stream(Native.ids(out)).mapToObj(dataset::instance).toList();
+        }
+    }
+    /** Every value of an attribute, with the file that gives it, in load order; {@link #get} gives the first. */
+    public final List<Given> getAll(PropertyInfo p) {
+        int[] files;
+        List<Values.Raw> values;
+        try (var arena = Arena.ofConfined()) {
+            var from = arena.allocate(Native.IDS);
+            var out = arena.allocate(ADDRESS);
+            Native.invoke(Native.get_all, dataset.pointer(), id, p.id(), from, out);
+            // copy everything before the next call frees it
+            files = Native.ids(from);
+            values = Native.structs(out.get(ADDRESS, 0), files.length, Native.VALUE.byteSize(), Values::raw);
+        }
+        var all = new ArrayList<Given>(files.length);
+        for (int i = 0; i < files.length; i++)
+            all.add(new Given(dataset.instance(files[i]), Values.value(dataset, values.get(i))));
+        return List.copyOf(all);
+    }
+    /** Every value of an attribute, by name. */
+    public final List<Given> getAll(String name) {
+        return getAll(property(name));
+    }
+    /**
+     * Everything the files say, in one call: values as {@link #get} gives them, by short name, associations as the files
+     * write them, and what the profiles do not declare, by IRI. Several different values give a list, and so does an
+     * association that allows several targets.
+     */
+    public final Map<String, Object> toMap() {
+        record Part(String name, int property, Values.Raw value) {}
+        List<Part> parts;
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(16, 8);
+            Native.invoke(Native.object_values, dataset.pointer(), id, out, out.asSlice(8, 8));
+            parts = Native.structsAt(out, 0, Native.PART, p -> new Part(Native.textAt(p, 0), p.get(JAVA_INT, 16),
+                    Values.raw(p.asSlice(24, Native.VALUE.byteSize()))));
+        }
+        var all = new LinkedHashMap<String, Object>();
+        for (var p : parts) {
+            var property = p.property() == Native.NONE ? null : dataset.profiles().property(p.property());
+            Values.put(all, p.name(), Values.value(dataset, p.value()),
+                    property != null && property.isAssociation() && property.isMany());
+        }
+        return Collections.unmodifiableMap(all);
+    }
+    /** Every reference to this object from another, as the files write them. */
+    public final List<Link> referrers() {
+        int[] properties, objects;
+        try (var arena = Arena.ofConfined()) {
+            var by = arena.allocate(Native.IDS);
+            var from = arena.allocate(Native.IDS);
+            Native.invoke(Native.referrers, dataset.pointer(), id, by, from);
+            properties = Native.ids(by);
+            objects = Native.ids(from);
+        }
+        var all = new ArrayList<Link>(objects.length);
+        for (int i = 0; i < objects.length; i++)
+            all.add(new Link(dataset.object(objects[i]), dataset.profiles().property(properties[i]), this));
+        return List.copyOf(all);
+    }
+
+    /** For generated code: adds targets to an association with several. */
+    protected final void link(PropertyInfo p, CimObject... targets) {
+        dataset.change(e -> {
+            for (var t : targets) e.set(this, p, t);
+            return e;
+        });
+    }
+    /** For generated code: removes targets of an association. */
+    protected final void unlink(PropertyInfo p, CimObject... targets) {
+        dataset.change(e -> {
+            for (var t : targets) e.unlink(this, p, t);
+            return e;
+        });
     }
 
     @Override
@@ -238,16 +347,37 @@ public class CimObject {
     }
 
     /**
-     * A value with parts, read with paths: {@code objects.columns("address/town")}.
+     * A value with parts, such as an address. For many objects, {@code columns("mainAddress/streetDetail/name")} is faster.
      *
-     * @param owner the object
-     * @param property the property
+     * @param classInfo its class; null if unknown
+     * @param values the parts that the file gives, by short name; those the profiles do not declare by IRI
      */
-    public record Compound(CimObject owner, PropertyInfo property) {}
+    public record Compound(ClassInfo classInfo, Map<String, Object> values) {
+        /** Makes the map read-only. */
+        public Compound {
+            values = Collections.unmodifiableMap(values);
+        }
+        /** Name of its class, such as {@code StreetAddress}; null if unknown. */
+        public String className() {
+            return classInfo == null ? null : classInfo.name();
+        }
+        /** A part: a value as {@link CimObject#get} gives it; null if the file does not give it. Takes any form of the name. */
+        public Object get(String name) {
+            var v = values.get(name);
+            return v != null || classInfo == null ? v : values.get(classInfo.property(name).name());
+        }
+    }
     /**
      * Text that is not valid for the type of the attribute.
      *
      * @param text as in the file
      */
     public record Invalid(String text) {}
+    /**
+     * A value and the file that gives it.
+     *
+     * @param file the file
+     * @param value the value, as {@link CimObject#get} gives it
+     */
+    public record Given(Instance file, Object value) {}
 }

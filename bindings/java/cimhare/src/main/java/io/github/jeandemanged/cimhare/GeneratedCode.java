@@ -155,8 +155,7 @@ public final class GeneratedCode {
         }
 
         /** The object as the generated class of its class, or of the nearest superclass that has one. */
-        CimObject type(CimObject plain) {
-            int c = plain.classId();
+        CimObject type(CimObject plain, int c) {
             if (c == Native.NONE) return plain;
             var make = found.computeIfAbsent(c, this::find);
             if (make.isEmpty()) return plain;

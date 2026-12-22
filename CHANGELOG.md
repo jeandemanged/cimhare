@@ -23,6 +23,35 @@ the C ABI and the binary format.
   level. `direct_superclasses` and `direct_subclasses` (`directSuperclasses()`, … in Java) give that. The same in C.
 - Java: descriptions of classes, properties, enumerations and profiles are equal between a profile set and the
   datasets read with it.
+- Typed creation: `ds.createACLineSegment()` in Java, `ds.create_ac_line_segment()` in Python, for each class that a
+  profile defines, with the mRID where the profiles make it mandatory.
+- Java: setters join the open `edit` of their thread, as in Python, and wait for its `commit()`; they were commits of
+  their own. A thread can have one open edit per dataset. `Dataset.create` and `Dataset.delete` are new, and so are
+  `addTerminals(…)` and `removeTerminals(…)` for associations with several targets.
+- Java: what only Python had:
+  - `Instance.profiles()`, `header()` and `describe(…)`; the fields of a `Header` can be set;
+  - `Dataset.conflicts()`, `unresolved()` and `undefined()`; `CimObject.instances()`, `getAll(…)`, `referrers()`, and
+    `set(…)` in a given file;
+  - `CimObjects.set(…)` and `setEach(…)` for many objects at once;
+  - `WriteReport` lists the files written, with their model ids, and the models not loaded; it replaces `fileCount`;
+  - `Deletion` has the references that would be removed, and those that refuse, instead of the objects only;
+  - `newFile` takes a `NewFile`, with every header field, or only profile keywords.
+  - `Commit.changes()`, and `Changes` with `created()`, `deleted()`, `changed()` and `touches(…)`, also in `Event`;
+    `Change` lists all values of an attribute with several; `Commit` is a class, without `changeCount`;
+    `Event.Kind.LOAD` tells a load from an edit;
+  - `Dataset.checkpoints()`, `Checkpoint.isValid()`, and `history()` and `changes()` without a checkpoint;
+  - reading from memory (`Input`), with several profile sets, and with `ReadOptions.withNamespaceAliases`;
+  - `CimObject.isA(…)` and `toMap()`; `Compound` has its class and parts instead of its owner; `LangString` keeps the
+    language of a text, which `get` returned as a plain `String`;
+  - `create(…)` with values; `CimObjects.followPairs`; `Table.objects()`, `iris()` and `invalid()`;
+  - `ProfileSet.name()` and `diagnostics()`; `DeleteRefusedException` with the references that refuse.
+- Fixed: Java and C left changes of file headers out of the history, the net changes and the listeners.
+- C: the same, with `cimhare_instance_describe`, `cimhare_object_instances`, `cimhare_get_all`, `cimhare_referrers`,
+  `cimhare_conflicts`, `cimhare_unresolved`, `cimhare_undefined` and `cimhare_edit_set_many`; `cimhare_deletion` and
+  `cimhare_new_file` take structs, and `cimhare_write_report` lists the files. `cimhare_read` and `cimhare_dataset_add`
+  take `cimhare_input`, a path or bytes; compounds have their parts; `cimhare_change` has all
+  values before and after; `cimhare_checkpoints`, `cimhare_commit_changes`,
+  `cimhare_object_values`, `cimhare_refused_by`, `cimhare_profiles_describe` and `cimhare_profiles_same` are new.
 
 ## 0.1.0 – 2026-12-21
 

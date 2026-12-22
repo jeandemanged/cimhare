@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.RandomAccess;
 import java.util.function.Function;
 
-import static java.lang.foreign.ValueLayout.ADDRESS;
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Objects of a dataset, in order: a read-only list that also reads and follows them all at once. The list does not
@@ -65,6 +65,23 @@ public final class CimObjects<T extends CimObject> extends AbstractList<T> imple
         }
         return of(dataset, current);
     }
+    /**
+     * The links of an association from the objects of a list.
+     *
+     * @param sources position in this list of the object each link starts from, ascending
+     * @param targets the target of each link
+     */
+    public record Pairs(int[] sources, CimObjects<CimObject> targets) {}
+    /** Like {@link #follow} for one association, with one entry per link, and the object it starts from. */
+    public Pairs followPairs(String property) {
+        try (var arena = Arena.ofConfined()) {
+            var sources = arena.allocate(Native.IDS);
+            var targets = arena.allocate(Native.IDS);
+            Native.invoke(Native.follow, dataset.pointer(), Native.ints(arena, ids), (long) ids.length,
+                    Native.str(arena, property), sources, targets);
+            return new Pairs(Native.ids(sources), of(dataset, Native.ids(targets)));
+        }
+    }
     private int[] followOne(int[] from, String property) {
         try (var arena = Arena.ofConfined()) {
             var sources = arena.allocate(Native.IDS);
@@ -74,6 +91,51 @@ public final class CimObjects<T extends CimObject> extends AbstractList<T> imple
             var seen = new LinkedHashSet<Integer>();
             for (int t : Native.ids(targets)) seen.add(t);
             return seen.stream().mapToInt(Integer::intValue).toArray();
+        }
+    }
+
+    /**
+     * Sets an attribute of all the objects to one value, in one call. Part of the open {@link Dataset#edit edit} of this
+     * thread, or one commit.
+     */
+    public void set(String property, Object value) {
+        if (value == null) throw new IllegalArgumentException("cimhare: use CimObject.unset to remove a value");
+        setMany(property, List.of(value));
+    }
+    /** Sets an attribute of the objects, one value each; null leaves an object as it is. */
+    public void setEach(String property, List<?> values) {
+        checkSize(values.size());
+        setMany(property, values);
+    }
+    /** Sets a Float attribute of the objects, one value each; NaN leaves an object as it is. */
+    public void setEach(String property, double[] values) {
+        checkSize(values.length);
+        try (var arena = Arena.ofConfined()) {
+            var numbers = arena.allocateFrom(JAVA_DOUBLE, values);
+            dataset.change(e -> {
+                Native.invoke(Native.edit_set_numbers, e.pointer(), Native.ints(arena, ids), numbers, (long) ids.length,
+                        Native.str(arena, property));
+                return e;
+            });
+        }
+    }
+    private void checkSize(int n) {
+        if (n != ids.length) throw new IllegalArgumentException("cimhare: " + n + " values for " + ids.length + " objects");
+    }
+    private void setMany(String property, List<?> values) {
+        try (var arena = Arena.ofConfined()) {
+            long size = Native.VALUE.byteSize();
+            var all = arena.allocate(Native.VALUE, Math.max(values.size(), 1));
+            long at = 0;
+            for (var v : values) {
+                all.asSlice(at, size).copyFrom(Values.write(arena, v));
+                at += size;
+            }
+            dataset.change(e -> {
+                Native.invoke(Native.edit_set_many, e.pointer(), Native.ints(arena, ids), (long) ids.length,
+                        Native.str(arena, property), all, (long) values.size());
+                return e;
+            });
         }
     }
 
@@ -91,7 +153,7 @@ public final class CimObjects<T extends CimObject> extends AbstractList<T> imple
             var out = arena.allocate(ADDRESS);
             Native.invoke(Native.table_new, dataset.pointer(), Native.ints(arena, ids), (long) ids.length,
                     Native.strs(arena, paths), (long) paths.length, out);
-            return new Table(dataset, out.get(ADDRESS, 0), names, ids.length);
+            return new Table(this, out.get(ADDRESS, 0), names);
         }
     }
 }

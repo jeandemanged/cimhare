@@ -86,6 +86,8 @@ const JAVA_OBJECT: &[&str] = &[
     "classInfo",
     "className",
     "isResolved",
+    "isA",
+    "toMap",
     "property",
     "get",
     "has",
@@ -94,9 +96,14 @@ const JAVA_OBJECT: &[&str] = &[
     "getBoolean",
     "target",
     "targets",
+    "instances",
+    "getAll",
+    "referrers",
     "set",
     "setDouble",
     "unset",
+    "link",
+    "unlink",
     "equals",
     "hashCode",
     "toString",
@@ -119,8 +126,13 @@ const JAVA_DATASET: &[&str] = &[
     "objects",
     "object",
     "edit",
+    "create",
+    "delete",
     "deletion",
     "newFile",
+    "conflicts",
+    "unresolved",
+    "undefined",
     "write",
     "toArrow",
     "checkpoint",
@@ -170,6 +182,8 @@ impl Style {
                     format!("has{cap}"),
                     format!("set{cap}"),
                     format!("unset{cap}"),
+                    format!("add{cap}"),
+                    format!("remove{cap}"),
                     format!("{name}Or"),
                 ]
             }
@@ -428,7 +442,7 @@ mod tests {
         assert_eq!(camel("r"), "r");
         assert_eq!(
             Style(Lang::Java).helpers("r"),
-            ["hasR", "setR", "unsetR", "rOr"]
+            ["hasR", "setR", "unsetR", "addR", "removeR", "rOr"]
         );
         assert_eq!(safe("switch", &Style(Lang::Java).members()), "switch_");
     }
