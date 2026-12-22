@@ -142,11 +142,7 @@ impl<'d> Object<'d> {
     /// that EQ defines. An instance defines it if it writes `rdf:ID`, or if one of its profiles defines
     /// the class.
     pub fn is_defined(self) -> bool {
-        self.fragments().any(|f| {
-            let class = f.class().map(|c| c.id());
-            let by_profile = |c| f.instance().profiles().any(|p| p.defines(c));
-            f.spelling() == Spelling::Id || class.is_some_and(by_profile)
-        })
+        self.fragments().any(Fragment::defines)
     }
     /// Whether any instance describes the object, as opposed to only referring to it.
     pub fn is_resolved(self) -> bool {
@@ -262,6 +258,12 @@ impl<'d> Fragment<'d> {
             Some(c) => c.iri(),
             None => self.ds.core.strings.get(self.tab().class_iri),
         }
+    }
+    /// Whether the instance defines the object: see [`Object::is_defined`].
+    pub fn defines(self) -> bool {
+        let class = self.class().map(|c| c.id());
+        let by_profile = |c| self.instance().profiles().any(|p| p.defines(c));
+        self.spelling() == Spelling::Id || class.is_some_and(by_profile)
     }
     /// How the file wrote the identifier.
     pub fn spelling(self) -> Spelling {

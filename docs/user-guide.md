@@ -412,7 +412,9 @@ Files can also come from memory, and the headers choose among several profile se
 Requirements: Java 25 or newer, run with `--enable-native-access=ALL-UNNAMED` (or the module name
 `io.github.jeandemanged.cimhare`). The jar contains the C library for Linux x86_64 and aarch64, Windows x86_64
 and macOS aarch64; `-Dcimhare.library=PATH` or `CIMHARE_LIBRARY` uses another build. `ProfileSet`, `Dataset`
-and `Edit` are closeable; resources forgotten are freed by the garbage collector.
+and `Edit` are closeable; resources forgotten are freed by the garbage collector. Always open an edit in a `try`: until
+it ends, the changes of its thread wait for its commit. If one is forgotten and collected, its changes are lost, and the
+next change of that thread fails with an `IllegalStateException` that says so.
 
 ## C
 

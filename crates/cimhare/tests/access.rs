@@ -385,7 +385,7 @@ fn journal_and_listeners() {
     let messages: Vec<_> = history.iter().map(|e| e.message.as_deref()).collect();
     assert_eq!(messages, [Some("five"), None]);
     assert_eq!(history[1].commit, CommitKind::Load);
-    assert_eq!(m.changes_since(cp).unwrap().len(), 4); // r, the file, the line, its r
+    assert_eq!(m.changes_since(cp).unwrap().0.len(), 4); // r, the file, the line, its r
     let steps = m.undo_to(cp).unwrap();
     assert_eq!(steps, [Step::Undo(4), Step::Undo(3)]);
     assert_eq!(r(&m, "_1").as_deref(), Some("Float(3.0)"));

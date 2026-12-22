@@ -45,7 +45,9 @@ pub use binary_error::{BINARY_VERSION, BinaryError};
 pub use column::{Column, ColumnData, Strings, Table};
 pub use dataset::{Dataset, Instance, InstanceId, InstanceInfo, ObjectId};
 pub use edit::{DeleteMode, Deletion, EditError, Link, Transaction, new_uuid};
-pub use journal::{Checkpoint, Commit, CommitKind, Journal, Op, Step, Values};
+pub use journal::{
+    Checkpoint, Commit, CommitKind, Existence, Journal, Op, Step, Values, existence,
+};
 pub use load::{InstanceBuilder, Loader, Problem, ProblemKind, RowId, Spelling};
 pub use object::{Conflict, Fragment, Object};
 pub use value::{Compound, Entry, Statement, StatementValue, Value};

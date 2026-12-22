@@ -531,3 +531,68 @@ fn write_by_profile() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The mRID goes to the file that defines the object, although SSH must have one too and is first.
+#[test]
+fn mrid_where_defined() {
+    use cimhare::binding::{Change, Model};
+    let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ENTSOE"));
+    let rdfs = root.join("profiles/cgmes-3.0/CGMES/RDFS");
+    if !rdfs.exists() {
+        eprintln!("SKIPPED: {} not found, run ENTSOE/fetch", rdfs.display());
+        return;
+    }
+    let (set, _) = Registry::new().load("set", &[Source::dir(rdfs)]).unwrap();
+    let class = names::class(&set, "EnergyConsumer").unwrap();
+    let Ok(PropertyId::Attribute(attribute)) = names::property(class, "mRID") else {
+        panic!("mRID")
+    };
+    let empty = Input::Bytes {
+        name: "empty.xml".into(),
+        data: br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>"#.to_vec(),
+    };
+    let model = Model::read(&[Arc::clone(&set)], &[empty], &ReadOptions::default()).unwrap();
+    let file = |k: &str| {
+        let profiles = set.profiles_by_keyword(k).map(|p| p.id()).collect();
+        let new = NewModel {
+            profiles,
+            ..NewModel::default()
+        };
+        model.add_model(&new).unwrap()
+    };
+    let (ssh, eq) = (file("SSH"), file("EQ"));
+    let class = class.id();
+    let object = model.reserve(None).unwrap();
+    let describe = Change::Describe {
+        object,
+        class,
+        instance: ssh,
+    };
+    let create = Change::Create {
+        object,
+        class,
+        instance: Some(eq),
+    };
+    let mrid = Change::Mrid { object, attribute };
+    model.apply(&[create, describe, mrid]).unwrap();
+    model
+        .with(|ds, _| {
+            for f in ds.object_by_id(object).fragments() {
+                let has = f.attributes().any(|(a, _)| a == attribute);
+                assert_eq!(has, f.instance().id() == eq);
+            }
+        })
+        .unwrap();
+
+    // created in SSH, which does not define the class: no file defines it, and SSH still needs the mRID
+    let object = model.reserve(None).unwrap();
+    let create = Change::Create {
+        object,
+        class,
+        instance: Some(ssh),
+    };
+    let mrid = Change::Mrid { object, attribute };
+    model.apply(&[create, mrid]).unwrap();
+    let written = model.with(|ds, _| ds.object_by_id(object).get(attribute).is_some());
+    assert!(written.unwrap());
+}

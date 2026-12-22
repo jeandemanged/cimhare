@@ -5,10 +5,13 @@ package io.github.jeandemanged.cimhare;
 import java.lang.foreign.MemorySegment;
 import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Predicate;
+import java.util.Set;
 
 import static java.lang.foreign.ValueLayout.*;
 
@@ -16,39 +19,64 @@ import static java.lang.foreign.ValueLayout.*;
 public final class Changes extends AbstractList<Change> {
     private final Dataset dataset;
     private final List<Change> all;
-    /** Classes of the created and deleted objects, as the latter no longer have one. */
-    private final Map<CimObject, ClassInfo> classes;
+    /**
+     * Classes that each object had around these changes: a file can know an object only roughly, and an object can be
+     * deleted and created again with another class. Not the class it has now, which it can have got later.
+     */
+    private final Map<CimObject, Set<ClassInfo>> classes;
+    /** Whether each created or deleted object was there before, and is after. */
+    private final Map<CimObject, Existence> existence;
 
-    private Changes(Dataset dataset, List<Change> all, Map<CimObject, ClassInfo> classes) {
+    private record Existence(boolean before, boolean after) {}
+
+    private Changes(Dataset dataset, List<Change> all, Map<CimObject, Set<ClassInfo>> classes,
+            Map<CimObject, Existence> existence) {
         this.dataset = dataset;
         this.all = all;
         this.classes = classes;
+        this.existence = existence;
     }
     static Changes none(Dataset dataset) {
-        return new Changes(dataset, List.of(), Map.of());
+        return new Changes(dataset, List.of(), Map.of(), Map.of());
     }
 
-    private record Row(int kind, int object, int property, int file, int type, List<Values.Raw> before,
-            List<Values.Raw> after) {}
+    private record Row(int kind, int object, int property, int file, int type, boolean alone,
+            int objectClass, int targetClass,
+            List<Values.Raw> before, List<Values.Raw> after) {}
 
     /** Copies every row first: resolving objects and properties calls C, which frees the array. */
     static Changes read(Dataset ds, MemorySegment pointer, long n) {
         var rows = Native.structs(pointer, n, Native.CHANGE, c -> new Row(c.get(JAVA_INT, 0), c.get(JAVA_INT, 4),
-                c.get(JAVA_INT, 8), c.get(JAVA_INT, 12), c.get(JAVA_INT, 16),
-                Native.structsAt(c, 24, Native.VALUE.byteSize(), Values::raw),
-                Native.structsAt(c, 40, Native.VALUE.byteSize(), Values::raw)));
+                c.get(JAVA_INT, 8), c.get(JAVA_INT, 12), c.get(JAVA_INT, 16), c.get(JAVA_BOOLEAN, 20),
+                c.get(JAVA_INT, 24), c.get(JAVA_INT, 28),
+                Native.structsAt(c, 32, Native.VALUE.byteSize(), Values::raw),
+                Native.structsAt(c, 48, Native.VALUE.byteSize(), Values::raw)));
         var kinds = Change.Kind.values();
         var all = new ArrayList<Change>(rows.size());
-        var classes = new HashMap<CimObject, ClassInfo>();
+        var classes = new HashMap<CimObject, Set<ClassInfo>>();
+        var existence = new LinkedHashMap<CimObject, Existence>();
         for (var r : rows) {
             var object = r.object() == Native.NONE ? null : ds.object(r.object());
             var property = r.property() == Native.NONE ? null : ds.profiles().property(r.property());
-            if (r.type() != Native.NONE) classes.put(object, ds.profiles().classInfo(r.type()));
-            all.add(new Change(kinds[r.kind()], object, property, ds.instance(r.file()), value(ds, r.before()), value(ds, r.after())));
+            add(classes, object, r.type());
+            add(classes, object, r.objectClass());
+            var kind = kinds[r.kind()];
+            if (kind == Change.Kind.CREATE || kind == Change.Kind.DELETE) {
+                boolean before = kind == Change.Kind.DELETE || !r.alone();
+                boolean after = kind == Change.Kind.CREATE || !r.alone();
+                existence.merge(object, new Existence(before, after), (a, b) -> new Existence(a.before(), b.after()));
+            }
+            var change = new Change(kind, object, property, ds.instance(r.file()), value(ds, r.before()), value(ds, r.after()));
+            add(classes, target(change), r.targetClass());
+            all.add(change);
         }
-        return new Changes(ds, all, classes);
+        return new Changes(ds, all, classes, existence);
     }
 
+    private static void add(Map<CimObject, Set<ClassInfo>> classes, CimObject o, int classId) {
+        if (classId == Native.NONE) return;
+        classes.computeIfAbsent(o, _ -> new HashSet<>()).add(o.dataset().profiles().classInfo(classId));
+    }
     /** Null for none, the value for one, a list for several. */
     private static Object value(Dataset ds, List<Values.Raw> all) {
         return switch (all.size()) {
@@ -67,23 +95,26 @@ public final class Changes extends AbstractList<Change> {
         return all.size();
     }
 
-    private List<CimObject> objects(Predicate<Change.Kind> kinds) {
-        return all.stream().filter(c -> kinds.test(c.kind())).map(Change::object).distinct().toList();
+    private List<CimObject> existing(boolean before, boolean after) {
+        var wanted = new Existence(before, after);
+        return existence.entrySet().stream().filter(e -> e.getValue().equals(wanted)).map(Map.Entry::getKey).toList();
     }
-    private CimObjects<CimObject> list(Predicate<Change.Kind> kinds) {
-        return CimObjects.of(dataset, CimObjects.idsOf(objects(kinds)));
-    }
-    /** Objects created. */
+    /**
+     * Objects created: no file described them before. A file that only adds to an object does not create it, although
+     * its change is of kind {@link Change.Kind#CREATE}.
+     */
     public CimObjects<CimObject> created() {
-        return list(k -> k == Change.Kind.CREATE);
+        return CimObjects.of(dataset, CimObjects.idsOf(existing(false, true)));
     }
-    /** IRIs of the deleted objects. */
+    /** IRIs of the deleted objects: no file describes them after. */
     public List<String> deleted() {
-        return objects(k -> k == Change.Kind.DELETE).stream().map(CimObject::iri).toList();
+        return existing(true, false).stream().map(CimObject::iri).toList();
     }
     /** Objects with a value or a link that changed. */
     public CimObjects<CimObject> changed() {
-        return list(k -> k == Change.Kind.SET || k == Change.Kind.LINK || k == Change.Kind.UNLINK);
+        var kinds = EnumSet.of(Change.Kind.SET, Change.Kind.LINK, Change.Kind.UNLINK);
+        var objects = all.stream().filter(c -> kinds.contains(c.kind())).map(Change::object).distinct().toList();
+        return CimObjects.of(dataset, CimObjects.idsOf(objects));
     }
     /**
      * Whether a change is about objects of the class or its subclasses. A link is about the objects at both ends.
@@ -112,9 +143,6 @@ public final class Changes extends AbstractList<Change> {
         };
     }
     private boolean is(CimObject o, ClassInfo c) {
-        if (o == null) return false;
-        var own = classes.get(o);
-        if (own == null) own = o.classInfo();
-        return own != null && own.isA(c);
+        return o != null && classes.getOrDefault(o, Set.of()).stream().anyMatch(x -> x.isA(c));
     }
 }

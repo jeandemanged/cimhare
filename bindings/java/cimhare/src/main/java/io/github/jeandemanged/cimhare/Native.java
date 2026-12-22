@@ -34,7 +34,7 @@ final class Native {
             ADDRESS.withName("part_names"), ADDRESS.withName("part_values"), JAVA_LONG.withName("part_count"));
     static final long OBJECT_INFO = 40, READ_OPTIONS = 24, INPUT = 32, ALIAS = 32, PROFILES_INFO = 32, CHECKPOINT_INFO = 32, PART = 112, WARNING = 64, WRITE_OPTIONS = 56, MISSING = 16,
             WRITE_REPORT = 64, WRITTEN = 64, INSTANCE_INFO = 176, CONFLICT = 24, LINK = 12, DELETION = 48, NEW_FILE = 144, COLUMN = 80, CLASS_INFO = 184, PROPERTY_INFO = 144, PROFILE_INFO = 208, RESOURCE_INFO = 136, ENUM_INFO = 64,
-            LITERAL_INFO = 56, COMMIT = 48, CHANGE = 56,
+            LITERAL_INFO = 56, COMMIT = 48, CHANGE = 64,
             EVENT = 48;
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -145,6 +145,9 @@ final class Native {
     static final MethodHandle conflicts = status("cimhare_conflicts", ADDRESS, ADDRESS, ADDRESS);
     static final MethodHandle unresolved = status("cimhare_unresolved", ADDRESS, ADDRESS);
     static final MethodHandle undefined = status("cimhare_undefined", ADDRESS, ADDRESS);
+    static final MethodHandle edit_set_mrid = status("cimhare_edit_set_mrid", ADDRESS, JAVA_INT, JAVA_INT);
+    static final MethodHandle edit_mark = status("cimhare_edit_mark", ADDRESS, ADDRESS);
+    static final MethodHandle edit_rollback = status("cimhare_edit_rollback", ADDRESS, JAVA_LONG);
     static final MethodHandle edit_describe = status("cimhare_edit_describe", ADDRESS, JAVA_INT, STR, JAVA_INT, ADDRESS);
     static final MethodHandle edit_set_many = status("cimhare_edit_set_many", ADDRESS, ADDRESS, JAVA_LONG, STR, ADDRESS,
             JAVA_LONG);

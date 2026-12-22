@@ -399,7 +399,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
         if let Some(create) = &c.create {
             let mrid = c.mrid.as_deref().map_or("null".to_owned(), quote);
             let with_mrid = if c.mrid.is_some() {
-                ", with its mRID"
+                ", with its mRID where its file must have one"
             } else {
                 ""
             };

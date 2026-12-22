@@ -279,6 +279,7 @@ impl Dataset {
             log.shift_tables(table);
             self.journal.shift_tables(table);
         }
+        let alone = self.fragments_of(object).is_empty();
         let row = self.core.tables[at].push_row(object, spelling);
         self.insert_fragment(object, (table, row));
         log.undo.push(Undo::Added { table });
@@ -289,6 +290,7 @@ impl Dataset {
                 class: Some(class),
                 instance,
                 defines,
+                alone,
             });
         }
         (table, row)
@@ -315,11 +317,13 @@ impl Dataset {
                     let mut p = self.instance(instance).profiles();
                     p.any(|p| p.defines(c))
                 });
+            let object = tab.objects[row as usize];
             log.ops.push(Op::Delete {
-                object: tab.objects[row as usize],
+                object,
                 class: tab.class,
                 instance,
                 defines,
+                alone: self.fragments_of(object).len() == 1,
             });
         }
         let instance = self.core.tables[table as usize].instance;

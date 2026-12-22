@@ -169,15 +169,18 @@ impl<'d> Transaction<'d> {
         let fragments = self.ds.object_by_id(object).fragments().filter(has);
         fragments.map(|f| Place::Row((f.table, f.row))).collect()
     }
+    /// Whether a place is a row of an instance.
+    fn is_in(&self, place: &Place, instance: InstanceId) -> bool {
+        match place {
+            Place::Row(f) => self.ds.core.tables[f.0 as usize].instance == instance.0,
+            Place::New(_) => false,
+        }
+    }
     /// The fragment to write to: one that has the property, or else the one with the most specific
     /// class (an instance rarely describes an object with two classes).
     fn place_in(&self, instance: InstanceId, object: ObjectId, property: PropertyId) -> Vec<Place> {
-        let here = |p: &Place| match p {
-            Place::Row(f) => self.ds.core.tables[f.0 as usize].instance == instance.0,
-            Place::New(_) => false,
-        };
         let mut places = self.with_value(object, property);
-        places.retain(here);
+        places.retain(|p| self.is_in(p, instance));
         if !places.is_empty() {
             return places;
         }
@@ -401,7 +404,17 @@ impl<'d> Transaction<'d> {
     pub fn unset(&mut self, object: ObjectId, attribute: AttrId) -> bool {
         let property = PropertyId::Attribute(attribute);
         let places = self.with_value(object, property);
-        for place in &places {
+        self.clear(object, property, &places)
+    }
+    /// Removes an attribute from one instance. Returns whether it had a value there.
+    pub fn unset_in(&mut self, instance: InstanceId, object: ObjectId, attribute: AttrId) -> bool {
+        let property = PropertyId::Attribute(attribute);
+        let mut places = self.with_value(object, property);
+        places.retain(|p| self.is_in(p, instance));
+        self.clear(object, property, &places)
+    }
+    fn clear(&mut self, object: ObjectId, property: PropertyId, places: &[Place]) -> bool {
+        for place in places {
             let row = self.row(object, *place);
             self.ds
                 .write(&mut self.log, row, property, RowCells::default());

@@ -102,10 +102,11 @@ public final class CimObjects<T extends CimObject> extends AbstractList<T> imple
         if (value == null) throw new IllegalArgumentException("cimhare: use CimObject.unset to remove a value");
         setMany(property, List.of(value));
     }
-    /** Sets an attribute of the objects, one value each; null leaves an object as it is. */
+    /** Sets an attribute of the objects, one value each; null or NaN leaves an object as it is. */
     public void setEach(String property, List<?> values) {
         checkSize(values.size());
-        setMany(property, values);
+        setMany(property, values.stream().map(v -> v instanceof Double d && d.isNaN() || v instanceof Float f && f.isNaN()
+                ? null : v).toList());
     }
     /** Sets a Float attribute of the objects, one value each; NaN leaves an object as it is. */
     public void setEach(String property, double[] values) {

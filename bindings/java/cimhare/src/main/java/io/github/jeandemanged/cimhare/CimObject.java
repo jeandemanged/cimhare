@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.LinkedHashMap;
 import java.util.Collections;
 import java.util.function.Function;
@@ -228,7 +229,7 @@ public class CimObject {
     }
     /**
      * Sets a value in a given file, where {@link #set(PropertyInfo, Object)} cannot choose one. The file does not have to
-     * describe the object yet.
+     * describe the object yet. Null removes the value of an attribute from this file only.
      */
     public final void set(PropertyInfo p, Object value, Instance file) {
         dataset.change(e -> e.set(this, p, value, file));
@@ -319,17 +320,20 @@ public class CimObject {
 
     /** For generated code: adds targets to an association with several. */
     protected final void link(PropertyInfo p, CimObject... targets) {
-        dataset.change(e -> {
+        // null would remove all links
+        for (var t : targets) Objects.requireNonNull(t, "target");
+        dataset.change(e -> e.together(() -> {
             for (var t : targets) e.set(this, p, t);
             return e;
-        });
+        }));
     }
     /** For generated code: removes targets of an association. */
     protected final void unlink(PropertyInfo p, CimObject... targets) {
-        dataset.change(e -> {
+        for (var t : targets) Objects.requireNonNull(t, "target");
+        dataset.change(e -> e.together(() -> {
             for (var t : targets) e.unlink(this, p, t);
             return e;
-        });
+        }));
     }
 
     @Override

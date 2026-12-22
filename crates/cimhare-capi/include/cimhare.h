@@ -1074,6 +1074,20 @@ typedef struct cimhare_change {
    */
   uint32_t class_id;
   /**
+   * For `CREATE`: no file described the object before, so it is new. For `DELETE`: no file describes it
+   * after, so it is gone. Otherwise false. The other changes only start or stop what one file says.
+   */
+  bool alone;
+  /**
+   * Most specific class of the object right after the commit, or now for net changes: a file can know it only
+   * roughly, and it can get another class later. `UINT32_MAX` if it has none, or is gone.
+   */
+  uint32_t object_class;
+  /**
+   * The same for the target of a link.
+   */
+  uint32_t target_class;
+  /**
    * Before: a value, or the target of a link (type `OBJECT`).
    */
   const struct cimhare_value *before;
@@ -1548,7 +1562,8 @@ enum cimhare_status cimhare_edit_new(struct cimhare_dataset *dataset, struct cim
 
 /**
  * Sets an attribute, or links an object. The type `NONE` removes the value or the links. `instance`
- * says which file gets the value; `UINT32_MAX` chooses: the files that have one, or else the only one
+ * says which file gets or loses the value; `UINT32_MAX` removes it from all files, and for a value
+ * chooses: the files that have one, or else the only one
  * whose profile owns it.
  *
  * A value that cannot be set is refused here already, except what later changes can make right: a
@@ -1589,6 +1604,26 @@ enum cimhare_status cimhare_edit_create(struct cimhare_edit *edit,
                                         struct cimhare_str iri,
                                         uint32_t instance,
                                         uint32_t *out);
+
+/**
+ * Gives an object created in this edit its mRID, in the file that defines it, if the profiles of that file
+ * make it mandatory. `property` is the attribute `IdentifiedObject.mRID`.
+ */
+enum cimhare_status cimhare_edit_set_mrid(struct cimhare_edit *edit,
+                                          uint32_t object,
+                                          uint32_t property);
+
+/**
+ * Number of changes in the edit, for `cimhare_edit_rollback`.
+ */
+enum cimhare_status cimhare_edit_mark(const struct cimhare_edit *edit, size_t *out);
+
+/**
+ * Drops the changes made since `cimhare_edit_mark` gave `mark`, so that several calls are made as one or
+ * not at all.
+ */
+enum cimhare_status cimhare_edit_rollback(struct cimhare_edit *edit,
+                                          size_t mark);
 
 /**
  * Adds an object to a file without defining it (`rdf:about`), as SSH adds to what EQ defines, also when

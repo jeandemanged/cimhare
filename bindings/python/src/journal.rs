@@ -8,10 +8,10 @@ use crate::object::{Object, Objects};
 use crate::profiles::{Property, class_id};
 use crate::shared::{Data, Member, Shared};
 use crate::value::Out;
-use cimhare::binding::{Event, EventKind};
+use cimhare::binding::{Event, EventKind, Net};
 use cimhare::meta::{ClassId, PropertyId};
 use cimhare::names;
-use cimhare::store::{self, CommitKind, Dataset, ObjectId, Op};
+use cimhare::store::{self, CommitKind, ObjectId, Op};
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
@@ -181,6 +181,8 @@ fn datetime(py: Python<'_>, t: SystemTime) -> PyResult<Bound<'_, PyAny>> {
 pub(crate) struct Changes {
     data: Shared<Data>,
     ops: Arc<[Op]>,
+    /// The class of each object right after the changes.
+    after: Arc<[(ObjectId, ClassId)]>,
     #[pyo3(get)]
     /// Of the commit; None for a net effect.
     message: Option<String>,
@@ -201,15 +203,17 @@ impl Changes {
         Self {
             data: data.clone(),
             ops: Arc::clone(&e.ops),
+            after: Arc::clone(&e.classes),
             message: e.message.clone(),
             kind,
             entry: Some(e.number),
         }
     }
-    pub fn net(data: &Shared<Data>, ops: Vec<Op>) -> Self {
+    pub fn net(data: &Shared<Data>, (ops, classes): Net) -> Self {
         Self {
             data: data.clone(),
             ops: ops.into(),
+            after: classes.into(),
             message: None,
             kind: "net",
             entry: None,
@@ -221,9 +225,26 @@ impl Changes {
         let all = self.ops.iter().filter(|o| keep(o)).filter_map(Op::object);
         all.filter(|o| seen.insert(*o)).collect()
     }
-    /// Classes of the objects, also of those deleted since.
-    fn classes(&self, ds: &Dataset) -> HashMap<ObjectId, ClassId> {
-        let mut found = HashMap::new();
+    /// Objects whose existence before and after is this.
+    fn existing(&self, before: bool, after: bool) -> Vec<ObjectId> {
+        let all = store::existence(&self.ops);
+        let wanted = store::Existence { before, after };
+        self.objects(|op| {
+            matches!(op, Op::Create { .. } | Op::Delete { .. })
+                && op.object().is_some_and(|o| all.get(&o) == Some(&wanted))
+        })
+    }
+    /// Classes that the objects had around these changes: a file can know an object only roughly, and an
+    /// object can be deleted and created again with another class. Not the class it has now, which it can
+    /// have got later.
+    fn classes(&self) -> HashMap<ObjectId, Vec<ClassId>> {
+        let mut found: HashMap<ObjectId, Vec<ClassId>> = HashMap::new();
+        let mut add = |o: ObjectId, c: ClassId| {
+            let known = found.entry(o).or_default();
+            if !known.contains(&c) {
+                known.push(c);
+            }
+        };
         for op in self.ops.iter() {
             if let Op::Create {
                 object,
@@ -236,19 +257,11 @@ impl Changes {
                 ..
             } = op
             {
-                found.insert(*object, *c);
+                add(*object, *c);
             }
         }
-        for op in self.ops.iter() {
-            let targets = match op {
-                Op::Link { target, .. } | Op::Unlink { target, .. } => Some(*target),
-                _ => None,
-            };
-            for o in op.object().into_iter().chain(targets) {
-                if let Some(c) = ds.object_by_id(o).class() {
-                    found.entry(o).or_insert(c.id());
-                }
-            }
+        for (o, c) in self.after.iter() {
+            add(*o, *c);
         }
         found
     }
@@ -320,16 +333,16 @@ impl Changes {
         }
         self.change(py, &self.ops[i as usize])?.into_py_any(py)
     }
-    /// Objects created.
+    /// Objects created: no file described them before.
     #[getter]
     fn created(&self) -> Objects {
-        let ids = self.objects(|o| matches!(o, Op::Create { .. }));
+        let ids = self.existing(false, true);
         Objects::new(self.data.clone(), ids, None)
     }
-    /// IRIs of the objects deleted.
+    /// IRIs of the objects deleted: no file describes them after.
     #[getter]
     fn deleted(&self, py: Python<'_>) -> PyResult<Vec<String>> {
-        let ids = self.objects(|o| matches!(o, Op::Delete { .. }));
+        let ids = self.existing(true, false);
         self.data.with(py, |ds, _| {
             ids.iter().map(|o| ds.object_by_id(*o).iri()).collect()
         })
@@ -346,7 +359,6 @@ impl Changes {
     #[pyo3(signature = (class_name, property=None))]
     fn touches(
         &self,
-        py: Python<'_>,
         class_name: &Bound<'_, PyAny>,
         property: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<bool> {
@@ -359,11 +371,11 @@ impl Changes {
             }
             None => None,
         };
-        let classes = self.data.with(py, |ds, _| self.classes(ds))?;
+        let classes = self.classes();
         let is = |o: &ObjectId| {
             classes
                 .get(o)
-                .is_some_and(|c| meta.set.class(*c).is_a(class))
+                .is_some_and(|all| all.iter().any(|c| meta.set.class(*c).is_a(class)))
         };
         Ok(self.ops.iter().any(|op| {
             let (o, target) = match op {
@@ -440,6 +452,8 @@ impl Subscription {
             let Some(data) = Shared::upgrade(&weak) else {
                 return;
             };
+            // the block that is open here has nothing to do with what the listener changes
+            let aside = data.set_aside();
             Python::attach(|py| {
                 let kind = match e.commit {
                     CommitKind::Load => "load",
@@ -452,6 +466,7 @@ impl Subscription {
                     err.write_unraisable(py, Some(callback.bind(py)));
                 }
             });
+            data.put_back(aside);
         };
         let id = data.model.subscribe(listen).map_err(errors::model)?;
         Ok(Self {

@@ -22,6 +22,22 @@ class Nc25Test {
         assertEquals("Contingency", Contingency.info().name());
     }
 
+    /** RA gives a PinContingency its mRID; SSI, which defines it too, has no mRID. */
+    @Test
+    void mridWhereTheFileHasIt() {
+        var ssi = CO.resolve("../../../../Espheim/NetworkCode/cimxml/Espheim_SSI.xml").normalize();
+        Assumptions.assumeTrue(Files.exists(ssi), "no test data: run ENTSOE/fetch");
+        try (var ds = Nc25Dataset.read(ssi)) {
+            var state = ds.instances().get(0);
+            assertFalse(ds.createPinContingency().hasMRID());
+            var ra = ds.newFile("RA");
+            assertEquals(java.util.List.of(state), ds.createPinContingency(null, state).instances());
+            var there = ds.createPinContingency(null, ra);
+            assertEquals(there.mrid(), there.mRID());
+            assertEquals(java.util.List.of(ra), there.instances());
+        }
+    }
+
     @Test
     void readsContingencies() {
         Assumptions.assumeTrue(Files.exists(CO), "no test data: run ENTSOE/fetch");

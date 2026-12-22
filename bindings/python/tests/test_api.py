@@ -368,6 +368,91 @@ def test_create_and_delete(ds, profiles):
     assert "_1" not in ds
 
 
+def test_changes_of_one_file(ds):
+    """A file that starts or stops describing an object does not create or delete it."""
+    line = ds["_1"]
+    heard = []
+    cp = ds.checkpoint()
+    with ds.subscribe(heard.append):
+        ds.add(model("c", '<c:Thing rdf:about="#_1"><c:Thing.name>third</c:Thing.name></c:Thing>'), record=True)
+        assert "create" in [c.kind for c in heard[0]] and list(heard[0].created) == []
+        # the new file calls the line just a Thing
+        assert heard[0].touches("Line", "name") and ds.changes().touches("Line", "name")
+        ds.undo()
+        assert heard[1].deleted == [] and heard[1].touches("Line", "name")
+        with ds.edit():
+            ds.create("Line", iri="_n1", instance=ds.instances[0])
+        with ds.edit():
+            ds.delete(line, cascade=True)
+            ds.create("Line", iri="_1", instance=ds.instances[0])
+        assert list(heard[2].created) == [ds["_n1"]]
+        assert "_1" not in heard[3].deleted and line not in heard[3].created
+        ds.delete(ds["_1"])
+        assert heard[4].deleted == ["_1"] and "_1" in ds.changes(cp).deleted
+        assert list(ds.changes(cp).created) == [ds["_n1"]]
+
+
+def test_object_that_changes_class(ds):
+    heard = []
+    with ds.subscribe(heard.append), ds.edit():
+        ds.delete(ds["_2"])  # no pin is deleted with it
+        ds.create("Pin", iri="_2", instance=ds.instances[0])
+    changes = heard[0]
+    assert changes.touches("Line") and changes.touches("Pin")
+
+
+def test_class_at_the_time(ds):
+    """What a commit touches does not depend on the class that an object got later."""
+    cp = ds.checkpoint()
+    line = ds.create("Line", iri="_new", instance=ds.instances[0])
+    line.r = 1.0
+    ds.delete(line)
+    ds.create("Pin", iri="_new", instance=ds.instances[0])
+    created, changed, deleted, again = [c.changes for c in ds.history(cp)]
+    for c in created, changed, deleted:
+        assert c.touches("Line") and not c.touches("Pin")
+    assert changed.touches("Line", "r")
+    assert again.touches("Pin") and not again.touches("Line")
+    assert ds.changes(cp).touches("Pin")
+
+
+def test_listener_ends_block(ds):
+    line = ds["_1"]
+    block = ds.edit()
+
+    def listen(changes):
+        if changes[0].kind == "file":
+            block.__exit__(None, None, None)
+
+    with ds.subscribe(listen):
+        block.__enter__()
+        line.name = "kept"
+        ds.new_file("SSH")
+    assert line.name == "kept"
+    line.r = 9.0  # the thread is not in the block any more
+    assert line.r == 9.0
+    with ds.edit():
+        line.r = 10.0
+    assert line.r == 10.0
+
+
+def test_listener_outside_block(ds):
+    """What a listener changes is not part of the block that is open when it is called."""
+    line = ds["_1"]
+
+    def listen(changes):
+        if changes[0].kind == "file":
+            line.r = 7.0
+
+    with ds.subscribe(listen), pytest.raises(KeyError):
+        with ds.edit():
+            line.name = "dropped"
+            ds.new_file("SSH")
+            assert line.r == 7.0
+            raise KeyError
+    assert line.r == 7.0 and line.name == "één"
+
+
 def test_new_file(ds):
     ssh = ds.new_file("SSH", depends_on=["urn:uuid:a"], scenario_time="2026-01-01T00:00:00Z")
     assert ssh.name == "new-3-SSH.xml" and ssh.header.dependent_on == ["urn:uuid:a"]

@@ -141,12 +141,21 @@ impl Meta {
     }
 }
 
+/// The open blocks of changes, by the thread that is in them.
+#[derive(Default)]
+pub(crate) struct Blocks {
+    next: u64,
+    open: HashMap<ThreadId, (u64, Vec<Change>)>,
+    /// Those of threads that are in a listener.
+    aside: HashMap<u64, Vec<Change>>,
+}
+
 /// A dataset with its open edits.
 pub(crate) struct Data {
     pub model: Model,
     pub meta: Shared<Meta>,
     /// Changes of `with ds.edit()` blocks that are not finished.
-    edits: Mutex<HashMap<ThreadId, Vec<Change>>>,
+    edits: Mutex<Blocks>,
     /// Checkpoints that Python objects hold.
     checkpoints: Mutex<Vec<std::sync::Weak<crate::journal::Held>>>,
     /// Generated classes, if a typed package wraps the dataset: by class, and the most specific one found
@@ -200,7 +209,7 @@ impl Data {
     /// deletions did, if they were applied.
     pub fn change(&self, changes: Vec<Change>) -> Result<Vec<Deletion>, ModelError> {
         let thread = thread::current().id();
-        let Some(pending) = self.edits()?.get(&thread).cloned() else {
+        let Some((_, pending)) = self.edits()?.open.get(&thread).cloned() else {
             return self.model.apply(&changes);
         };
         // most changes do not need the rest of the block, which would cost time each time
@@ -209,7 +218,7 @@ impl Data {
             all.extend(changes.iter().cloned());
             self.model.check(&all)?;
         }
-        if let Some(open) = self.edits()?.get_mut(&thread) {
+        if let Some((_, open)) = self.edits()?.open.get_mut(&thread) {
             open.extend(changes);
         }
         Ok(vec![])
@@ -217,7 +226,7 @@ impl Data {
     /// The class of an object that the block of this thread creates or describes.
     pub fn pending_class(&self, object: ObjectId) -> Option<ClassId> {
         let edits = self.edits().ok()?;
-        let pending = edits.get(&thread::current().id())?;
+        let (_, pending) = edits.open.get(&thread::current().id())?;
         pending.iter().rev().find_map(|c| match c {
             Change::Create {
                 object: o, class, ..
@@ -228,23 +237,48 @@ impl Data {
             _ => None,
         })
     }
-    /// Starts a block on this thread. `false` if it is in one.
-    pub fn begin(&self) -> Result<bool, ModelError> {
+    /// Starts a block on this thread and gives its number. `None` if the thread is in one.
+    pub fn begin(&self) -> Result<Option<u64>, ModelError> {
         let mut edits = self.edits()?;
         let thread = thread::current().id();
-        let free = !edits.contains_key(&thread);
-        if free {
-            edits.insert(thread, vec![]);
+        if edits.open.contains_key(&thread) {
+            return Ok(None);
         }
-        Ok(free)
+        edits.next += 1;
+        let block = edits.next;
+        edits.open.insert(thread, (block, vec![]));
+        Ok(Some(block))
     }
-    /// Ends the block of a thread and gives its changes.
-    pub fn end(&self, thread: ThreadId) -> Result<Vec<Change>, ModelError> {
-        Ok(self.edits()?.remove(&thread).unwrap_or_default())
+    /// Takes this thread out of its block, for a listener. [`put_back`](Self::put_back) it after.
+    pub fn set_aside(&self) -> Option<u64> {
+        let mut edits = self.edits().ok()?;
+        let (block, changes) = edits.open.remove(&thread::current().id())?;
+        edits.aside.insert(block, changes);
+        Some(block)
     }
-    fn edits(
-        &self,
-    ) -> Result<std::sync::MutexGuard<'_, HashMap<ThreadId, Vec<Change>>>, ModelError> {
+    /// Puts this thread back in its block, unless the block has ended.
+    pub fn put_back(&self, block: Option<u64>) {
+        if let (Some(b), Ok(mut edits)) = (block, self.edits())
+            && let Some(changes) = edits.aside.remove(&b)
+        {
+            edits.open.insert(thread::current().id(), (b, changes));
+        }
+    }
+    /// Ends a block and gives its changes.
+    pub fn end(&self, block: u64) -> Result<Vec<Change>, ModelError> {
+        let mut edits = self.edits()?;
+        if let Some(changes) = edits.aside.remove(&block) {
+            return Ok(changes);
+        }
+        let thread = edits
+            .open
+            .iter()
+            .find(|(_, b)| b.0 == block)
+            .map(|(t, _)| *t);
+        let open = thread.and_then(|t| edits.open.remove(&t));
+        Ok(open.map(|(_, changes)| changes).unwrap_or_default())
+    }
+    fn edits(&self) -> Result<std::sync::MutexGuard<'_, Blocks>, ModelError> {
         self.edits.lock().map_err(|_| ModelError::Broken)
     }
 }

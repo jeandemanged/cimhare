@@ -13,6 +13,7 @@ import io.github.jeandemanged.cimhare.cgmes3.SynchronousMachine;
 import io.github.jeandemanged.cimhare.cgmes3.Terminal;
 import io.github.jeandemanged.cimhare.cgmes3.enums.SynchronousMachineOperatingMode;
 import io.github.jeandemanged.cimhare.cgmes3.enums.UnitSymbol;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -127,6 +128,28 @@ class Cgmes3Test {
             var arrows = typed.toArrow(dir.resolve("arrow"));
             assertTrue(arrows.contains(dir.resolve("arrow").resolve("ACLineSegment.arrow")), arrows.toString());
             assertThrows(java.io.UncheckedIOException.class, () -> typed.toArrow(dir.resolve("arrow"))); // never overwrites
+        }
+    }
+
+    @Test
+    void mistakesAndOtherFiles() throws Exception {
+        Assumptions.assumeTrue(Files.exists(BE), "no test data: run ENTSOE/fetch");
+        try (var ds = Cgmes3Dataset.read(BE)) {
+            var line = ds.acLineSegments().get(0);
+            var terminals = line.terminals();
+            assertFalse(terminals.isEmpty());
+            assertThrows(NullPointerException.class, () -> line.addTerminals(ds.terminal("_typo")));
+            assertThrows(NullPointerException.class, () -> line.removeTerminals(ds.terminal("_typo")));
+            assertEquals(terminals, line.terminals());
+
+            // SSH calls the line just an Equipment
+            var ssh = ds.newFile("SSH");
+            try (var cp = ds.checkpoint(null)) {
+                line.set("inService", true, ssh);
+                line.setR(0.5);
+                assertTrue(cp.changes().touches("ACLineSegment", "r"));
+                assertTrue(cp.changes().created().isEmpty());
+            }
         }
     }
 

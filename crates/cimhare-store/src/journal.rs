@@ -9,7 +9,7 @@ use crate::change::{Log, Undo};
 use crate::core::{Cell, RowCells};
 use crate::{Dataset, EditError, InstanceId, ObjectId, Spelling, Value};
 use cimhare_meta::{AttrId, ClassId, EndId, PropertyId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::time::SystemTime;
 
@@ -65,6 +65,8 @@ pub enum Op {
         instance: InstanceId,
         /// Whether the instance defines the object (`rdf:ID`), and not only adds to it.
         defines: bool,
+        /// Whether no instance described the object before: see [`existence`].
+        alone: bool,
     },
     /// An instance no longer describes the object.
     Delete {
@@ -76,6 +78,8 @@ pub enum Op {
         instance: InstanceId,
         /// Whether the instance defined the object.
         defines: bool,
+        /// Whether no other instance describes the object after.
+        alone: bool,
     },
     /// The values of an attribute in one instance changed.
     Set {
@@ -126,22 +130,26 @@ impl Op {
                 class,
                 instance,
                 defines,
+                alone,
             } => Op::Delete {
                 object,
                 class,
                 instance,
                 defines,
+                alone,
             },
             Op::Delete {
                 object,
                 class,
                 instance,
                 defines,
+                alone,
             } => Op::Create {
                 object,
                 class,
                 instance,
                 defines,
+                alone,
             },
             Op::Set {
                 object,
@@ -191,6 +199,13 @@ impl Op {
             | Op::Unlink { object, .. } => Some(*object),
         }
     }
+    /// The target of a link made or removed.
+    pub fn target(&self) -> Option<ObjectId> {
+        match self {
+            Op::Link { target, .. } | Op::Unlink { target, .. } => Some(*target),
+            _ => None,
+        }
+    }
     /// The property it is about, if any.
     pub fn property(&self) -> Option<PropertyId> {
         match self {
@@ -237,6 +252,8 @@ pub struct Commit {
     pub kind: CommitKind,
     /// The changes, in order.
     pub ops: Vec<Op>,
+    /// See [`Dataset::classes_in`], right after the commit: an object can have another class later.
+    pub classes: Vec<(ObjectId, ClassId)>,
     /// Undoes it; for an undone commit, redoes it.
     log: Log,
     /// Number of instances before and after.
@@ -355,6 +372,7 @@ impl Journal {
     fn add(
         &mut self,
         mut log: Log,
+        classes: Vec<(ObjectId, ClassId)>,
         message: Option<String>,
         kind: CommitKind,
         instances: (usize, usize),
@@ -376,6 +394,7 @@ impl Journal {
             message,
             kind,
             ops: std::mem::take(&mut log.ops),
+            classes,
             log,
             instances,
         };
@@ -526,10 +545,22 @@ impl Dataset {
         }
         Ok(steps)
     }
+    /// The class each object in these changes has now, targets included, by object. Those that no instance
+    /// describes now are left out: a [`Op::Delete`] has their class.
+    pub fn classes_in(&self, ops: &[Op]) -> Vec<(ObjectId, ClassId)> {
+        let targets = ops.iter().filter_map(Op::target);
+        let mut all: Vec<_> = ops.iter().filter_map(Op::object).chain(targets).collect();
+        all.sort_unstable();
+        all.dedup();
+        let class = |o| Some((o, self.object_by_id(o).class()?.id()));
+        all.into_iter().filter_map(class).collect()
+    }
     /// Records a commit made by a transaction.
     pub(crate) fn record(&mut self, log: Log, message: Option<String>, instances_before: usize) {
         let instances = (instances_before, self.instances.len());
-        self.journal.add(log, message, CommitKind::Edit, instances);
+        let classes = self.classes_in(&log.ops);
+        self.journal
+            .add(log, classes, message, CommitKind::Edit, instances);
     }
     /// Records the instances from `first` on, just read, as one commit that undo removes. Does nothing
     /// unless a checkpoint is held or someone listens.
@@ -544,6 +575,7 @@ impl Dataset {
             let instance = InstanceId(i as u32);
             log.ops.push(Op::AddInstance { instance });
         }
+        let mut seen: HashSet<ObjectId> = HashSet::new();
         for (t, tab) in self.core.tables.iter().enumerate() {
             if (tab.instance as usize) < first {
                 continue;
@@ -561,11 +593,15 @@ impl Dataset {
                         let mut p = self.instance(instance).profiles();
                         p.any(|p| p.defines(c))
                     });
+                let mut others = self.fragments_of(object).iter();
+                let known =
+                    others.any(|f| (self.core.tables[f.0 as usize].instance as usize) < first);
                 log.ops.push(Op::Create {
                     object,
                     class: tab.class,
                     instance,
                     defines,
+                    alone: seen.insert(object) && !known,
                 });
                 for col in &tab.cols {
                     let cells: Vec<Cell> = col.cells(row).collect();
@@ -604,12 +640,39 @@ impl Dataset {
         }
         let instances = (first, self.instances.len());
         let message = message.map(str::to_owned);
-        self.journal.add(log, message, CommitKind::Load, instances);
+        let classes = self.classes_in(&log.ops);
+        self.journal
+            .add(log, classes, message, CommitKind::Load, instances);
     }
+}
+
+/// Whether an object was there before some changes, and is after: some instance describes it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Existence {
+    /// Before the first change.
+    pub before: bool,
+    /// After the last change.
+    pub after: bool,
+}
+/// The existence of each object that an instance starts or stops to describe in `ops`, which are changes in
+/// order. An object is created if it was not there before and is after, whatever a single instance does.
+pub fn existence(ops: &[Op]) -> HashMap<ObjectId, Existence> {
+    let mut found: HashMap<ObjectId, Existence> = HashMap::new();
+    for op in ops {
+        let (object, before, after) = match op {
+            Op::Create { object, alone, .. } => (*object, !alone, true),
+            Op::Delete { object, alone, .. } => (*object, true, !alone),
+            _ => continue,
+        };
+        let e = found.entry(object).or_insert(Existence { before, after });
+        e.after = after;
+    }
+    found
 }
 
 /// The net effect of changes in order.
 fn net(path: Vec<Op>) -> Vec<Op> {
+    let exists = existence(&path);
     // what each key had first, and has last
     let mut sets: HashMap<(ObjectId, AttrId, InstanceId), (usize, Values, Values)> = HashMap::new();
     let mut links: HashMap<(ObjectId, EndId, ObjectId, InstanceId), (usize, i32)> = HashMap::new();
@@ -737,6 +800,19 @@ fn net(path: Vec<Op>) -> Vec<Op> {
     for mut part in [first, middle, last] {
         part.sort_by_key(|p| p.0);
         out.extend(part.into_iter().map(|p| p.1));
+    }
+    // an object that is new is so in its first change, and one that is gone in its last
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+    for op in &mut out {
+        if let Op::Create { object, alone, .. } = op {
+            *alone = !exists[object].before && seen.insert(*object);
+        }
+    }
+    seen.clear();
+    for op in out.iter_mut().rev() {
+        if let Op::Delete { object, alone, .. } = op {
+            *alone = !exists[object].after && seen.insert(*object);
+        }
     }
     out
 }

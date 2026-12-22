@@ -990,10 +990,11 @@ class Changes(Sequence[Change]):
         """Number of the commit made, undone or redone; None for a net effect."""
     @property
     def created(self) -> Objects:
-        """Objects created."""
+        """Objects created: no file described them before. A file that only adds to an object does not
+        create it, although its change is of kind `create`."""
     @property
     def deleted(self) -> list[str]:
-        """IRIs of the deleted objects."""
+        """IRIs of the deleted objects: no file describes them after."""
     @property
     def changed(self) -> Objects:
         """Objects with a value or a link that changed."""

@@ -5,9 +5,12 @@ package io.github.jeandemanged.cimhare;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandle;
+import java.lang.ref.Reference;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Supplier;
 
 import static java.lang.foreign.ValueLayout.*;
 
@@ -30,6 +33,9 @@ public final class Edit implements AutoCloseable {
     MemorySegment pointer() {
         return handle.get();
     }
+    boolean isOpen() {
+        return handle.isOpen();
+    }
 
     /** A call that a deletion can make fail. */
     private void refusable(MethodHandle h, Object... args) {
@@ -46,6 +52,34 @@ public final class Edit implements AutoCloseable {
         Native.check(status);
     }
 
+    /** The number of an object, which must be of this dataset: the numbers of another one mean other objects. */
+    private int id(CimObject o) {
+        if (!o.dataset().equals(dataset)) throw new IllegalArgumentException("cimhare: " + o + " is of another dataset");
+        return o.id();
+    }
+    private int id(Instance file) {
+        if (file == null) return Native.NONE;
+        if (!file.dataset().equals(dataset)) throw new IllegalArgumentException("cimhare: " + file + " is of another dataset");
+        return file.id();
+    }
+    /** Makes several changes, or none if one of them fails. */
+    <R> R together(Supplier<R> changes) {
+        long mark;
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(JAVA_LONG);
+            Native.invoke(Native.edit_mark, pointer(), out);
+            mark = out.get(JAVA_LONG, 0);
+        }
+        try {
+            return changes.get();
+        } catch (RuntimeException | Error e) {
+            Native.invoke(Native.edit_rollback, pointer(), mark);
+            throw e;
+        } finally {
+            Reference.reachabilityFence(this); // the cleaner must not free a forgotten edit during a call
+        }
+    }
+
     int classOfCreated(CimObject o) {
         return created.getOrDefault(o.id(), Native.NONE);
     }
@@ -55,17 +89,23 @@ public final class Edit implements AutoCloseable {
         return c != Native.NONE ? dataset.profiles().property(c, name) : o.property(name);
     }
 
+    private MemorySegment write(Arena arena, Object value) {
+        if (value instanceof CimObject target) id(target);
+        return Values.write(arena, value);
+    }
+
     /** Sets a value, or links to a {@link CimObject} (added where several targets are allowed); null removes. */
     public Edit set(CimObject object, PropertyInfo p, Object value) {
         try (var arena = Arena.ofConfined()) {
-            Native.invoke(Native.edit_set, pointer(), object.id(), p.id(), Values.write(arena, value), Native.NONE);
+            Native.invoke(Native.edit_set, pointer(), id(object), p.id(), write(arena, value), Native.NONE);
         }
         return this;
     }
-    /** Sets a value in one file. */
+    /** Sets a value in one file; null removes the value of an attribute from that file only. */
     public Edit set(CimObject object, PropertyInfo p, Object value, Instance file) {
         try (var arena = Arena.ofConfined()) {
-            Native.invoke(Native.edit_set, pointer(), object.id(), p.id(), Values.write(arena, value), file.id());
+            Native.invoke(Native.edit_set, pointer(), id(object), p.id(), write(arena, value),
+                    id(Objects.requireNonNull(file, "file")));
         }
         return this;
     }
@@ -77,7 +117,7 @@ public final class Edit implements AutoCloseable {
     public Edit setDouble(CimObject object, PropertyInfo p, double value) {
         int status;
         try {
-            status = (int) Native.edit_set_float.invokeExact(pointer(), object.id(), p.id(), value);
+            status = (int) Native.edit_set_float.invokeExact(pointer(), id(object), p.id(), value);
         } catch (Throwable t) {
             throw new CimhareException(t.toString());
         }
@@ -86,12 +126,12 @@ public final class Edit implements AutoCloseable {
     }
     /** Sets an Integer attribute. */
     public Edit setLong(CimObject object, PropertyInfo p, long value) {
-        Native.invoke(Native.edit_set_integer, pointer(), object.id(), p.id(), value);
+        Native.invoke(Native.edit_set_integer, pointer(), id(object), p.id(), value);
         return this;
     }
     /** Sets a Boolean attribute. */
     public Edit setBoolean(CimObject object, PropertyInfo p, boolean value) {
-        Native.invoke(Native.edit_set_boolean, pointer(), object.id(), p.id(), value);
+        Native.invoke(Native.edit_set_boolean, pointer(), id(object), p.id(), value);
         return this;
     }
     /** Removes the value, or all links. */
@@ -102,13 +142,13 @@ public final class Edit implements AutoCloseable {
     public Edit unset(CimObject object, String name) {
         return set(object, name, null);
     }
-    /** Links to a target; the same as {@code set} with an object. */
+    /** Links to a target; the same as {@code set} with an object, but null is refused. */
     public Edit link(CimObject object, String name, CimObject target) {
-        return set(object, name, target);
+        return set(object, name, Objects.requireNonNull(target, "target"));
     }
     /** Removes one link. */
     public Edit unlink(CimObject object, PropertyInfo p, CimObject target) {
-        Native.invoke(Native.edit_unlink, pointer(), object.id(), p.id(), target.id());
+        Native.invoke(Native.edit_unlink, pointer(), id(object), p.id(), id(target));
         return this;
     }
     /** Removes one link by name. */
@@ -131,7 +171,7 @@ public final class Edit implements AutoCloseable {
         int c = dataset.profiles().classId(className);
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(JAVA_INT);
-            Native.invoke(Native.edit_create, pointer(), c, Native.str(arena, iri), file == null ? Native.NONE : file.id(), out);
+            Native.invoke(Native.edit_create, pointer(), c, Native.str(arena, iri), id(file), out);
             int id = out.get(JAVA_INT, 0);
             created.put(id, c);
             return dataset.object(id, c);
@@ -139,9 +179,15 @@ public final class Edit implements AutoCloseable {
     }
     /** Creates an object with values and links, by name of the property. The other parameters may be null. */
     public CimObject create(String className, String iri, Instance file, Map<String, ?> values) {
-        var o = create(className, iri, file);
-        values.forEach((name, value) -> set(o, name, value));
-        return o;
+        return together(() -> {
+            var o = create(className, iri, file);
+            values.forEach((name, value) -> set(o, name, value));
+            return o;
+        });
+    }
+    /** Gives a created object its mRID, if the profiles of its file make it mandatory. */
+    void mrid(CimObject created, PropertyInfo mrid) {
+        Native.invoke(Native.edit_set_mrid, pointer(), id(created), mrid.id());
     }
     /**
      * Adds an object to a file without defining it ({@code rdf:about}), as SSH adds to what EQ defines. Works when the
@@ -151,7 +197,7 @@ public final class Edit implements AutoCloseable {
         int c = dataset.profiles().classId(className);
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(JAVA_INT);
-            Native.invoke(Native.edit_describe, pointer(), file.id(), Native.str(arena, iri), c, out);
+            Native.invoke(Native.edit_describe, pointer(), id(Objects.requireNonNull(file, "file")), Native.str(arena, iri), c, out);
             int id = out.get(JAVA_INT, 0);
             created.put(id, c);
             return dataset.object(id, c);
@@ -159,8 +205,9 @@ public final class Edit implements AutoCloseable {
     }
     /** Deletes objects; with {@code cascade}, also what needs them. Refused otherwise if anything needs them. */
     public Edit delete(List<? extends CimObject> objects, boolean cascade) {
+        int[] ids = objects.stream().mapToInt(this::id).toArray();
         try (var arena = Arena.ofConfined()) {
-            refusable(Native.edit_delete, pointer(), Native.ints(arena, CimObjects.idsOf(objects)), (long) objects.size(),
+            refusable(Native.edit_delete, pointer(), Native.ints(arena, ids), (long) objects.size(),
                     cascade);
         }
         return this;
@@ -183,7 +230,7 @@ public final class Edit implements AutoCloseable {
     /** Sets a header field of a file; no values removes it. */
     public Edit header(Instance file, HeaderField field, String... values) {
         try (var arena = Arena.ofConfined()) {
-            Native.invoke(Native.edit_header, pointer(), file.id(), field.ordinal(), Native.strs(arena, values),
+            Native.invoke(Native.edit_header, pointer(), id(Objects.requireNonNull(file, "file")), field.ordinal(), Native.strs(arena, values),
                     (long) values.length);
         }
         return this;
