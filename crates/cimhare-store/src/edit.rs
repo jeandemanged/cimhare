@@ -494,6 +494,11 @@ impl<'d> Transaction<'d> {
         let model = model.map(str::to_owned);
         self.ds.set_header(&mut self.log, instance.0, model, header);
     }
+    /// Remembers that a difference model changed this instance together with others, see
+    /// [`InstanceInfo::shared`].
+    pub fn add_shared(&mut self, instance: InstanceId, difference: &str) {
+        self.ds.add_shared(&mut self.log, instance.0, difference);
+    }
     /// Says that an instance was written as it is now: it no longer counts as changed, and its model IRI
     /// counts as published.
     pub fn written(&mut self, instance: InstanceId) {

@@ -114,10 +114,13 @@ struct Pending {
     old: Vec<Cell>,
     now: Vec<Cell>,
     source: Option<u32>,
+    /// Whether the values must be written even if they are the same, as the row is a new one.
+    moved: bool,
 }
 /// The undeclared statements of an object while the difference is applied.
 struct Loose {
     now: Vec<Stmt>,
+    lost: Vec<Stmt>,
     changed: bool,
 }
 
@@ -237,7 +240,13 @@ impl Patch<'_, '_> {
             }
             self.order.push(key);
             let now = old.clone();
-            self.cells.insert(key, Pending { old, now, source });
+            let new = Pending {
+                old,
+                now,
+                source,
+                moved: false,
+            };
+            self.cells.insert(key, new);
         }
         self.cells.entry(key).or_insert_with(|| unreachable!())
     }
@@ -254,6 +263,7 @@ impl Patch<'_, '_> {
             self.statement_order.push(key);
             let new = Loose {
                 now,
+                lost: vec![],
                 changed: false,
             };
             self.statements.insert(key, new);
@@ -277,16 +287,20 @@ impl Patch<'_, '_> {
             for cell in cells.iter() {
                 let mut found = vec![];
                 let mut done = false;
+                // several files can say the same, but the difference says it once
                 for &i in &here {
-                    let now = self.pending((object, i, *property)).now.clone();
+                    let p = self.pending((object, i, *property));
+                    let (old, now) = (p.old.clone(), p.now.clone());
                     if let Some(at) = now.iter().position(|c| self.same(*c, cell)) {
                         let p = self.pending((object, i, *property));
                         p.now.remove(at);
                         p.source = None;
                         done = true;
-                        break;
+                    } else {
+                        // or it says it twice
+                        done |= old.iter().any(|c| self.same(*c, cell));
+                        found.extend(now);
                     }
-                    found.extend(now);
                 }
                 if !done {
                     let name = self.t.name(*property);
@@ -301,10 +315,12 @@ impl Patch<'_, '_> {
             for &i in &here {
                 let loose = self.loose(object, i);
                 if let Some(at) = loose.now.iter().position(|x| x == s) {
-                    loose.now.remove(at);
+                    let old = loose.now.remove(at);
+                    loose.lost.push(old);
                     loose.changed = true;
                     done = true;
-                    break;
+                } else {
+                    done |= loose.lost.contains(s);
                 }
             }
             if !done {
@@ -312,6 +328,36 @@ impl Patch<'_, '_> {
                 let value = self.statement_text(s);
                 self.misfit(MisfitKind::Missing, object, Some(name), Some(value), None);
             }
+        }
+    }
+    /// Gives the object another class where it has the class `from`. What it says stays.
+    fn reclass(&mut self, object: ObjectId, from: Class, to: Class) {
+        let (class, iri) = match to {
+            Class::Known(c) => (Some(c), 0),
+            Class::Unknown(i) => (None, i),
+            Class::Untold => return,
+        };
+        // adding a row can move the tables, so the places are found again each time
+        while let Some(place) = {
+            let mut all = self.places(object).into_iter();
+            all.find(|p| self.class_of(*p) == from)
+        } {
+            let i = self.instance_of(place);
+            let table = &self.t.ds.core.tables[place.0 as usize];
+            let spelling = table.spelling[place.1 as usize];
+            let used = table.cols.iter();
+            let used = used.filter(|c| c.cells(place.1).next().is_some());
+            for p in used.map(|c| c.property).collect::<Vec<_>>() {
+                self.pending((object, i, p)).moved = true;
+            }
+            self.loose(object, i).changed = true;
+            let defines = match class {
+                Some(c) => self.t.ds.instance(i).profiles().any(|p| p.defines(c)),
+                None => spelling == Spelling::Id,
+            };
+            let (ds, log) = (&mut *self.t.ds, &mut self.t.log);
+            ds.remove_fragment(log, place);
+            ds.add_any_fragment(log, (object, i, class), iri, spelling, defines);
         }
     }
     /// Removes the object from the targets.
@@ -398,6 +444,30 @@ impl Patch<'_, '_> {
         first(&has).or_else(|| first(&owns)).unwrap_or(all[0])
     }
 
+    /// Where a value goes: to each target that lost one or, if there can be only one, that has one.
+    fn homes(&mut self, object: ObjectId, property: PropertyId, single: bool) -> Vec<InstanceId> {
+        let (mut lost, mut has) = (vec![], vec![]);
+        for i in self.describing(object) {
+            let p = self.pending((object, i, property));
+            if p.old.iter().any(|c| !p.now.contains(c)) {
+                lost.push(i);
+            }
+            if !p.now.is_empty() {
+                has.push(i);
+            }
+        }
+        if single {
+            has.extend(lost);
+            has.sort_unstable();
+            has.dedup();
+            lost = has;
+        }
+        if lost.is_empty() {
+            lost.push(self.target_of(object, Some(property)));
+        }
+        lost
+    }
+
     fn add(&mut self, row: &Row) {
         let object = row.object;
         if row.class != Class::Untold {
@@ -423,22 +493,26 @@ impl Patch<'_, '_> {
                     ds.add_any_fragment(log, key, iri, row.spelling, defines);
                 }
             }
-        } else if self.places(object).is_empty() && self.t.ds.object_by_id(object).class().is_none()
-        {
+        } else if self.places(object).is_empty() {
             self.misfit(MisfitKind::Missing, object, None, None, None);
-            return;
+            if self.t.ds.object_by_id(object).class().is_none() {
+                return;
+            }
         }
         for (property, cells) in &row.cells {
-            let to = self.target_of(object, Some(*property));
-            self.describe(object, to);
             let single = self.t.is_single(*property);
-            for cell in cells.iter() {
+            let homes = self.homes(object, *property, single);
+            let each = homes.iter().flat_map(|i| cells.iter().map(|c| (*i, c)));
+            let mut told = false;
+            for (to, cell) in each {
+                self.describe(object, to);
                 let now = self.pending((object, to, *property)).now.clone();
                 if now.iter().any(|c| self.same(*c, cell)) {
                     continue;
                 }
                 let replace = single && !now.is_empty();
-                if replace && !self.unsure.contains(&(object, *property)) {
+                if replace && !told && !self.unsure.contains(&(object, *property)) {
+                    told = true;
                     let name = self.t.name(*property);
                     let (value, found) = (self.text(cell), self.joined(&now));
                     self.misfit(MisfitKind::Occupied, object, Some(name), Some(value), found);
@@ -452,12 +526,21 @@ impl Patch<'_, '_> {
             }
         }
         for s in &row.statements {
-            let to = self.target_of(object, None);
-            self.describe(object, to);
-            let loose = self.loose(object, to);
-            if !loose.now.contains(s) {
-                loose.now.push(s.clone());
-                loose.changed = true;
+            let mut homes = self.describing(object);
+            homes.retain(|i| {
+                let lost = &self.loose(object, *i).lost;
+                lost.iter().any(|l| l.predicate == s.predicate)
+            });
+            if homes.is_empty() {
+                homes.push(self.target_of(object, None));
+            }
+            for to in homes {
+                self.describe(object, to);
+                let loose = self.loose(object, to);
+                if !loose.now.contains(s) {
+                    loose.now.push(s.clone());
+                    loose.changed = true;
+                }
             }
         }
     }
@@ -473,7 +556,7 @@ impl Patch<'_, '_> {
             let Some(p) = self.cells.remove(&key) else {
                 continue;
             };
-            if p.old == p.now {
+            if p.old == p.now && !p.moved || p.moved && p.now.is_empty() {
                 continue;
             }
             let mut rows = self.rows_with(key);
@@ -507,10 +590,12 @@ impl Transaction<'_> {
     /// Applies a difference to instances: takes out the statements of `removed`, then puts in those of
     /// `added`. What is already there is not added again.
     ///
-    /// - An object goes from the instances when its class is removed and not added again. What other
+    /// - An object goes from the instances when its class is removed and it gets none. What other
     ///   instances say about it stays, and so do links to it: see
     ///   [`Dataset::unresolved`](crate::Dataset::unresolved).
-    /// - With several instances, each value goes to the one whose profile has it.
+    /// - If it gets another class, what the difference does not mention stays.
+    /// - With several instances, each value goes to the one whose profile has it. A value that several of
+    ///   them have changes in all.
     /// - An object without class, as `rdf:Description` gives, is one that stays.
     ///
     /// Returns where the difference does not fit. Everything else is applied then, and a value added
@@ -555,6 +640,10 @@ impl Transaction<'_> {
             unsure: HashSet::new(),
             misfits: vec![],
         };
+        let mut classes: HashMap<ObjectId, Class> = HashMap::new();
+        for r in added.iter().filter(|r| r.class != Class::Untold) {
+            classes.entry(r.object).or_insert(r.class);
+        }
         let mut gone = vec![];
         for row in &removed {
             p.remove(row);
@@ -567,11 +656,14 @@ impl Transaction<'_> {
                 let value = p.class_text(row.class);
                 p.misfit(MisfitKind::Missing, row.object, None, value, found);
             } else if !stays.contains(&(row.object, row.class)) {
-                gone.push(row.object);
+                gone.push((row.object, row.class));
             }
         }
-        for o in gone {
-            p.delete(o);
+        for (o, class) in gone {
+            match classes.get(&o) {
+                Some(new) => p.reclass(o, class, *new),
+                None => p.delete(o),
+            }
         }
         for row in added.iter().filter(|r| r.class != Class::Untold) {
             p.add(row);

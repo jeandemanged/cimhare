@@ -302,8 +302,9 @@ pub struct Journal {
     marks: Vec<Mark>,
     next_mark: u64,
     listening: bool,
-    /// The last commit, when it is not recorded but someone listens.
-    latest: Option<Commit>,
+    /// The last commit, when it is not recorded but someone listens; with the load before it, if one
+    /// call made both.
+    latest: Vec<Commit>,
     /// See [`Dataset::prepare_load`].
     load: Option<Load>,
 }
@@ -327,7 +328,7 @@ impl Default for Journal {
             marks: vec![],
             next_mark: 0,
             listening: false,
-            latest: None,
+            latest: vec![],
             load: None,
         }
     }
@@ -351,7 +352,13 @@ impl Journal {
     }
     /// The last commit: recorded, or kept for listeners.
     pub fn latest(&self) -> Option<&Commit> {
-        self.commits.last().or(self.latest.as_ref())
+        self.commits.last().or(self.latest.last())
+    }
+    /// The commits from a number on that are recorded, or that are kept for listeners: those of the last
+    /// call that made any.
+    pub fn since(&self, number: u64) -> impl Iterator<Item = &Commit> {
+        let all = self.latest.iter().chain(&self.commits);
+        all.filter(move |c| c.number >= number)
     }
     /// A commit, applied or undone, by number.
     pub fn commit(&self, number: u64) -> Option<&Commit> {
@@ -417,7 +424,7 @@ impl Journal {
             self.commits.push(commit);
         } else if self.listening {
             commit.log = Log::default();
-            self.latest = Some(commit);
+            self.latest.push(commit);
         }
     }
     /// Drops what no checkpoint needs.
@@ -443,7 +450,7 @@ impl Dataset {
     pub fn set_listening(&mut self, on: bool) {
         self.journal.listening = on;
         if !on {
-            self.journal.latest = None;
+            self.journal.latest.clear();
         }
     }
     /// A position in the journal. Commits are recorded from the oldest checkpoint held on.
@@ -572,7 +579,8 @@ impl Dataset {
     }
     /// Records a commit made by a transaction.
     pub(crate) fn record(&mut self, log: Log, message: Option<String>, instances_before: usize) {
-        self.confirm_load();
+        self.journal.latest.clear();
+        self.add_load();
         let instances = (instances_before, self.instances.len());
         let classes = self.classes_in(&log.ops);
         self.journal
@@ -603,17 +611,31 @@ impl Dataset {
     }
     /// Records what [`prepare_load`](Self::prepare_load) prepared, if no commit did.
     pub fn confirm_load(&mut self) {
+        if self.journal.load.is_some() {
+            self.journal.latest.clear();
+            self.add_load();
+        }
+    }
+    fn add_load(&mut self) {
         if let Some(l) = self.journal.load.take() {
             self.journal
                 .add(l.log, l.classes, l.message, CommitKind::Load, l.instances);
         }
     }
-    /// Removes the instances from `first` on, just read and not changed since.
-    pub fn unload(&mut self, first: InstanceId) {
+    /// Removes the instances from `first` on, just read and not changed since. `ids` is what
+    /// [`id_count`](Self::id_count) was before.
+    pub fn unload(&mut self, first: InstanceId, ids: usize) {
         self.journal.load = None;
         let mut log = self.load_log(first);
         self.reverse(&mut log, None);
+        // also those that the instances only referred to
+        let new = (ids..self.core.ids.len()).map(|i| ObjectId(i as u32));
+        self.forgotten.extend(new);
         self.reindex_if_large();
+    }
+    /// How many object ids there are, with those of objects that are gone.
+    pub fn id_count(&self) -> usize {
+        self.core.ids.len()
     }
     /// What undoes the instances from `first` on, just read.
     fn load_log(&self, first: InstanceId) -> Log {

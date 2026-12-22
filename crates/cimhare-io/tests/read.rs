@@ -900,3 +900,294 @@ fn difference_forms() {
     let done = apply(&mut ds, &[bytes("e.xml", empty)], &o).unwrap();
     assert_eq!(done.instances.len(), 1);
 }
+
+/// Lets a difference supersede `ids` instead of `base`.
+fn superseding(input: Input, base: u32, ids: &[u32]) -> Input {
+    let Input::Bytes { name, data } = input else {
+        unreachable!()
+    };
+    let link = |n: &u32| format!("<md:Model.Supersedes rdf:resource=\"{}\"/>", id(*n));
+    let text = String::from_utf8(data).unwrap();
+    let all: String = ids.iter().map(link).collect();
+    Input::Bytes {
+        name,
+        data: text.replace(&link(&base), &all).into_bytes(),
+    }
+}
+/// A second model, with id 5.
+fn other(body: &str) -> Input {
+    let model = MODEL.replace("000000000001", "000000000005");
+    bytes("other.xml", bare(&format!("{model}{body}")))
+}
+fn name(x: &str) -> String {
+    format!("<c:Thing.name>{x}</c:Thing.name>")
+}
+
+#[test]
+fn a_value_that_two_files_have() {
+    let set = registry();
+    let o = ReadOptions::default();
+    let same = other(
+        "<c:Line rdf:about=\"#_a\"><c:Thing.name>A</c:Thing.name><x:note>old</x:note></c:Line>",
+    );
+    let note = |x: &str| format!("<x:note>{x}</x:note>");
+    let old = about("a", &(name("A") + &note("old")));
+    let new = about("a", &(name("Z") + &note("new")));
+    let d = superseding(difference(2, 1, &[], &old, &new), 1, &[1, 5]);
+    let mut ds = read(&set, &[base(), same], &o).unwrap().dataset;
+    apply(&mut ds, &[d], &o).unwrap();
+    let get = |ds: &Dataset| -> Vec<_> {
+        let a = attr(ds.profile_set(), "Thing.name");
+        let o = ds.object("_a").unwrap();
+        let all = o.fragments().map(|f| {
+            let notes = f.undeclared().map(|s| format!("{:?}", s.value));
+            (
+                format!(
+                    "{:?}",
+                    f.attributes()
+                        .filter(|v| v.0 == a)
+                        .map(|v| v.1)
+                        .collect::<Vec<_>>()
+                ),
+                notes.collect::<Vec<_>>().join(""),
+            )
+        });
+        all.collect()
+    };
+    let now = get(&ds);
+    assert_eq!(now.len(), 2);
+    assert!(
+        now.iter()
+            .all(|n| n.0.contains("\"Z\"") && n.1.contains("new") && !n.1.contains("old")),
+        "{now:?}"
+    );
+
+    // the object goes from both, though each value is there once
+    let all = "<c:Line rdf:about=\"#_a\"><c:Line.r>1.5</c:Line.r><c:Thing.name>Z</c:Thing.name><x:note>new</x:note></c:Line>";
+    let d = superseding(difference(3, 1, &[], all, ""), 1, &[1, 5]);
+    assert_eq!(apply(&mut ds, &[d], &o).unwrap().conflicts, []);
+    assert!(
+        ds.object("_a")
+            .is_none_or(|o| o.fragments().next().is_none())
+    );
+}
+
+#[test]
+fn a_difference_that_changes_the_class() {
+    let set = registry();
+    let o = ReadOptions::default();
+    let mut ds = read(&set, &[base()], &o).unwrap().dataset;
+    let class = |c: &str| format!("<c:{c} rdf:about=\"#_a\"/>");
+    let before = loaded(&ds);
+    let d = difference(
+        2,
+        1,
+        &[],
+        &class("Line"),
+        &(class("Pin") + &about("a", &name("Z"))),
+    );
+    // a name that is not removed is still a conflict
+    assert!(apply(&mut ds, &[d], &o).is_err());
+    assert_eq!(loaded(&ds), before);
+    let c = ds.checkpoint(None);
+    let d = difference(2, 1, &[], &class("Line"), &class("Pin"));
+    apply(&mut ds, &[d], &o).unwrap();
+    let a = ds.object("_a").unwrap();
+    assert_eq!(a.class().unwrap().local_name(), "Pin");
+    assert_eq!(a.fragments().count(), 1);
+    assert_eq!(line_r(&ds, "_a"), Some(1.5));
+    assert_eq!(
+        a.get(attr(ds.profile_set(), "Thing.name")),
+        Some(Value::Text("A"))
+    );
+    assert_eq!(a.fragments().next().unwrap().undeclared().count(), 1);
+    ds.undo_to(c).unwrap();
+    assert_eq!(loaded(&ds), before);
+}
+
+#[test]
+fn an_object_that_only_another_file_has() {
+    let set = registry();
+    let o = ReadOptions::default();
+    let files = [
+        base(),
+        other("<c:Line rdf:about=\"#_x\"><c:Thing.name>X</c:Thing.name></c:Line>"),
+    ];
+    let mut ds = read(&set, &files, &o).unwrap().dataset;
+    let e = apply(
+        &mut ds,
+        &[difference(2, 1, &[], "", &about("x", &r("9")))],
+        &o,
+    )
+    .unwrap_err();
+    let ReadError::Conflicts { conflicts, .. } = e else {
+        panic!("{e}")
+    };
+    assert_eq!(
+        (conflicts.len(), conflicts[0].kind),
+        (1, MisfitKind::Missing)
+    );
+    // with its class it is new there
+    let line = format!("<c:Line rdf:about=\"#_x\">{}</c:Line>", r("9"));
+    apply(&mut ds, &[difference(2, 1, &[], "", &line)], &o).unwrap();
+    assert_eq!(line_r(&ds, "_x"), Some(9.0));
+}
+
+#[test]
+fn earlier_ids_are_remembered() {
+    let set = registry();
+    let o = ReadOptions::default();
+    let step = |n: u32, base: u32, needs: &[u32], from: &str, to: &str| {
+        difference(n, base, needs, &about("a", &r(from)), &about("a", &r(to)))
+    };
+    let mut ds = read(&set, &[base(), other("")], &o).unwrap().dataset;
+    let c = ds.checkpoint(None);
+    apply(&mut ds, &[step(2, 1, &[], "1.5", "2")], &o).unwrap();
+    apply(&mut ds, &[step(3, 2, &[], "2", "3")], &o).unwrap();
+    apply(&mut ds, &[step(4, 1, &[3], "3", "4")], &o).unwrap();
+    assert_eq!(line_r(&ds, "_a"), Some(4.0));
+    let info = |ds: &Dataset| ds.instances().next().unwrap().info().clone();
+    assert_eq!(info(&ds).earlier, [id(1), id(2), id(3)]);
+    ds.undo_to(c).unwrap();
+    assert!(info(&ds).earlier.is_empty() && info(&ds).model == Some(id(1)));
+
+    // one that changed two files, then one that follows it, in another call
+    let both = superseding(step(2, 1, &[], "1.5", "2"), 1, &[1, 5]);
+    apply(&mut ds, &[both], &o).unwrap();
+    #[cfg(feature = "arrow")]
+    {
+        let mut file = vec![];
+        ds.write_binary(&mut file).unwrap();
+        ds = Dataset::read_binary(std::sync::Arc::clone(ds.profile_set()), &file).unwrap();
+    }
+    assert_eq!(info(&ds).shared, [id(2)]);
+    let done = apply(&mut ds, &[step(3, 2, &[], "2", "3")], &o).unwrap();
+    assert_eq!((done.instances.len(), line_r(&ds, "_a")), (2, Some(3.0)));
+}
+
+#[test]
+fn headers_after_a_difference() {
+    let set = registry();
+    let o = ReadOptions::default();
+    let d = || difference(2, 1, &[], "", &about("b", &r("5")));
+    let edit = |i: Input, f: &dyn Fn(String) -> String| {
+        let Input::Bytes { name, data } = i else {
+            unreachable!()
+        };
+        bytes(&name, f(String::from_utf8(data).unwrap()))
+    };
+    // without an id
+    let mut ds = read(&set, &[base()], &o).unwrap().dataset;
+    let none = edit(d(), &|t| {
+        t.replace(&format!(" rdf:about=\"{}\"", id(2)), "")
+    });
+    apply(&mut ds, &[none], &o).unwrap();
+    let eq = ds.instances().next().unwrap();
+    assert!(eq.info().model == Some(id(1)) && eq.is_changed());
+
+    // named twice
+    let mut ds = read(&set, &[base()], &o).unwrap().dataset;
+    let mut to = ReadOptions::default();
+    to.difference.to = vec!["eq.xml".into(), id(1)];
+    assert_eq!(apply(&mut ds, &[d()], &to).unwrap().instances.len(), 1);
+    assert_eq!(ds.instances().next().unwrap().info().model, Some(id(2)));
+
+    // a DifferenceSet for a FullModel
+    let nc = |n: u32, base: u32, from: &str, to: &str| {
+        let part = |s: &str, x: &str| {
+            let body = about("a", &r(x));
+            format!(
+                "<dcatcim:{s}Difference rdf:parseType=\"Statements\">{body}</dcatcim:{s}Difference>"
+            )
+        };
+        let text = format!(
+            r##"<dcatcim:DifferenceSet xmlns:dcatcim="https://cim4.eu/ns/dcatcim#" xmlns:dcat="http://www.w3.org/ns/dcat#" rdf:about="{}">
+            <dcat:version>{n}</dcat:version><dcat:previousVersion rdf:resource="{}"/>{}{}</dcatcim:DifferenceSet>"##,
+            id(n),
+            id(base),
+            part("reverse", from),
+            part("forward", to),
+        );
+        bytes(&format!("nc{n}.xml"), bare(&text))
+    };
+    let mut ds = read(&set, &[base()], &o).unwrap().dataset;
+    apply(&mut ds, &[nc(2, 1, "1.5", "2")], &o).unwrap();
+    let eq = ds.instances().next().unwrap();
+    let h = Header::of(eq).unwrap();
+    assert_eq!((h.id, h.version), (&*id(2), Some("2")));
+    assert_eq!((h.supersedes, h.profiles.len()), (vec![&*id(1)], 1));
+    let md = "http://iec.ch/TC57/61970-552/ModelDescription/1#";
+    assert!(eq.header().all(|s| s.predicate.starts_with(md)));
+
+    // and for a DCAT header, which keeps `dcat:previousVersion`
+    let dcat = format!(
+        r##"<dcat:Dataset xmlns:dcat="http://www.w3.org/ns/dcat#" xmlns:dct="http://purl.org/dc/terms/" rdf:about="{}">
+        <dcat:version>1</dcat:version><dct:conformsTo rdf:resource="http://example.org/EQ/1.2"/></dcat:Dataset>{LINES}"##,
+        id(1)
+    );
+    let mut ds = read(&set, &[bytes("eq.xml", bare(&dcat))], &o)
+        .unwrap()
+        .dataset;
+    apply(&mut ds, &[nc(2, 1, "1.5", "2")], &o).unwrap();
+    let h = Header::of(ds.instances().next().unwrap()).unwrap();
+    assert_eq!((h.version, h.supersedes), (Some("2"), vec![&*id(1)]));
+}
+
+#[test]
+fn dependencies_follow_several_differences() {
+    let set = registry();
+    let o = ReadOptions::default();
+    let ssh = MODEL.replace("000000000001", "000000000005");
+    let needs = format!(
+        "<md:Model.DependentOn rdf:resource=\"{}\"/></md:FullModel>",
+        id(1)
+    );
+    let ssh = ssh.replace("</md:FullModel>", &needs);
+    let ssh = bytes("ssh.xml", bare(&format!("{ssh}<c:Line rdf:ID=\"_s\"/>")));
+    let mut ds = read(&set, &[base(), ssh], &o).unwrap().dataset;
+    let change = |x: &str, y: &str| (about("a", &r(x)), about("a", &r(y)));
+    let (a, b) = (change("1.5", "2"), change("2", "3"));
+    let all = [
+        difference(2, 1, &[], &a.0, &a.1),
+        difference(3, 2, &[], &b.0, &b.1),
+    ];
+    apply(&mut ds, &all, &o).unwrap();
+    let mut t = ds.edit();
+    let s = t.dataset().object("_s").unwrap().id();
+    let name = attr(t.dataset().profile_set(), "Thing.name");
+    t.set(s, name, Value::Text("S")).unwrap();
+    t.commit().unwrap();
+    let dir = std::env::temp_dir().join(format!("cimhare-dep-{}", std::process::id()));
+    let report = write_dir(&mut ds, &dir, &WriteOptions::default());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(report.unwrap().not_loaded.is_empty());
+    let h = Header::of(ds.instances().nth(1).unwrap()).unwrap();
+    assert_eq!(h.dependent_on, [id(3)]);
+}
+
+#[test]
+fn a_failed_add_leaves_no_objects() {
+    let set = registry();
+    let o = ReadOptions::default();
+    let ds = read(&set, &[base()], &o).unwrap().dataset;
+    let count = ds.objects().count();
+    let pin = other("<c:Pin rdf:ID=\"_q\"><c:Pin.Line rdf:resource=\"#_nowhere\"/></c:Pin>");
+    let bad = difference(2, 1, &[], &about("a", &r("7")), "");
+    let (ds, e) = *read_more(ds, &[pin, bad], &o).unwrap_err();
+    assert!(matches!(e, ReadError::Conflicts { .. }));
+    assert_eq!(ds.objects().count(), count);
+    assert!(ds.object("_nowhere").is_none() && ds.unresolved().next().is_none());
+}
+
+#[test]
+fn differences_for_another_profile_set() {
+    let set = registry();
+    let d = difference(2, 1, &[], "", &about("a", &r("9")));
+    let Input::Bytes { name, data } = d else {
+        unreachable!()
+    };
+    let text = String::from_utf8(data).unwrap();
+    let text = text.replace("example.org/cim", "example.org/other");
+    let e = read(&set, &[base(), bytes(&name, text)], &ReadOptions::default()).unwrap_err();
+    assert!(matches!(e, ReadError::MixedProfileSets { .. }), "{e}");
+}

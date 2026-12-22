@@ -45,9 +45,11 @@ listeners work as usual:
     ```
 
 - **Which file changes:** the one whose model id the difference supersedes, or had before another difference. If a
-  difference supersedes an EQ and an SSH, each value goes to the file whose profile has it.
+  difference supersedes an EQ and an SSH, each value goes to the file whose profile has it. A value that both have, such
+  as the mRID, changes in both.
 - **The header:** the file takes the model id and the header of the difference, but keeps its profiles. If a difference
   changes two files, they keep their headers, and get new ids when you write them.
+- **Objects that get another class** keep all values that the difference does not mention.
 - **Objects that go:** what other files say about them stays, and so do links to them. `ds.unresolved` lists them. Often
   the matching SSH and TP come later.
 

@@ -116,6 +116,10 @@ impl Vocabulary {
     }
     /// The field of a predicate, in either vocabulary.
     pub fn field(predicate: &str) -> Option<Field> {
+        // what the headers of the Network Codes can have for `dct:replaces`
+        if predicate.strip_prefix(DCAT) == Some("previousVersion") {
+            return Some(Field::Supersedes);
+        }
         [Vocabulary::FullModel, Vocabulary::Dcat]
             .into_iter()
             .find_map(|v| {
@@ -152,7 +156,7 @@ pub struct Header<'d> {
     pub profiles: Vec<&'d str>,
     /// `Model.DependentOn`, `dct:requires`: identifiers of other models.
     pub dependent_on: Vec<&'d str>,
-    /// `Model.Supersedes`, `dct:replaces`: identifiers of other models.
+    /// `Model.Supersedes`, `dct:replaces`, `dcat:previousVersion`: identifiers of other models.
     pub supersedes: Vec<&'d str>,
     /// Anything else in the header.
     pub other: Vec<Statement<'d>>,

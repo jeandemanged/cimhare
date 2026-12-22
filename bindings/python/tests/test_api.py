@@ -883,6 +883,14 @@ def test_differences(ds, profiles):
     ds.add(first, to=["input-1"], message="Added")
     assert line.r == 2.5 and ds.history(cp)[-1].message == "Added"
 
+    # a load and a difference in one call are two events
+    listened = cimhare.read(A, profiles=profiles)
+    heard.clear()
+    with listened.subscribe(heard.append):
+        listened.add(B, first, record=True)
+    assert len(heard) == 2 and len(listened.instances) == 2
+    assert heard[1].touches("Line", "r") and not heard[0].touches("Line", "r")
+
     # with the models, in any order
     read = cimhare.read(second, first, A, B, profiles=profiles)
     assert read["_1"].r == 3.5 and len(read.instances) == 2

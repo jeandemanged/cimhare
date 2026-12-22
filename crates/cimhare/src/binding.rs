@@ -560,15 +560,14 @@ impl Model {
     fn has_listeners(&self) -> bool {
         self.listeners.all.lock().is_ok_and(|a| !a.is_empty())
     }
-    /// The event of the commit made since `before`, if any and if someone listens.
+    /// The events of the commits made since `before`, if someone listens.
     fn committed(&self, ds: &Dataset, before: u64) -> Vec<Event> {
         if !self.has_listeners() {
             return vec![];
         }
-        let latest = ds.journal().latest().filter(|c| c.number >= before);
-        let number = latest.map(|c| c.number);
-        let made = number.and_then(|n| event(ds, EventKind::Commit, n));
-        made.into_iter().collect()
+        let made = ds.journal().since(before);
+        made.filter_map(|c| event(ds, EventKind::Commit, c.number))
+            .collect()
     }
     fn deliver(&self, events: Vec<Event>) {
         let l = &self.listeners;

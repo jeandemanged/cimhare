@@ -124,8 +124,12 @@ pub fn read(
         None if registry.profile_sets().len() == 1 => {
             registry.profile_sets().next().ok_or(ReadError::NoModel)?
         }
-        None if heads.is_empty() => find_set(registry, &sources, &differences, options)?,
-        None => find_set(registry, &sources, &heads, options)?,
+        None => find_set(
+            registry,
+            &sources,
+            heads.iter().chain(&differences),
+            options,
+        )?,
     };
     let steps = plan(vec![], &sources, &heads, &differences, set, options)?;
     let differences = difference::read(&sources, differences, set, options)?;
@@ -208,6 +212,7 @@ fn more(
         Ok((parts, warnings, differences, steps))
     };
     let first = InstanceId::from_index(dataset.instances().len() as u32);
+    let ids = dataset.id_count();
     match parts() {
         Ok((parts, warnings, differences, steps)) => {
             let any = !parts.is_empty();
@@ -219,7 +224,7 @@ fn more(
                     .prepare_load(first, options.difference.message.as_deref());
             }
             if let Err(e) = apply_differences(&mut loaded, differences, steps, options) {
-                loaded.dataset.unload(first);
+                loaded.dataset.unload(first, ids);
                 return Err(Box::new((loaded.dataset, e)));
             }
             if record {
@@ -384,15 +389,15 @@ pub(crate) fn aliases(set: &ProfileSet, options: &ReadOptions) -> Vec<(String, S
     all
 }
 
-fn find_set<'r>(
+fn find_set<'r, 'h>(
     registry: &'r Registry,
-    sources: &[Source<'_>],
-    heads: &[(usize, Head)],
+    sources: &'h [Source<'_>],
+    heads: impl Iterator<Item = &'h (usize, Head)>,
     options: &ReadOptions,
 ) -> Result<&'r Arc<ProfileSet>, ReadError> {
     let mut found: Option<(&str, &Arc<ProfileSet>)> = None;
     let mut unknown = None;
-    for (s, h) in heads.iter().map(|(i, h)| (&sources[*i], h)) {
+    for (s, h) in heads.map(|(i, h)| (&sources[*i], h)) {
         let profiles = h.profiles();
         let mut namespaces: Vec<_> = h.prefixes.iter().map(|p| p.1.as_str()).collect();
         let mapped = known_aliases(options).filter(|a| namespaces.contains(&a.0));

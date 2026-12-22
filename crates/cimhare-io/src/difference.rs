@@ -3,15 +3,13 @@
 //! Difference models: their order, the models they change, and the header after.
 
 use crate::fill::{Fill, Head};
-use crate::header::{DCAT, Field, Header, Vocabulary};
+use crate::header::{DCT, Field, Header, Vocabulary};
 use crate::input::{self, Source};
 use crate::read::{aliases, parallel};
 use crate::write::OwnedValue;
 use crate::{Format, Input, ReadError, ReadOptions, Warning, cimxml};
 use cimhare_meta::{ProfileId, ProfileSet};
-use cimhare_store::{
-    Dataset, Instance, InstanceBuilder, InstanceId, Misfit, StatementValue, Transaction,
-};
+use cimhare_store::{Dataset, Instance, InstanceBuilder, InstanceId, Misfit, StatementValue};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -98,6 +96,8 @@ pub(crate) struct Model {
     name: String,
     /// The ids it has and had, as differences can all supersede the first version. See [`key`].
     ids: Vec<String>,
+    /// Differences that changed it together with other models.
+    shared: Vec<String>,
     supersedes: Vec<String>,
     profiles: Vec<ProfileId>,
 }
@@ -110,9 +110,13 @@ impl Model {
             _ => None,
         });
         let info = i.info();
+        let keys = |ids: &[String]| ids.iter().map(|i| key(i).to_owned()).collect::<Vec<_>>();
+        let mut ids = keys(&info.earlier);
+        ids.extend(info.model.iter().map(|m| key(m).to_owned()));
         Model {
             name: info.name.clone(),
-            ids: info.model.iter().map(|m| key(m).to_owned()).collect(),
+            ids,
+            shared: keys(&info.shared),
             supersedes: supersedes.collect(),
             profiles: info.profiles.clone(),
         }
@@ -124,6 +128,7 @@ impl Model {
         Model {
             name: head.name.as_ref().unwrap_or(&source.name).clone(),
             ids: id.map(str::to_owned).into_iter().collect(),
+            shared: vec![],
             supersedes: h.supersedes.iter().map(|i| key(i).to_owned()).collect(),
             profiles: profiles(&h, set),
         }
@@ -146,17 +151,10 @@ impl Links {
     fn new(source: &Source<'_>, head: &Head, set: &ProfileSet) -> Self {
         let h = head.header().unwrap_or_default();
         let owned = |i: &[&str]| i.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
-        let mut supersedes = owned(&h.supersedes);
-        // what the headers of the Network Codes have instead
-        let previous = format!("{DCAT}previousVersion");
-        supersedes.extend(h.other.iter().filter_map(|s| match s.value {
-            StatementValue::Iri(i) if s.predicate == previous => Some(i.to_owned()),
-            _ => None,
-        }));
         Links {
             name: source.name.clone(),
             id: h.id.to_owned(),
-            supersedes,
+            supersedes: owned(&h.supersedes),
             dependent_on: owned(&h.dependent_on),
             profiles: profiles(&h, set),
         }
@@ -184,23 +182,25 @@ pub(crate) fn plan(
 ) -> Result<Vec<Step>, ReadError> {
     let new = |(i, h): &(usize, Head)| Links::new(&sources[*i], h, set);
     let all: Vec<_> = differences.iter().map(new).collect();
-    // differences that change several models
-    let mut groups: Vec<(String, Vec<usize>)> = vec![];
     let mut steps = vec![];
     for difference in order(&all, &models)? {
         let d = &all[difference];
         let to = &options.difference.to;
         let targets = match to.is_empty() {
-            true => superseded(d, &models, &groups)?,
+            true => superseded(d, &models)?,
             false => named(d, to, &models)?,
         };
         let id = key(&d.id).to_owned();
         let mut had = vec![];
         if let [target] = targets[..] {
             had.clone_from(&models[target].ids);
-            models[target].ids.push(id);
-        } else {
-            groups.push((id, targets.clone()));
+        }
+        for i in targets.iter().filter(|_| !id.is_empty()) {
+            let m = &mut models[*i];
+            match targets.len() {
+                1 => m.ids.push(id.clone()),
+                _ => m.shared.push(id.clone()),
+            }
         }
         let ids = targets.iter().map(|i| InstanceId::from_index(*i as u32));
         steps.push(Step {
@@ -212,11 +212,16 @@ pub(crate) fn plan(
     Ok(steps)
 }
 
+/// The header of a difference.
+struct Said {
+    id: String,
+    fields: Vec<(Field, String)>,
+    statements: Vec<(String, OwnedValue)>,
+}
 /// A difference in memory.
 pub(crate) struct Difference {
     name: String,
-    id: String,
-    header: Vec<(String, OwnedValue)>,
+    header: Said,
     removed: InstanceBuilder,
     added: InstanceBuilder,
     warnings: Vec<Warning>,
@@ -239,15 +244,19 @@ pub(crate) fn read(
         if s.format != Format::CimXml {
             return Err(ReadError::DifferenceFormat(s.name.clone()));
         }
-        let id = head.header().unwrap_or_default().id.to_owned();
-        let header = head.header_statements();
+        let h = head.header().unwrap_or_default();
+        let (id, fields) = (h.id.to_owned(), fields(&h));
+        let header = Said {
+            id,
+            fields,
+            statements: head.header_statements(),
+        };
         let mut fill = Fill::new(&s.name, head, set, options, &aliases)?;
         fill.start_difference();
         s.open(|r| cimxml::difference(&s.name, r, &aliases, &mut fill))?;
         let (removed, added, warnings) = fill.finish_difference();
         Ok(Difference {
             name: s.name.clone(),
-            id,
             header,
             removed,
             added,
@@ -317,14 +326,19 @@ pub(crate) fn apply_all(
                 conflicts: misfits,
             });
         }
-        if let [target] = targets[..] {
-            let had = |id: &str| step.had.iter().any(|h| h == key(id));
-            let header = new_header(&mut t, target, &d.header, &had);
+        // without an id, the model keeps its own and gets a new one when written
+        if d.header.id.is_empty() {
+        } else if let [target] = targets[..] {
+            let header = new_header(t.dataset(), target, &d.header, &step.had);
             let header: Vec<_> = header.iter().map(|(p, v)| (p.as_str(), v.get())).collect();
-            t.set_header(target, Some(&d.id), &header);
+            t.set_header(target, Some(&d.header.id), &header);
             if misfits.is_empty() && !edited[0] {
                 // it is now exactly the model with this id
                 t.written(target);
+            }
+        } else {
+            for i in &targets {
+                t.add_shared(*i, &d.header.id);
             }
         }
         let file = &d.name;
@@ -359,11 +373,7 @@ fn positions(models: &[Model], f: impl Fn(&Model) -> bool) -> Vec<usize> {
 }
 
 /// The models that a difference supersedes.
-fn superseded(
-    d: &Links,
-    models: &[Model],
-    groups: &[(String, Vec<usize>)],
-) -> Result<Vec<usize>, ReadError> {
+fn superseded(d: &Links, models: &[Model]) -> Result<Vec<usize>, ReadError> {
     if d.supersedes.is_empty() {
         let message = "its header does not say which model it supersedes; name the file to change";
         return Err(base_error(d, message.into()));
@@ -373,11 +383,12 @@ fn superseded(
         let is = |i: &String| i == key(id);
         let mut found = positions(models, |m| m.ids.iter().any(is));
         if found.is_empty() {
-            if let Some(g) = groups.iter().find(|g| is(&g.0)) {
-                out.extend(&g.1);
+            let all = positions(models, |m| m.shared.iter().any(is));
+            if !all.is_empty() {
+                out.extend(all);
                 continue;
             }
-            // changed since, by an earlier call: its header still says so
+            // changed since, before it was read: its header still says so
             found = positions(models, |m| m.supersedes.iter().any(is));
         }
         if found.len() > 1 {
@@ -426,35 +437,72 @@ fn named(d: &Links, names: &[String], models: &[Model]) -> Result<Vec<usize>, Re
             _ => return Err(base_error(d, format!("several files are named {n}"))),
         }
     }
+    let mut seen = BTreeSet::new();
+    out.retain(|i| seen.insert(*i));
     Ok(out)
+}
+
+/// The fields of a header that a model takes from a difference.
+fn fields(h: &Header<'_>) -> Vec<(Field, String)> {
+    let single = [
+        (Field::Created, h.created),
+        (Field::ScenarioTime, h.scenario_time),
+        (Field::Version, h.version),
+        (Field::Description, h.description),
+        (Field::Authority, h.modeling_authority_set),
+    ];
+    let mut out: Vec<_> = single
+        .iter()
+        .filter_map(|(f, v)| Some((*f, *v.as_ref()?)))
+        .collect();
+    out.extend(h.dependent_on.iter().map(|i| (Field::DependentOn, *i)));
+    out.extend(h.supersedes.iter().map(|i| (Field::Supersedes, *i)));
+    out.into_iter().map(|(f, v)| (f, v.to_owned())).collect()
 }
 
 /// The header of a model after a difference: what the difference says, but the profiles of the model.
 fn new_header(
-    t: &mut Transaction<'_>,
+    ds: &Dataset,
     target: InstanceId,
-    difference: &[(String, OwnedValue)],
-    had: &dyn Fn(&str) -> bool,
+    difference: &Said,
+    had: &[String],
 ) -> Vec<(String, OwnedValue)> {
-    let old = t.dataset().instance(target).header();
+    let old = ds.instance(target).header();
     let old: Vec<(String, OwnedValue)> = old
         .filter_map(|s| Some((s.predicate.to_owned(), OwnedValue::of(&s.value)?)))
         .collect();
     let vocabulary = |h: &[(String, OwnedValue)]| Vocabulary::of(h.iter().map(|s| s.0.as_str()));
     if old.is_empty() {
-        return difference.to_vec();
+        return difference.statements.clone();
     }
-    if vocabulary(&old) != vocabulary(difference) {
-        return old;
-    }
-    let new = difference
-        .iter()
-        .filter(|(p, v)| match Vocabulary::field(p) {
-            Some(Field::Profile) => false,
-            // on an earlier version of the same model
-            Some(Field::DependentOn) => !matches!(v, OwnedValue::Iri(i) if had(i)),
-            _ => true,
-        });
+    let had = |id: &str| had.iter().any(|h| h == key(id));
+    let own = vocabulary(&old);
+    let mut old = old;
+    let header = if own == vocabulary(&difference.statements) {
+        difference.statements.clone()
+    } else {
+        // the same in the words of the model
+        for (p, v) in &mut old {
+            if p.strip_prefix(DCT) == Some("identifier") {
+                let id = &difference.id;
+                let id = id.strip_prefix("urn:uuid:").unwrap_or(id);
+                *v = OwnedValue::Text(id.to_owned(), None, None);
+            }
+        }
+        let value = |f: Field, v: &String| match own.takes_iri(f) {
+            true => OwnedValue::Iri(v.clone()),
+            false => OwnedValue::Text(v.clone(), None, None),
+        };
+        let all = difference.fields.iter();
+        all.map(|(f, v)| (own.predicate(*f), value(*f, v)))
+            .collect()
+    };
+    let new = header.iter().filter(|(p, v)| match Vocabulary::field(p) {
+        Some(Field::Profile) => false,
+        // on an earlier version of the same model
+        Some(Field::DependentOn) => !matches!(v, OwnedValue::Iri(i) if had(i)),
+        _ => true,
+    });
     let new: Vec<_> = new.cloned().collect();
     let mut out = old;
     out.retain(|(p, _)| {

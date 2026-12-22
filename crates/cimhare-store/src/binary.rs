@@ -486,6 +486,9 @@ struct InstanceArrays {
     aliases: Vec<u32>,
     prefix: Vec<String>,
     namespace: Vec<String>,
+    earlier: Vec<u32>,
+    shared: Vec<u32>,
+    other_model: Vec<String>,
     header: Vec<u32>,
     stmts: Stmts,
 }
@@ -512,6 +515,10 @@ impl InstanceArrays {
             self.prefix.push(p.clone());
             self.namespace.push(n.clone());
         }
+        self.earlier.push(count(info.earlier.len(), "models")?);
+        self.shared.push(count(info.shared.len(), "models")?);
+        let others = info.earlier.iter().chain(&info.shared);
+        self.other_model.extend(others.cloned());
         self.header.push(count(inst.header.len(), "statements")?);
         for s in &inst.header {
             self.stmts.push(0, s)?;
@@ -539,6 +546,9 @@ impl InstanceArrays {
         put("instance_aliases", prim::<UInt32Type>(self.aliases));
         put("prefix", Arc::new(StringArray::from(self.prefix)));
         put("namespace", Arc::new(StringArray::from(self.namespace)));
+        put("instance_earlier", prim::<UInt32Type>(self.earlier));
+        put("instance_shared", prim::<UInt32Type>(self.shared));
+        put("other_model", Arc::new(StringArray::from(self.other_model)));
         put("instance_header", prim::<UInt32Type>(self.header));
         self.stmts.arrays("header", out);
     }
@@ -1035,6 +1045,9 @@ impl<'a> Decoder<'a> {
         let mut alias_count = self.prim::<UInt32Type>("instance_aliases")?;
         let prefix = self.strings_of("prefix")?;
         let namespace = self.strings_of("namespace")?;
+        let mut earlier = self.prim::<UInt32Type>("instance_earlier")?;
+        let mut shared = self.prim::<UInt32Type>("instance_shared")?;
+        let other = self.strings_of("other_model")?;
         let mut header = self.prim::<UInt32Type>("instance_header")?;
         let mut stmts = self.stmts("header")?;
         let n = names.len();
@@ -1042,12 +1055,13 @@ impl<'a> Decoder<'a> {
             || model.len() != n
             || base.len() != n
             || prefix.len() != namespace.len()
-            || prefix.null_count() + namespace.null_count() > 0
+            || prefix.null_count() + namespace.null_count() + other.null_count() > 0
         {
             return Err(damaged("instances"));
         }
         let profiles = count(self.profiles.profiles().len(), "profiles")?;
         let mut next_prefix = 0;
+        let mut others = other.iter().flatten();
         let mut out = Vec::with_capacity(n);
         for i in 0..n {
             let text = |a: &StringArray| (!a.is_null(i)).then(|| a.value(i).to_owned());
@@ -1086,6 +1100,15 @@ impl<'a> Decoder<'a> {
                     }
                     .push(pair);
                     next_prefix += 1;
+                }
+            }
+            for (n, ids) in [
+                (earlier.one()?, &mut info.earlier),
+                (shared.one()?, &mut info.shared),
+            ] {
+                for _ in 0..n {
+                    let id = others.next().ok_or_else(|| damaged("models"))?;
+                    ids.push(id.to_owned());
                 }
             }
             let mut h = vec![];

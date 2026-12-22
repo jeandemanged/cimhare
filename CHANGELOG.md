@@ -11,6 +11,7 @@ the C ABI and the binary format.
   put in the order of what they supersede and depend on. One that does not fit the model is refused with all conflicts
   (`DifferenceError`, `DifferenceException`), or applied as far as possible with `on_conflict="ignore"`. In C:
   `cimhare_apply`, `cimhare_difference_conflicts`, and new fields of `cimhare_read_options`.
+- The binary format also keeps the model ids that a file had before. Write `.chb` files of 0.1.0 again.
 - A documentation site, <https://cimhare.readthedocs.io>, whose Python and Java examples are tests.
 - The README and the guide said that an unchanged file is written back byte for byte. It is not: its content is the
   same, but line ends, spaces and the like can differ.

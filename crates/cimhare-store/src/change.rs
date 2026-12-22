@@ -61,6 +61,8 @@ pub(crate) enum Undo {
         instance: u32,
         model: Option<String>,
         header: Vec<Stmt>,
+        earlier: Vec<String>,
+        shared: Vec<String>,
     },
 }
 
@@ -157,12 +159,21 @@ impl Dataset {
         header: Vec<Stmt>,
     ) {
         let data = &mut self.instances[instance as usize];
+        let (earlier, shared) = (data.info.earlier.clone(), data.info.shared.clone());
         let model = std::mem::replace(&mut data.info.model, model);
+        if let Some(m) = &model
+            && data.info.model != model
+            && !data.info.earlier.contains(m)
+        {
+            data.info.earlier.push(m.clone());
+        }
         let header = std::mem::replace(&mut data.header, header);
         log.undo.push(Undo::Header {
             instance,
             model,
             header,
+            earlier,
+            shared,
         });
         if self.journal.collecting() {
             log.ops.push(Op::Header {
@@ -170,6 +181,18 @@ impl Dataset {
             });
         }
         self.touch(log, instance);
+    }
+    /// Remembers a difference that changed this instance and others.
+    pub(crate) fn add_shared(&mut self, log: &mut Log, instance: u32, id: &str) {
+        let data = &mut self.instances[instance as usize];
+        log.undo.push(Undo::Header {
+            instance,
+            model: data.info.model.clone(),
+            header: data.header.clone(),
+            earlier: data.info.earlier.clone(),
+            shared: data.info.shared.clone(),
+        });
+        data.info.shared.push(id.to_owned());
     }
     /// Records a write as values set, or links made and removed.
     fn note_write(
@@ -451,12 +474,16 @@ impl Dataset {
                     instance,
                     model,
                     header,
+                    earlier,
+                    shared,
                 } => {
                     let data = &mut self.instances[instance as usize];
                     Undo::Header {
                         instance,
                         model: std::mem::replace(&mut data.info.model, model),
                         header: std::mem::replace(&mut data.header, header),
+                        earlier: std::mem::replace(&mut data.info.earlier, earlier),
+                        shared: std::mem::replace(&mut data.info.shared, shared),
                     }
                 }
                 Undo::Instance => match self.instances.pop() {

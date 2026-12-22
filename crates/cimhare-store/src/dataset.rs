@@ -449,6 +449,11 @@ pub struct InstanceInfo {
     pub name: String,
     /// IRI of the model, from the header.
     pub model: Option<String>,
+    /// IRIs that the model had before in this dataset, oldest first. Only the binary format keeps them.
+    pub earlier: Vec<String>,
+    /// IRIs of the difference models that changed it together with other instances. Only the binary
+    /// format keeps them.
+    pub shared: Vec<String>,
     /// Profiles from the header. An instance can have several.
     pub profiles: Vec<ProfileId>,
     /// `xmlns` declarations in source order: prefix, namespace.
