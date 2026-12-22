@@ -30,9 +30,9 @@ other profile published as RDFS. One engine written in Rust, with Python, Java a
 - **Built for grid-size models.** Data sits in a compact columnar store, not in a general RDF graph or one
   object per triple: whole models load in parallel, use little memory, and give columns of a class to
   NumPy or Arrow without walking objects.
-- **Faithful.** Unknown content, invalid values and the spelling of files are kept: an unchanged file is
-  written back byte for byte. Every published ENTSO-E conformity model is checked, triple by triple, against
-  a plain RDF parser after reading and after writing in each format.
+- **Faithful.** Unknown content, invalid values and the prefixes and identifier style of files are kept: a
+  file read and written again has the same content. Every published ENTSO-E conformity model is checked, triple
+  by triple, against a plain RDF parser after reading and after writing in each format.
 - **Model exchange built in.** Files keep their identity: writing renews the headers of changed files only
   (`Supersedes`, `DependentOn`, version), reports references that no file resolves, and points out the files
   left stale. NC and DCAT headers are understood as well as `md:FullModel`.
@@ -59,8 +59,8 @@ other profile published as RDFS. One engine written in Rust, with Python, Java a
 - **Journal.** Checkpoints, history with commit messages, net changes since a checkpoint, undo and redo,
   and listeners notified of every commit.
 - **Writing.** One file per instance, by profile or by file, with new headers for the files that changed
-  (`Supersedes`, `DependentOn`, version) and a check that every reference can be resolved. Byte-identical
-  output for unchanged files, or a canonical form.
+  (`Supersedes`, `DependentOn`, version) and a check that every reference can be resolved. Files
+  look like their sources, or have a canonical form.
 - **Formats.** CIM/XML, Turtle, N-Triples and TriG; `md:FullModel` and DCAT headers; a binary format of
   cimhare, about ten times faster than CIM/XML, for caching.
 - **Typed classes.** Generated per profile set: `line.r`, `line.has_r()`, `line.set_r(0.1)`, `ds.ac_line_segments()` in Python,
@@ -154,17 +154,6 @@ with ds.edit("New impedance of L1"):
 report = ds.write("out/", profiles=["SSH"])  # the edited SSH, with a new header
 ```
 
-Without the typed packages, with any profiles:
-
-```python
-import cimhare
-
-profiles = cimhare.load_profiles("CGMES/RDFS")
-ds = cimhare.read("grid.zip", "boundary/", profiles=profiles)
-lines = ds.objects("ACLineSegment")
-t = lines.columns("name", "r", "BaseVoltage/nominalVoltage")   # NumPy arrays
-```
-
 ## Java
 
 ```java
@@ -178,19 +167,11 @@ try (var ds = Cgmes3Dataset.read(Path.of("MicroGrid.zip"))) {
 
 Run with `--enable-native-access=ALL-UNNAMED`.
 
-## Command line
-
-```
-cimhare --profiles CGMES/RDFS inspect grid.zip
-cimhare --profiles CGMES/RDFS roundtrip --canonical grid.zip
-cimhare --profiles CGMES/RDFS codegen --name cgmes3 --lang python,java --java-package com.example.cgmes3 --out gen/
-```
-
 ## Documentation
 
-- [User guide](docs/user-guide.md): profiles, reading, navigation, columns, editing, journal, writing,
-  formats, typed classes, in Python, Java and C.
-- [Command line](docs/cli.md)
+- **[cimhare.readthedocs.io](https://cimhare.readthedocs.io):** a tutorial in Python and Java, how-to pages, and the
+  reference of both APIs.
+- [C API](docs/c.md) and [command line](docs/cli.md)
 - [Development guide](docs/development.md): building, testing, test data, releasing.
 - [Changelog](CHANGELOG.md)
 

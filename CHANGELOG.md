@@ -6,6 +6,13 @@ the C ABI and the binary format.
 
 ## Unreleased
 
+- A documentation site, <https://cimhare.readthedocs.io>, whose Python and Java examples are tests.
+- The README and the guide said that an unchanged file is written back byte for byte. It is not: its content is the
+  same, but line ends, spaces and the like can differ.
+- Files with only SHACL constraints are no longer listed as profiles. CGMES 3.0 has ten of them next to the RDFS, with
+  the keywords of the profiles, so a keyword such as `EQ` was refused as not unique. The typed packages leave them out.
+- The CGMES 3.0 packages only have the 11 current profile files: no drafts, and one file header profile instead of two.
+- When no single file can take a new object or value, the error names the files to choose from.
 - Java: the API no longer shows internal numbers. This breaks code written for 0.1.0, and typed classes must be
   generated again:
   - no more ids of objects, classes, properties, enumerations and literals (`id()`, `classId()`, `ids()`,
@@ -71,7 +78,7 @@ First beta release.
   the profiles.
 - Journal: checkpoints, history with messages, net changes, undo and redo, listeners.
 - Writing by file or by profile, with new headers for changed files and a reference check; CIM/XML, Turtle
-  and TriG; byte-identical or canonical output.
+  and TriG; output that looks like the source, or canonical.
 - A binary format for caching whole datasets.
 - Typed classes generated for any profile set (`cimhare codegen`), in Python and Java; packages for CGMES
   2.4.15, CGMES 3.0 and NC 2.5.

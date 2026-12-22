@@ -1,0 +1,1 @@
+../../../bindings/python/python/cimhare/__init__.pyi

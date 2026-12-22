@@ -23,7 +23,7 @@ impl Registry {
     /// Imports profiles from RDFS files as one set, and adds it under `name`.
     ///
     /// The files can come from several publications: CGMES 3.0 alone, or CGMES 3.0 and NC 2.5.0
-    /// together if one dataset must hold both. The RDFS dialect is detected per file. Known quirks
+    /// together if one dataset must hold both. Files with only SHACL constraints are left out. The RDFS dialect is detected per file. Known quirks
     /// are repaired and returned as diagnostics. Nothing is added if this returns an error.
     ///
     /// The result is shared, so datasets can keep it while more sets are loaded.
@@ -70,18 +70,25 @@ impl Registry {
         for s in sources {
             s.read(&mut files)?;
         }
-        if files.is_empty() {
+        let no_files = || {
             let names: Vec<_> = sources.iter().map(|s| format!("{s:?}")).collect();
-            return Err(Error::NoFiles(names.join(", ")));
+            Err(Error::NoFiles(names.join(", ")))
+        };
+        if files.is_empty() {
+            return no_files();
         }
         let entry = cache.map(|dir| cache::entry(dir, &files));
         let (mut set, diagnostics) = match entry.as_deref().and_then(cache::read) {
             Some(known) => known,
             None => {
-                let files: Vec<File> = files
+                let mut files: Vec<File> = files
                     .iter()
                     .map(|(name, data)| rdfs::read(name, data))
                     .collect::<Result<_, _>>()?;
+                files.retain(|f| !f.is_constraints());
+                if files.is_empty() {
+                    return no_files();
+                }
                 let imported = build(name, &files)?;
                 if let Some(entry) = entry {
                     cache::write(&entry, &imported);
@@ -143,6 +150,11 @@ impl Registry {
         }
         best(&|s| usize::from(namespaces.contains(&s.main_namespace.as_str())))
     }
+}
+
+/// Whether an RDF/XML file has only SHACL constraints. [`Registry::load`] leaves such files out.
+pub fn is_constraints(data: &[u8]) -> bool {
+    rdfs::read("", data).is_ok_and(|f| f.is_constraints())
 }
 
 /// Where to read RDFS from.

@@ -36,6 +36,15 @@ def test_cgmes3() -> None:
         assert len(lines) > 0 and all(line.mrid == line.m_rid for line in lines)
 
 
+def test_cgmes3_profiles() -> None:
+    """The RDFS folder of CGMES 3.0 also has constraints, drafts and an older header profile."""
+    import cimhare_cgmes3 as p
+
+    keywords = [x.keyword for x in p.profile_set().profiles]
+    assert keywords == ["DL", "DY", "EQ", "EQBD", "GL", "FH", "OP", "SC", "SV", "SSH", "TP"]
+    assert len(list((Path(p.__file__).parent / "profiles").iterdir())) == 11
+
+
 def test_create() -> None:
     import cimhare_cgmes3 as p
     import cimhare_cgmes24 as p24

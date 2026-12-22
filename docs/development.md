@@ -13,6 +13,7 @@
 | `crates/cimhare-cli` | The program `cimhare` |
 | `bindings/python` | Python package (PyO3, maturin); `packages/` the typed packages of the ENTSO-E profiles |
 | `bindings/java` | Maven project: `cimhare` (core, over the C library), `cimhare-cgmes24`, `-cgmes3`, `-nc25` |
+| `docs` | The documentation site (`pages`, `examples`), notes on the C API and the command line, and this guide |
 | `fuzz` | Fuzz targets of every reader (cargo-fuzz) |
 | `tests/data` | Small test files written for cimhare |
 | `ENTSOE` | The ENTSO-E test data: fetched, not committed |
@@ -26,7 +27,7 @@ Rules of the code:
 - Every reader has a fuzz target. Every repair of a faulty file gives a warning.
 - The Java and Python APIs have the same members, under each language's naming style;
   `bindings/python/tests/test_parity.py` checks the profile model.
-- Public API changes update the user guide, the Python stubs and the changelog.
+- Public API changes update the documentation, the Python stubs and the changelog.
 
 ## Tools
 
@@ -108,6 +109,31 @@ pip install bindings/python/packages/cimhare-cgmes3     # and the others
 pytest bindings/python/packages/test_packages.py
 ```
 
+## Documentation
+
+The site is <https://cimhare.readthedocs.io>. Its pages are in `docs/pages`, and
+[Zensical](https://zensical.org) builds it (`zensical.toml`):
+
+```sh
+uvx --python 3.13 --with-requirements docs/requirements.txt zensical serve
+```
+
+Pages must not drift from the code, so:
+
+- **Examples are tests.** A page never has code of its own: it includes a section of a test, between
+  `--8<-- [start:name]` and `--8<-- [end:name]`. The Python ones are in `docs/examples`, the Java ones in the
+  package `tutorial` of the tests of `bindings/java/cimhare-cgmes3` (and `-cgmes24`, `-nc25`). Results are shown as assertions, not as
+  printed output. Give each example in both languages.
+- **The Python API** comes from the stub `__init__.pyi`, which CI compares with the compiled module. Link to it
+  with ``[`add`][cimhare.Dataset.add]``.
+- **The build is strict:** a missing section, a broken link or an unknown API name stops it, in CI and on Read
+  the Docs. External links are not checked.
+
+To run the Python examples, once the typed packages are installed: `pytest docs/examples`. The Java ones run with
+`mvn test`.
+
+Read the Docs (`.readthedocs.yaml`) only turns the pages into HTML: it compiles nothing and runs no test.
+
 ## Fuzzing
 
 ```sh
@@ -120,7 +146,7 @@ nightly workflow fuzzes each target for five minutes.
 
 ## Continuous integration
 
-- `ci.yml`, on every push and pull request: formatting, clippy, docs, MSRV, and on Linux x86_64 and aarch64,
+- `ci.yml`, on every push and pull request: formatting, clippy, docs, the documentation site, MSRV, and on Linux x86_64 and aarch64,
   Windows x86_64 and macOS arm64 the Rust, C, Python and Java tests and the typed packages.
 - `nightly.yml`: the slow tests and fuzzing.
 - `prerelease.yml`, by hand, from `main`: a development build, see below.

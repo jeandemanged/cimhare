@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
-//! Generates typed classes for a profile set, one package per language (see "Typed classes" in `docs/user-guide.md`).
+//! Generates typed classes for a profile set, one package per language (see `docs/pages/tutorial/codegen.md`).
 //!
 //! [`Model`] gathers what every language needs, with names already free of collisions in each
 //! language; [`python`] writes the Python package and [`java`] the Java code.

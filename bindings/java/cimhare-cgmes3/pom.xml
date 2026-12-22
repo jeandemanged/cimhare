@@ -22,6 +22,9 @@
 
   <properties>
     <codegen.out>${project.build.directory}/codegen</codegen.out>
+    <!-- the folder also has an older header profile and drafts of the next edition: only the current files -->
+    <voc>${entsoe}/profiles/cgmes-3.0/CGMES/RDFS/61970-600-2_</voc>
+    <rdf>-AP-Voc-RDFS2020.rdf</rdf>
   </properties>
 
   <dependencies>
@@ -51,7 +54,7 @@
               <executable>${cimhare.program}</executable>
               <arguments>
                 <argument>--profiles</argument>
-                <argument>${entsoe}/profiles/cgmes-3.0/CGMES/RDFS</argument>
+                <argument>${voc}DiagramLayout${rdf}+${voc}Dynamics${rdf}+${voc}Equipment${rdf}+${voc}EquipmentBoundary${rdf}+${voc}GeographicalLocation${rdf}+${voc}Header${rdf}+${voc}Operation${rdf}+${voc}ShortCircuit${rdf}+${voc}StateVariables${rdf}+${voc}SteadyStateHypothesis${rdf}+${voc}Topology${rdf}</argument>
                 <argument>codegen</argument>
                 <argument>--name</argument>
                 <argument>cgmes3</argument>

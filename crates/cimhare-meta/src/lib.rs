@@ -53,4 +53,4 @@ pub use model::{
     Unit,
 };
 pub use profile::{ClassUsage, Profile, Resource, Role};
-pub use registry::{Registry, Source};
+pub use registry::{Registry, Source, is_constraints};

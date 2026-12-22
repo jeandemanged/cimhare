@@ -4,6 +4,7 @@ package io.github.jeandemanged.cimhare.cgmes3;
 
 import io.github.jeandemanged.cimhare.CimObject;
 import io.github.jeandemanged.cimhare.Dataset;
+import io.github.jeandemanged.cimhare.Profile;
 import io.github.jeandemanged.cimhare.ProfileSet;
 import io.github.jeandemanged.cimhare.WriteOptions;
 import io.github.jeandemanged.cimhare.cgmes3.ACLineSegment;
@@ -19,12 +20,21 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.NoSuchElementException;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Generated classes for CGMES 3.0 on MicroGrid BE: typed and dynamic access agree. */
 class Cgmes3Test {
+    /** The RDFS folder also has constraints, drafts and an older header profile. */
+    @Test
+    void profiles() {
+        assertEquals(List.of("DL", "DY", "EQ", "EQBD", "GL", "FH", "OP", "SC", "SV", "SSH", "TP"),
+                Cgmes3Dataset.profileSet().profiles().stream().map(Profile::keyword).toList());
+        assertEquals("http://iec.ch/TC57/ns/CIM/CoreEquipment-EU/3.0", Cgmes3Dataset.profileSet().profile("EQ").iri());
+    }
+
     static final Path BE = Path.of(System.getProperty("entsoe"), "conformity/3.0/casv3/"
             + "CGMES_ConformityAssessmentScheme_TestConfigurations_v3-0-3/v3.0/MicroGrid/MicroGid-BaseCase/MicroGrid-BE-MAS");
 

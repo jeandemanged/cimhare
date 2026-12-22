@@ -40,6 +40,14 @@ jobs:
           git diff --exit-code -- THIRD-PARTY-LICENSES.txt bindings/python/LICENSE bindings/python/NOTICE bindings/python/THIRD-PARTY-LICENSES.txt || {
             echo "::error::run scripts/third-party-licenses and commit the result"; exit 1; }
 
+  # the site as Read the Docs builds it; the examples run with the tests below
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uvx --python 3.13 --with-requirements docs/requirements.txt zensical build --clean --strict
+
   msrv:
     runs-on: ubuntu-latest
     steps:
@@ -112,3 +120,4 @@ jobs:
           source .venv/bin/activate 2>/dev/null || source .venv/Scripts/activate
           for d in packages/cimhare-*/; do uv pip install --no-deps "$d"; done
           pytest -q -p no:cacheprovider packages/test_packages.py
+          pytest -q -p no:cacheprovider ../../docs/examples

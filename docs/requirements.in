@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+# What builds the documentation. After a change:
+#   uv pip compile --universal --generate-hashes --python-version 3.13 docs/requirements.in -o docs/requirements.txt
+zensical
+mkdocstrings-python

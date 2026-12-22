@@ -37,10 +37,7 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
     };
     let sources: Vec<PathBuf> = common.profiles.iter().flat_map(|t| split(t).1).collect();
     // the code names its profiles by file name and its set by package name: no path of this machine
-    let mut files = vec![];
-    for s in &sources {
-        collect(s, &mut files)?;
-    }
+    let files = profile_files(&sources)?;
     let file_names: Vec<String> = files
         .iter()
         .filter_map(|f| f.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -61,7 +58,7 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
                     std::fs::write(&p, text)?;
                 }
                 if !o.no_profiles {
-                    copy_profiles(&sources, &dir.join(&o.name).join("profiles"))?;
+                    copy_profiles(&files, &dir.join(&o.name).join("profiles"))?;
                 }
                 writeln!(
                     out,
@@ -79,7 +76,7 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
                 let dir = o.out.join("java");
                 let copied = match o.no_profiles {
                     true => vec![],
-                    false => copy_profiles(&sources, &dir.join(java::profiles_dir(package)))?,
+                    false => copy_profiles(&files, &dir.join(java::profiles_dir(package)))?,
                 };
                 let mut options = java::Options::new(package, &o.name, &o.name);
                 options.version = env!("CARGO_PKG_VERSION").into();
@@ -106,12 +103,8 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
 }
 
 /// Copies the RDFS files, flattened, so that the package can read alone.
-fn copy_profiles(sources: &[PathBuf], to: &Path) -> Result<Vec<String>, Failure> {
+fn copy_profiles(files: &[PathBuf], to: &Path) -> Result<Vec<String>, Failure> {
     std::fs::create_dir_all(to)?;
-    let mut files = vec![];
-    for s in sources {
-        collect(s, &mut files)?;
-    }
     let mut names = vec![];
     for (i, f) in files.iter().enumerate() {
         let name = f
@@ -123,6 +116,20 @@ fn copy_profiles(sources: &[PathBuf], to: &Path) -> Result<Vec<String>, Failure>
         names.push(name);
     }
     Ok(names)
+}
+/// The files that the profile set was made from, without those that only have constraints.
+fn profile_files(sources: &[PathBuf]) -> Result<Vec<PathBuf>, Failure> {
+    let mut all = vec![];
+    for s in sources {
+        collect(s, &mut all)?;
+    }
+    let mut files = vec![];
+    for f in all {
+        if !cimhare::meta::is_constraints(&std::fs::read(&f)?) {
+            files.push(f);
+        }
+    }
+    Ok(files)
 }
 fn collect(p: &Path, files: &mut Vec<PathBuf>) -> Result<(), Failure> {
     if p.is_dir() {

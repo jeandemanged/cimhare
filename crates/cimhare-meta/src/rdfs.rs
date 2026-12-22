@@ -15,6 +15,7 @@ const DCAT: &str = "http://www.w3.org/ns/dcat#";
 const DCTERMS: &str = "http://purl.org/dc/terms/";
 const SCHEMA: [&str; 2] = ["http://schema.org/", "https://schema.org/"];
 const PROF: &str = "http://www.w3.org/ns/dx/prof/";
+const SHACL: &str = "http://www.w3.org/ns/shacl#";
 /// Namespaces whose statements describe a document (a vocabulary, a profile or one of its resources).
 const DESCRIPTIVE: [&str; 4] = [DCAT, DCTERMS, OWL, PROF];
 
@@ -100,6 +101,19 @@ pub(crate) struct File {
 }
 
 impl File {
+    /// A file of SHACL shapes. It has the header and keyword of its profile, but defines nothing: CGMES 3.0
+    /// has such files next to the RDFS.
+    pub fn is_constraints(&self) -> bool {
+        self.prof.is_empty()
+            && !self
+                .subjects
+                .values()
+                .any(|s| s.is_class() || s.is_property())
+            && self
+                .subjects
+                .values()
+                .any(|s| s.types.iter().any(|t| t.starts_with(SHACL)))
+    }
     pub fn at(&self, s: &Subject) -> SourceLocation {
         SourceLocation {
             source: self.name.clone(),
