@@ -102,6 +102,7 @@ def test_objects(ds, profiles):
     assert line["r"] == line["Line.r"] == line[NS + "Line.r"] == line[C.Line.r] == 1.5
     assert line.address is None and ds["_2"].name is None
     assert sorted(names(line.Pins)) == ["_p", "_r"] and ds["_p"].Line == line
+    assert line.class_info == ds.profiles.class_info("Line") and not hasattr(line.class_info, "id")
     assert line.class_name == "Line" and line.is_a("Thing") and line.is_a(C.Line) and not line.is_a("Pin")
     assert line.is_resolved and [i.name for i in line.instances] == ["input-1", "input-2"]
     assert {"r", "Pins", "iri", "to_dict"} <= set(dir(line)) and repr(line) == "<Line _1>"
@@ -139,7 +140,7 @@ def test_special_values(ds):
 
 def test_unresolved_and_unknown(ds):
     gone = ds["_s"].Line
-    assert not gone.is_resolved and gone.class_name is None and repr(gone) == "<unresolved _gone>"
+    assert not gone.is_resolved and gone.class_name is None and gone.class_info is None and repr(gone) == "<unresolved _gone>"
     assert names(ds.unresolved) == ["_gone"] and gone.instances == []
     with pytest.raises(cimhare.UnresolvedError, match="_gone"):
         gone.name

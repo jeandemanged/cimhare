@@ -4,7 +4,7 @@
 
 use crate::dataset::Instance;
 use crate::errors::{self, UnresolvedError};
-use crate::profiles::{Property, class_id};
+use crate::profiles::{ClassInfo, Property, class_id};
 use crate::shared::{Data, Member, Shared};
 use crate::value::{Out, dict, gather, new_value};
 use cimhare::binding::{Change, ModelError, NewValue};
@@ -162,10 +162,11 @@ pub(crate) fn links(data: &Shared<Data>, all: &[store::Link]) -> Vec<(Object, St
 }
 
 /// Members of [`Object`] that are not from the profiles.
-const OWN: [&str; 10] = [
+const OWN: [&str; 11] = [
     "iri",
     "mrid",
     "class_name",
+    "class_info",
     "is_resolved",
     "instances",
     "is_a",
@@ -307,6 +308,12 @@ impl Object {
     #[getter]
     fn class_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
         self.with(py, |_, o| o.class().map(|c| c.local_name().to_owned()))
+    }
+    /// Description of that class, or None.
+    #[getter]
+    fn class_info(&self, py: Python<'_>) -> PyResult<Option<ClassInfo>> {
+        let class = self.with(py, |_, o| o.class().map(|c| c.id()))?;
+        Ok(class.map(|c| ClassInfo::new(&self.data.meta, c)))
     }
     /// Whether some file describes the object.
     #[getter]

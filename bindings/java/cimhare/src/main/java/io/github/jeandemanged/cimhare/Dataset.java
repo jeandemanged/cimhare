@@ -116,8 +116,7 @@ public class Dataset implements AutoCloseable {
         for (int i = 0; i < n; i++) out.add(instance(i));
         return List.copyOf(out);
     }
-    /** The file with this name. */
-    public Instance instance(String name) {
+    Instance instance(String name) {
         for (var i : instances()) if (i.name().equals(name)) return i;
         throw new java.util.NoSuchElementException("no file " + name);
     }

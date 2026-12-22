@@ -59,6 +59,10 @@ class SmallTest {
         assertNull(r.inverse());
         assertEquals(List.of(eq), r.profiles());
         assertNull(r.multiplicity(profiles.profile("SSH")));
+        try (var other = ProfileSet.load(DATA.resolve("rdfs"))) { // not the same set
+            assertNull(r.multiplicity(other.profile("EQ")));
+            assertNotEquals(line, other.classInfo("Line"));
+        }
 
         var color = line.property("color").enumeration();
         assertSame(color, profiles.enumeration("Color"));

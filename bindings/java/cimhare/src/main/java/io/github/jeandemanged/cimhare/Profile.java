@@ -44,6 +44,9 @@ public final class Profile {
         }
     }
 
+    ProfileSet set() {
+        return set;
+    }
     int id() {
         return id;
     }

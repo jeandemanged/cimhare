@@ -17,6 +17,8 @@ the C ABI and the binary format.
     presence bitmap is gone, `isPresent(path, row)` stays;
   - `Dataset.subscribe` returns a `Subscription`, whose `close` throws no checked exception;
   - `has` replaces `hasTyped`; what only generated code needs is in `GeneratedCode`.
+- Python: `ClassInfo`, `PropertyInfo`, `EnumInfo` and `LiteralInfo` have no `id` any more, as in Java;
+  `Object.class_info` gives the class of an object.
 - Java: descriptions of classes, properties, enumerations and profiles are equal between a profile set and the
   datasets read with it.
 

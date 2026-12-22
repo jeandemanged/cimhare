@@ -109,6 +109,7 @@ public final class PropertyInfo {
     }
     /** Multiplicity in a profile; null if that profile does not include it. */
     public Multiplicity multiplicity(Profile profile) {
+        if (!profile.set().same(set)) return null;
         try (var arena = Arena.ofConfined()) {
             var min = arena.allocate(JAVA_INT);
             var max = arena.allocate(JAVA_INT);

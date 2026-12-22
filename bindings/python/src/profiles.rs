@@ -596,11 +596,6 @@ impl ClassInfo {
 }
 #[pymethods]
 impl ClassInfo {
-    /// Number of it in its profile set, the one Java and C use.
-    #[getter]
-    fn id(&self) -> u32 {
-        self.id.index()
-    }
     /// Local name.
     #[getter]
     fn name(&self) -> &str {
@@ -692,15 +687,6 @@ impl PropertyInfo {
 }
 #[pymethods]
 impl PropertyInfo {
-    /// Number of it in its profile set, the one Java and C use.
-    #[getter]
-    fn id(&self) -> u32 {
-        // attributes first, then association ends, as in C
-        match self.id {
-            PropertyId::Attribute(a) => a.index(),
-            PropertyId::End(e) => self.meta.set.attributes().len() as u32 + e.index(),
-        }
-    }
     /// Short name.
     #[getter]
     fn name(&self) -> &str {
@@ -838,11 +824,6 @@ impl EnumInfo {
 }
 #[pymethods]
 impl EnumInfo {
-    /// Number of it in its profile set, the one Java and C use.
-    #[getter]
-    fn id(&self) -> u32 {
-        self.id.index()
-    }
     /// Local name.
     #[getter]
     fn name(&self) -> &str {
@@ -882,11 +863,6 @@ pub(crate) struct LiteralInfo {
 }
 #[pymethods]
 impl LiteralInfo {
-    /// Number of it in its profile set, the one Java and C use.
-    #[getter]
-    fn id(&self) -> u32 {
-        self.id.index()
-    }
     /// Name without the enumeration, such as `kV` or `s`.
     #[getter]
     fn name(&self) -> &str {

@@ -288,6 +288,7 @@ pub(crate) fn reserved(lang: Lang) -> &'static [&'static str] {
             "mrid",
             "info",
             "class_name",
+            "class_info",
             "is_resolved",
             "instances",
             "is_a",
