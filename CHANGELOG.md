@@ -9,8 +9,8 @@ the C ABI and the binary format.
 - A documentation site, <https://cimhare.readthedocs.io>, whose Python and Java examples are tests.
 - The README and the guide said that an unchanged file is written back byte for byte. It is not: its content is the
   same, but line ends, spaces and the like can differ.
-- A profile keyword such as `EQ` finds the profile of CGMES 3.0. It was refused as not unique, because the constraint
-  files of ENTSO-E have the same keywords.
+- Files with only SHACL constraints are no longer listed as profiles. CGMES 3.0 has ten of them next to the RDFS, with
+  the keywords of the profiles, so a keyword such as `EQ` was refused as not unique. The typed packages leave them out.
 - When no single file can take a new object or value, the error names the files to choose from.
 - Java: the API no longer shows internal numbers. This breaks code written for 0.1.0, and typed classes must be
   generated again:

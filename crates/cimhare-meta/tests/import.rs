@@ -367,3 +367,20 @@ fn one_sided_inverse_is_paired() {
     let y = s.end(self::end(&s, &format!("{NS}y")));
     assert!(y.is_exchanged() && y.opposite().local_name() == "x");
 }
+
+#[test]
+fn constraints_are_not_a_profile() {
+    let shapes = rdfs(
+        r##"<rdf:Description rdf:about="#Shapes"><rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Ontology"/><keyword xmlns="http://www.w3.org/ns/dcat#">EQ</keyword></rdf:Description>
+<rdf:Description rdf:about="#Line"><rdf:type rdf:resource="http://www.w3.org/ns/shacl#NodeShape"/></rdf:Description>"##,
+    );
+    assert!(is_constraints(shapes.as_bytes()));
+    assert!(!is_constraints(EQ.as_bytes()));
+
+    let (with, _) = load(&[src("eq", EQ), src("shapes", &shapes)]).unwrap();
+    assert_eq!(with.profiles().len(), 1);
+    assert!(matches!(
+        load(&[src("shapes", &shapes)]),
+        Err(Error::NoFiles(_))
+    ));
+}

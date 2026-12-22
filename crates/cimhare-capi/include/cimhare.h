@@ -1838,7 +1838,7 @@ enum cimhare_status cimhare_unsubscribe(struct cimhare_dataset *dataset, uint64_
 uint32_t cimhare_profile_count(const struct cimhare_profiles *profiles);
 
 /**
- * Finds a profile by URI, or by keyword (`EQ`) if only one profile with classes has it.
+ * Finds a profile by URI, or by keyword (`EQ`) if only one profile of the set has it.
  */
 enum cimhare_status cimhare_profile(const struct cimhare_profiles *profiles,
                                     struct cimhare_str name,

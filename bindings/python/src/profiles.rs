@@ -76,7 +76,7 @@ impl ProfileSet {
         let all = self.meta.set.classes();
         all.map(|c| ClassInfo::new(&self.meta, c.id())).collect()
     }
-    /// A profile by URI, or by keyword (`EQ`) if one profile with classes has it.
+    /// A profile by URI, or by keyword (`EQ`) if one profile has it.
     fn profile(&self, name: &str) -> PyResult<Profile> {
         let p = names::profile(&self.meta.set, name).map_err(errors::key)?;
         Ok(Profile::new(&self.meta, p.id()))

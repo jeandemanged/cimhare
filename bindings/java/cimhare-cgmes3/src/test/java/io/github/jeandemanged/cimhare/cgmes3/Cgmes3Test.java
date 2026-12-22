@@ -4,6 +4,7 @@ package io.github.jeandemanged.cimhare.cgmes3;
 
 import io.github.jeandemanged.cimhare.CimObject;
 import io.github.jeandemanged.cimhare.Dataset;
+import io.github.jeandemanged.cimhare.Profile;
 import io.github.jeandemanged.cimhare.ProfileSet;
 import io.github.jeandemanged.cimhare.WriteOptions;
 import io.github.jeandemanged.cimhare.cgmes3.ACLineSegment;
@@ -25,9 +26,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Generated classes for CGMES 3.0 on MicroGrid BE: typed and dynamic access agree. */
 class Cgmes3Test {
-    /** The constraint files of the RDFS folder have the keyword EQ too, but no classes. */
+    /** The constraint files of the RDFS folder have the keywords of the profiles, but are none. */
     @Test
-    void profileByKeyword() {
+    void constraintsAreNotProfiles() {
+        for (Profile p : Cgmes3Dataset.profileSet().profiles())
+            assertFalse(p.title().contains("Constraints"), p.title());
         assertEquals("http://iec.ch/TC57/ns/CIM/CoreEquipment-EU/3.0", Cgmes3Dataset.profileSet().profile("EQ").iri());
     }
 

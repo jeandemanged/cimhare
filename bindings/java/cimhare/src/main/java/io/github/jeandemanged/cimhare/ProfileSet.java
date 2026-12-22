@@ -94,7 +94,7 @@ public final class ProfileSet implements AutoCloseable {
         int n = (int) Native.raw(Native.profile_count, pointer());
         return profiles(IntStream.range(0, n).toArray());
     }
-    /** A profile by URI, or by keyword ({@code EQ}) if one profile with classes has it. */
+    /** A profile by URI, or by keyword ({@code EQ}) if one profile has it. */
     public Profile profile(String name) {
         return profile(Native.lookup(Native.profile, pointer(), name));
     }

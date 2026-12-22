@@ -36,6 +36,17 @@ def test_cgmes3() -> None:
         assert len(lines) > 0 and all(line.mrid == line.m_rid for line in lines)
 
 
+def test_constraints_are_not_profiles() -> None:
+    """The RDFS folder of CGMES 3.0 has constraint files, with the keywords of the profiles."""
+    import cimhare_cgmes3 as p
+
+    profiles = p.profile_set().profiles
+    assert len(profiles) == 12
+    assert not [x.title for x in profiles if "Constraints" in x.title]
+    files = Path(p.__file__).parent / "profiles"
+    assert not list(files.glob("*SHACL*"))
+
+
 def test_create() -> None:
     import cimhare_cgmes3 as p
     import cimhare_cgmes24 as p24

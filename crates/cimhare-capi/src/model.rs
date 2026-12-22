@@ -151,7 +151,7 @@ pub unsafe extern "C" fn cimhare_profile_count(profiles: *const cimhare_profiles
     let found = unsafe { get(profiles) };
     found.map_or(0, |p| p.set.profiles().len() as u32)
 }
-/// Finds a profile by URI, or by keyword (`EQ`) if only one profile with classes has it.
+/// Finds a profile by URI, or by keyword (`EQ`) if only one profile of the set has it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_profile(
     profiles: *const cimhare_profiles,

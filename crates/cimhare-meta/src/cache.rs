@@ -21,13 +21,14 @@ use std::path::{Path, PathBuf};
 use xxhash_rust::xxh3::{Xxh3, xxh3_128};
 
 /// Entries of one importer do not fit another, also between two development versions.
-const IMPORTER: [&[u8]; 6] = [
+const IMPORTER: [&[u8]; 7] = [
     env!("CARGO_PKG_VERSION").as_bytes(),
     include_bytes!("build.rs"),
     include_bytes!("rdfs.rs"),
     include_bytes!("model.rs"),
     include_bytes!("cache.rs"),
     include_bytes!("profile.rs"),
+    include_bytes!("registry.rs"),
 ];
 
 type Imported = (ProfileSet, Vec<Diagnostic>);
