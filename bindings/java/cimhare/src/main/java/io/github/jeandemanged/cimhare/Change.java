@@ -14,11 +14,11 @@ import static java.lang.foreign.ValueLayout.*;
  * @param kind what changed
  * @param object the object; null for a file
  * @param property the property; null if none
- * @param file instance id; -1 if none
+ * @param file the file it is in; null if none
  * @param before the old value or target
  * @param after the new value or target
  */
-public record Change(Kind kind, CimObject object, PropertyInfo property, int file, Object before, Object after) {
+public record Change(Kind kind, CimObject object, PropertyInfo property, Instance file, Object before, Object after) {
     /** What changed. */
     public enum Kind {
         /** An object was created. */
@@ -57,7 +57,7 @@ public record Change(Kind kind, CimObject object, PropertyInfo property, int fil
         for (var r : rows) {
             var object = r.object() == Native.NONE ? null : ds.object(r.object());
             var property = r.property() == Native.NONE ? null : ds.profiles().property(r.property());
-            out.add(new Change(r.kind() < kinds.length ? kinds[r.kind()] : Kind.HEADER, object, property, r.file(),
+            out.add(new Change(r.kind() < kinds.length ? kinds[r.kind()] : Kind.HEADER, object, property, ds.instance(r.file()),
                     Values.value(ds, r.before(), object, property), Values.value(ds, r.after(), object, property)));
         }
         return out;

@@ -8,6 +8,8 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.function.Function;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,36 +28,30 @@ public class Dataset implements AutoCloseable {
     static final class Shared {
         final Handle handle;
         final ProfileSet profiles;
-        volatile Typer typer;
-        volatile Object generated;
+        /** The generated code in use, if any, and what types the objects. */
+        volatile GeneratedCode.Binding binding, typer;
+        /** Names of files by id, kept for the changes that name a removed one. */
+        final Map<Integer, String> names = new ConcurrentHashMap<>();
 
-        Shared(MemorySegment pointer) {
+        Shared(MemorySegment pointer, ProfileSet from) {
             this.handle = Handle.of(this, pointer, Native.dataset_free);
             try (var arena = Arena.ofConfined()) {
                 var out = arena.allocate(ADDRESS);
                 Native.invoke(Native.dataset_profiles, pointer, out);
-                this.profiles = new ProfileSet(out.get(ADDRESS, 0));
+                this.profiles = new ProfileSet(out.get(ADDRESS, 0), from);
             }
         }
     }
-    /** Makes the objects of a generated class. */
-    @FunctionalInterface
-    protected interface Typer {
-        /** The object, typed after its class; {@code plain} itself if no generated class fits. */
-        CimObject type(CimObject plain, int classId);
+    private Dataset(MemorySegment pointer, ProfileSet from) {
+        this.shared = new Shared(pointer, from);
     }
-
-    Dataset(MemorySegment pointer) {
-        this.shared = new Shared(pointer);
-    }
-    /** The same dataset, for a generated package: closing either closes both. */
-    protected Dataset(Dataset other) {
+    /**
+     * For generated code: the same dataset, whose objects are of the generated classes from now on, also through other
+     * wrappers. Closing either closes both.
+     */
+    protected Dataset(Dataset other, GeneratedCode code) {
         this.shared = other.shared;
-    }
-    /** The same dataset, whose objects the typer types from now on, also through other wrappers. */
-    protected Dataset(Dataset other, Typer typer) {
-        this.shared = other.shared;
-        this.shared.typer = typer;
+        this.shared.typer = code.bind(other);
     }
 
     /** Reads files, zips and directories with one profile set. */
@@ -70,7 +66,7 @@ public class Dataset implements AutoCloseable {
             var out = arena.allocate(ADDRESS);
             Native.invoke(Native.read, sets, 1L, Native.strs(arena, paths), (long) paths.length, options.segment(arena),
                     out);
-            return new Dataset(out.get(ADDRESS, 0));
+            return new Dataset(out.get(ADDRESS, 0), profiles);
         }
     }
     /** Reads more files into the dataset. */
@@ -92,18 +88,11 @@ public class Dataset implements AutoCloseable {
     public ProfileSet profiles() {
         return shared.profiles;
     }
-    /** For generated packages: how to type the objects returned from now on, also through other wrappers. */
-    protected final void setTyper(Typer typer) {
-        shared.typer = typer;
+    GeneratedCode.Binding binding() {
+        return shared.binding;
     }
-
-    /** For generated code: what it keeps with the dataset, such as resolved properties; null if nothing. */
-    public final Object generatedData() {
-        return shared.generated;
-    }
-    /** For generated code: keeps data with the dataset, also for other wrappers of it. */
-    public final void setGeneratedData(Object data) {
-        shared.generated = data;
+    void setBinding(GeneratedCode.Binding binding) {
+        shared.binding = binding;
     }
 
     /** What was repaired or looked odd, in input order. */
@@ -120,23 +109,28 @@ public class Dataset implements AutoCloseable {
         }
         return out;
     }
-    /** Names of the files (instances), by instance id. */
-    public List<String> instances() {
+    /** The files, in load order. */
+    public List<Instance> instances() {
         int n = (int) Native.raw(Native.instance_count, pointer());
-        var out = new ArrayList<String>(n);
-        try (var arena = Arena.ofConfined()) {
-            var s = arena.allocate(Native.STR);
-            for (int i = 0; i < n; i++) {
-                Native.invoke(Native.instance_name, pointer(), i, s);
-                out.add(Native.text(s));
+        var out = new ArrayList<Instance>(n);
+        for (int i = 0; i < n; i++) out.add(instance(i));
+        return List.copyOf(out);
+    }
+    Instance instance(String name) {
+        for (var i : instances()) if (i.name().equals(name)) return i;
+        throw new java.util.NoSuchElementException("no file " + name);
+    }
+    /** A file by id, also one that an undo removed; null for {@link Native#NONE}. */
+    Instance instance(int id) {
+        if (id == Native.NONE) return null;
+        if (id < (int) Native.raw(Native.instance_count, pointer())) {
+            try (var arena = Arena.ofConfined()) {
+                var s = arena.allocate(Native.STR);
+                Native.invoke(Native.instance_name, pointer(), id, s);
+                shared.names.put(id, Native.text(s));
             }
         }
-        return out;
-    }
-    int instanceId(String name) {
-        int i = instances().indexOf(name);
-        if (i < 0) throw new java.util.NoSuchElementException("no file " + name);
-        return i;
+        return new Instance(this, id, shared.names.getOrDefault(id, "?"));
     }
 
     /** The object with this IRI (or {@code _id}); null if the dataset has none. */
@@ -150,27 +144,30 @@ public class Dataset implements AutoCloseable {
         }
     }
     /** All objects of a class and its subclasses, in load order. */
-    public Objects objects(String className) {
-        return objects(profiles().classId(className));
+    public CimObjects<CimObject> objects(String className) {
+        return CimObjects.of(this, idsOfClass(profiles().classId(className)));
     }
     /** All objects, in load order. */
-    public Objects objects() {
-        return objects(Native.NONE);
+    public CimObjects<CimObject> objects() {
+        return CimObjects.of(this, idsOfClass(Native.NONE));
     }
-    /** All objects of a class by id, with subclasses. */
-    public Objects objects(int classId) {
+    /** For generated code: all objects of a class and its subclasses, as a generated class. */
+    protected final <T extends CimObject> CimObjects<T> objects(String iri, Class<T> type, Function<CimObject, T> make) {
+        return new CimObjects<>(this, idsOfClass(profiles().classId(iri)), type, make);
+    }
+    private int[] idsOfClass(int classId) {
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(Native.IDS);
             Native.invoke(Native.objects, pointer(), classId, out);
-            return new Objects(this, Native.ids(out));
+            return Native.ids(out);
         }
     }
 
     /** The object with this id, typed if a generated package is in use. */
-    public CimObject object(int id) {
+    CimObject object(int id) {
         var plain = new CimObject(this, id);
         var typer = shared.typer;
-        return typer == null ? plain : typer.type(plain, plain.classId());
+        return typer == null ? plain : typer.type(plain);
     }
 
     /** A group of changes, committed together by {@link Edit#commit}; rolled back if closed before. */
@@ -190,27 +187,31 @@ public class Dataset implements AutoCloseable {
     /** What deleting would delete, and what refuses, without changing anything. */
     public Deletion deletion(List<? extends CimObject> objects, boolean cascade) {
         try (var arena = Arena.ofConfined()) {
-            var ids = Native.ints(arena, Objects.idsOf(objects));
+            var ids = Native.ints(arena, CimObjects.idsOf(objects));
             var deleted = arena.allocate(Native.IDS);
             var refusing = arena.allocate(Native.IDS);
             Native.invoke(Native.deletion, pointer(), ids, (long) objects.size(), cascade, deleted, refusing);
             // the second array is valid with the first: both come from the same call
-            return new Deletion(new Objects(this, Native.ids(deleted)), new Objects(this, Native.ids(refusing)));
+            int[] d = Native.ids(deleted), r = Native.ids(refusing);
+            return new Deletion(CimObjects.of(this, d), CimObjects.of(this, r));
         }
     }
     /**
      * A new empty file with its header, such as an SSH file for objects another file defines.
      *
-     * @return its instance id
+     * @param name its name
+     * @param profiles keywords of its profiles, such as {@code SSH}
+     * @param dependsOn ids of the models it needs; can be empty
+     * @param scenarioTime the time it is for, as text; null for none
      */
-    public int newFile(String name, List<String> profiles, List<String> dependsOn, String scenarioTime) {
+    public Instance newFile(String name, List<String> profiles, List<String> dependsOn, String scenarioTime) {
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(JAVA_INT);
             Native.invoke(Native.new_file, pointer(), Native.str(arena, name),
                     Native.strs(arena, profiles.toArray(String[]::new)), (long) profiles.size(),
                     Native.strs(arena, dependsOn.toArray(String[]::new)), (long) dependsOn.size(),
                     Native.str(arena, scenarioTime), out);
-            return out.get(JAVA_INT, 0);
+            return instance(out.get(JAVA_INT, 0));
         }
     }
 
@@ -227,23 +228,20 @@ public class Dataset implements AutoCloseable {
                     options.segment(arena, this), report);
             // copy everything before the next call frees it
             int[] staleIds = status == Native.OK ? Native.idsAt(report, 24) : new int[0];
-            long files = report.get(JAVA_LONG, 0);
-            var missing = new ArrayList<WriteReport.Missing>();
+            int files = (int) report.get(JAVA_LONG, 0);
+            var rows = new ArrayList<int[]>();
             long n = report.get(JAVA_LONG, 16);
             if (n > 0) {
                 var m = report.get(ADDRESS, 8).reinterpret(n * Native.MISSING);
-                for (long i = 0; i < n; i++) {
-                    var row = m.asSlice(i * Native.MISSING, Native.MISSING);
-                    missing.add(new WriteReport.Missing(row.get(JAVA_INT, 0), row.get(JAVA_INT, 4), row.get(JAVA_INT, 8),
-                            row.get(JAVA_INT, 12)));
-                }
+                for (long i = 0; i < n; i++)
+                    rows.add(m.asSlice(i * Native.MISSING, Native.MISSING).toArray(JAVA_INT));
             }
-            if (status == Native.FORMAT && !missing.isEmpty()) throw new WriteException(Native.lastError(), missing);
-            Native.check(status);
-            var names = instances();
-            var stale = new ArrayList<String>();
-            for (int i : staleIds) stale.add(names.get(i));
-            return new WriteReport(files, missing, stale);
+            String error = status == Native.FORMAT && n > 0 ? Native.lastError() : null;
+            if (error == null) Native.check(status);
+            var missing = rows.stream().map(r -> new WriteReport.Missing(instance(r[0]), object(r[1]),
+                    profiles().property(r[2]), object(r[3]))).toList();
+            if (error != null) throw new WriteException(error, missing);
+            return new WriteReport(files, missing, Arrays.stream(staleIds).mapToObj(this::instance).toList());
         }
     }
     /**
@@ -309,7 +307,7 @@ public class Dataset implements AutoCloseable {
      * Calls the listener after each commit, undo and redo, on the thread that made it. Close the result to stop. An
      * exception in the listener is logged and does not undo anything.
      */
-    public AutoCloseable subscribe(Consumer<Event> listener) {
+    public Subscription subscribe(Consumer<Event> listener) {
         long key = NEXT.incrementAndGet();
         LISTENERS.put(key, new Target(this, listener));
         try (var arena = Arena.ofConfined()) {

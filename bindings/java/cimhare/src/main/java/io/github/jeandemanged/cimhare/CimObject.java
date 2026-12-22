@@ -5,11 +5,12 @@ package io.github.jeandemanged.cimhare;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandle;
+import java.util.function.Function;
 
 import static java.lang.foreign.ValueLayout.*;
 
 /**
- * An object of a dataset. Light: it only knows the dataset and a number, and caches nothing. Generated classes
+ * An object of a dataset. Light: it only knows its dataset, and caches nothing. Generated classes
  * extend it.
  */
 public class CimObject {
@@ -29,8 +30,7 @@ public class CimObject {
     public final Dataset dataset() {
         return dataset;
     }
-    /** Number in the dataset. */
-    public final int id() {
+    final int id() {
         return id;
     }
 
@@ -56,15 +56,20 @@ public class CimObject {
         }
     }
     /** Id of its most specific class; -1 if unresolved. */
-    public final int classId() {
+    final int classId() {
         try (var arena = Arena.ofConfined()) {
             return describe(arena).get(JAVA_INT, 16);
         }
     }
+    /** Its most specific class; null if unresolved. */
+    public final ClassInfo classInfo() {
+        int c = classId();
+        return c == Native.NONE ? null : dataset.profiles().classInfo(c);
+    }
     /** Local name of its class; null if unresolved. */
     public final String className() {
-        int c = classId();
-        return c == Native.NONE ? null : dataset.profiles().classInfo(c).name();
+        var c = classInfo();
+        return c == null ? null : c.name();
     }
     /** Whether a file describes it with a class. */
     public final boolean isResolved() {
@@ -94,8 +99,15 @@ public class CimObject {
     }
     /** Whether a file gives a value or a target. */
     public final boolean has(PropertyInfo p) {
-        if (p.isAssociation() && p.isMany()) return targets(p).size() > 0;
-        return get(p) != null;
+        if (p.isAssociation() && p.isMany()) return !targets(p).isEmpty();
+        var h = switch (p.valueType()) {
+            case FLOAT -> Native.get_float;
+            case INTEGER -> Native.get_integer;
+            case BOOLEAN -> Native.get_boolean;
+            case OBJECT -> Native.get_object;
+            default -> null;
+        };
+        return h == null ? get(p) != null : typed(h, p).present.get(JAVA_BOOLEAN, 0);
     }
     /** Whether a file gives a value or a target. */
     public final boolean has(String name) {
@@ -139,18 +151,6 @@ public class CimObject {
         var s = typed(Native.get_boolean, p);
         return s.present.get(JAVA_BOOLEAN, 0) ? s.value.get(JAVA_BOOLEAN, 0) : absent;
     }
-    /** Whether a Float, Integer or Boolean attribute has a value, without reading it as an object. */
-    public final boolean hasTyped(PropertyInfo p) {
-        var h = switch (p.valueType()) {
-            case FLOAT -> Native.get_float;
-            case INTEGER -> Native.get_integer;
-            case BOOLEAN -> Native.get_boolean;
-            case OBJECT -> Native.get_object;
-            default -> null;
-        };
-        if (h == null) return get(p) != null;
-        return typed(h, p).present.get(JAVA_BOOLEAN, 0);
-    }
     /** A Float attribute by name. */
     public final double getDouble(String name, double absent) {
         return getDouble(property(name), absent);
@@ -173,16 +173,27 @@ public class CimObject {
         return target(property(name));
     }
     /** All targets of an association, in either direction, each once. */
-    public final Objects targets(PropertyInfo p) {
+    public final CimObjects<CimObject> targets(PropertyInfo p) {
+        return CimObjects.of(dataset, targetIds(p));
+    }
+    private int[] targetIds(PropertyInfo p) {
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(Native.IDS);
             Native.invoke(Native.targets, dataset.pointer(), id, p.id(), out);
-            return new Objects(dataset, Native.ids(out));
+            return Native.ids(out);
         }
     }
     /** All targets by name. */
-    public final Objects targets(String name) {
+    public final CimObjects<CimObject> targets(String name) {
         return targets(property(name));
+    }
+    /** For generated code: the target as a generated class. */
+    protected final <T extends CimObject> T target(PropertyInfo p, Class<T> type, Function<CimObject, T> make) {
+        return CimObjects.as(target(p), type, make);
+    }
+    /** For generated code: the targets as a generated class. */
+    protected final <T extends CimObject> CimObjects<T> targets(PropertyInfo p, Class<T> type, Function<CimObject, T> make) {
+        return new CimObjects<>(dataset, targetIds(p), type, make);
     }
 
     /** Sets a value, or links to a CimObject; null removes. One commit. */

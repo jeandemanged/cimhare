@@ -4,6 +4,7 @@ package io.github.jeandemanged.cimhare;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.util.Arrays;
 import java.util.List;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -65,6 +66,10 @@ public record WriteOptions(boolean canonical, Headers headers, Check check, List
     public WriteOptions withFiles(String... names) {
         return new WriteOptions(canonical, headers, check, profiles, List.of(names), format);
     }
+    /** Only these files. */
+    public WriteOptions withFiles(Instance... instances) {
+        return withFiles(Arrays.stream(instances).map(Instance::name).toArray(String[]::new));
+    }
     /** Header handling. */
     public WriteOptions withHeaders(Headers h) {
         return new WriteOptions(canonical, h, check, profiles, files, format);
@@ -88,7 +93,7 @@ public record WriteOptions(boolean canonical, Headers headers, Check check, List
         s.set(JAVA_INT, 4, headers.ordinal());
         s.set(JAVA_INT, 8, check.ordinal());
         if (files != null) {
-            var ids = files.stream().mapToInt(ds::instanceId).toArray();
+            var ids = files.stream().mapToInt(f -> ds.instance(f).id()).toArray();
             s.set(ADDRESS, 16, Native.ints(arena, ids));
             s.set(JAVA_LONG, 24, ids.length);
         }

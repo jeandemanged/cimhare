@@ -8,4 +8,4 @@ package io.github.jeandemanged.cimhare;
  * @param deleted what would be deleted
  * @param refusing what needs a deleted object and stops the deletion; empty if it can go ahead
  */
-public record Deletion(Objects deleted, Objects refusing) {}
+public record Deletion(CimObjects<CimObject> deleted, CimObjects<CimObject> refusing) {}

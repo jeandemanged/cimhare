@@ -28,8 +28,7 @@ public final class LiteralInfo {
         }
     }
 
-    /** Number in the profile set. */
-    public int id() {
+    int id() {
         return id;
     }
     /** Full IRI. */
@@ -47,6 +46,15 @@ public final class LiteralInfo {
     /** Its enumeration. */
     public EnumInfo enumeration() {
         return set.enumInfo(enumeration);
+    }
+    /** The same one of the same profile set, as seen from the profile set or from a dataset read with it. */
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof LiteralInfo i && i.id == id && i.set.same(set);
+    }
+    @Override
+    public int hashCode() {
+        return id;
     }
     @Override
     public String toString() {

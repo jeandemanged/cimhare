@@ -3,19 +3,18 @@
 package io.github.jeandemanged.cimhare;
 
 import java.lang.foreign.Arena;
-import java.util.ArrayDeque;
 import java.util.List;
 
 import static java.lang.foreign.ValueLayout.JAVA_BOOLEAN;
 
-/** Description of a class. Made by its {@link ProfileSet}, once: the same class always gives the same object. */
+/** Description of a class. Made by its {@link ProfileSet}. */
 public final class ClassInfo {
     private final ProfileSet set;
     private final int id;
     private final String iri, name, documentation;
     private final List<String> stereotypes;
     private final boolean compound;
-    private final int[] superclasses, subclasses, properties, ownProperties, profiles;
+    private final int[] superclasses, directSuperclasses, subclasses, directSubclasses, properties, ownProperties, profiles;
 
     ClassInfo(ProfileSet set, int id) {
         this.set = set;
@@ -33,14 +32,15 @@ public final class ClassInfo {
             ownProperties = Native.idsAt(out, 104);
             profiles = Native.idsAt(out, 120);
             stereotypes = Native.textsAt(out, 136);
+            directSuperclasses = Native.idsAt(out, 152);
+            directSubclasses = Native.idsAt(out, 168);
         }
     }
 
     ProfileSet set() {
         return set;
     }
-    /** Number in the profile set. */
-    public int id() {
+    int id() {
         return id;
     }
     /** Full IRI. */
@@ -59,23 +59,27 @@ public final class ClassInfo {
     public List<String> stereotypes() {
         return stereotypes;
     }
-    /** Direct superclasses. */
+    /** All superclasses, nearest first. */
     public List<ClassInfo> superclasses() {
         return set.classInfos(superclasses);
     }
-    /** Direct subclasses. */
+    /** The superclasses one level up: one, or none for a root class, in the published profiles. */
+    public List<ClassInfo> directSuperclasses() {
+        return set.classInfos(directSuperclasses);
+    }
+    /** All subclasses, at any depth. */
     public List<ClassInfo> subclasses() {
         return set.classInfos(subclasses);
     }
+    /** The subclasses one level down. */
+    public List<ClassInfo> directSubclasses() {
+        return set.classInfos(directSubclasses);
+    }
     /** Whether it is {@code other} or one of its subclasses. */
     public boolean isA(ClassInfo other) {
-        if (other.set != set) return false;
-        var queue = new ArrayDeque<ClassInfo>(List.of(this));
-        while (!queue.isEmpty()) {
-            var c = queue.poll();
-            if (c == other) return true;
-            queue.addAll(c.superclasses());
-        }
+        if (!other.set.same(set)) return false;
+        if (other.id == id) return true;
+        for (int s : superclasses) if (s == other.id) return true;
         return false;
     }
     /** Attributes and associations, with inherited ones. */
@@ -97,6 +101,15 @@ public final class ClassInfo {
     /** The profiles that mention it. */
     public List<Profile> profiles() {
         return set.profiles(profiles);
+    }
+    /** The same one of the same profile set, as seen from the profile set or from a dataset read with it. */
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof ClassInfo i && i.id == id && i.set.same(set);
+    }
+    @Override
+    public int hashCode() {
+        return id;
     }
     @Override
     public String toString() {

@@ -40,10 +40,11 @@ class SmallTest {
         assertSame(eq, profiles.profile(eq.uris().get(0)));
         var thing = profiles.classInfo("Thing");
         var line = profiles.classInfo("Line");
-        assertSame(line, profiles.classInfo(line.id()));
+        assertSame(line, profiles.classInfo(line.iri()));
         assertEquals("Root of everything.", thing.documentation());
         assertTrue(thing.subclasses().contains(line));
         assertEquals(List.of(thing), line.superclasses());
+        assertEquals(List.of(thing), line.directSuperclasses());
         assertTrue(line.isA(thing) && !thing.isA(line) && !line.isCompound());
         assertEquals(ClassUsage.CONCRETE, eq.usage(line));
         assertTrue(eq.classes().contains(line) && line.profiles().contains(eq));
@@ -59,6 +60,10 @@ class SmallTest {
         assertNull(r.inverse());
         assertEquals(List.of(eq), r.profiles());
         assertNull(r.multiplicity(profiles.profile("SSH")));
+        try (var other = ProfileSet.load(DATA.resolve("rdfs"))) { // not the same set
+            assertNull(r.multiplicity(other.profile("EQ")));
+            assertNotEquals(line, other.classInfo("Line"));
+        }
 
         var color = line.property("color").enumeration();
         assertSame(color, profiles.enumeration("Color"));
@@ -88,6 +93,10 @@ class SmallTest {
         try (var ds = read()) {
             var line = ds.get("_1");
             assertEquals("Line", line.className());
+            // the classes of the dataset are those of the profile set it was read with
+            assertEquals(profiles.classInfo("Line"), line.classInfo());
+            assertTrue(line.classInfo().isA(profiles.classInfo("Thing")));
+            assertEquals(profiles.property("Line", "r"), line.property("r"));
             assertEquals("_1", line.iri());
             assertEquals(1.5, line.get("r"));
             assertEquals(1.5, line.getDouble("r", Double.NaN));
@@ -117,6 +126,10 @@ class SmallTest {
             assertFalse(line.has("Pins"));
             assertEquals(List.of(pins.get(0)), lines.follow("Pins").stream().filter(p -> p.equals(pins.get(0))).toList());
             assertEquals(1, ds.instances().size());
+            var file = ds.instances().get(0);
+            assertTrue(file.name().endsWith("forms.xml"), file.name());
+            assertEquals(file, ds.instance(file.name()));
+            assertThrows(NoSuchElementException.class, () -> ds.instance("nope"));
             assertFalse(ds.warnings().isEmpty());
         }
     }
@@ -125,12 +138,16 @@ class SmallTest {
     void columns() {
         try (var ds = read()) {
             var t = ds.objects("Line").columns("r", "name");
-            assertEquals("float", t.type(0));
-            assertEquals(1.5, t.doubles(0)[0]);
-            assertTrue(t.isPresent(0, 0));
-            assertFalse(t.isPresent(0, 1));
-            assertEquals("a <b> c", t.strings(1)[0]);
-            assertThrows(IllegalArgumentException.class, () -> t.longs(0));
+            assertEquals(ValueType.FLOAT, t.type("r"));
+            assertEquals(1.5, t.doubles("r")[0]);
+            assertTrue(t.isPresent("r", 0));
+            assertFalse(t.isPresent("r", 1));
+            assertEquals("a <b> c", t.strings("name")[0]);
+            assertThrows(IllegalArgumentException.class, () -> t.longs("r"));
+            assertThrows(NoSuchElementException.class, () -> t.doubles("x"));
+            assertThrows(IndexOutOfBoundsException.class, () -> t.isPresent("r", t.rows()));
+            var pins = ds.objects("Pin").columns("Line").objects("Line");
+            assertEquals(ds.get("_5"), pins[0]);
         }
     }
 
@@ -179,7 +196,7 @@ class SmallTest {
             var line = ds.get("_1");
             var events = new ArrayList<Event>();
             var sub = ds.subscribe(events::add);
-            try {
+            try (sub) {
                 line.set("r", 4.0);
                 try (var e = ds.edit("two")) {
                     e.set(line, "r", 5.0);
@@ -208,17 +225,39 @@ class SmallTest {
                 int seen = events.size();
                 line.set("r", 8.0);
                 assertEquals(seen, events.size());
-            } catch (Exception e) {
-                throw new AssertionError(e);
             }
             // a failing listener is logged, and the commit stays
             var failing = ds.subscribe(ev -> { throw new IllegalStateException("boom"); });
             line.set("r", 9.0);
             assertEquals(9.0, line.get("r"));
-            try {
-                failing.close();
-            } catch (Exception e) {
-                throw new AssertionError(e);
+            failing.close();
+        }
+    }
+
+    @Test
+    void files() {
+        try (var ds = read()) {
+            var events = new ArrayList<Event>();
+            try (var sub = ds.subscribe(events::add); var cp = ds.checkpoint(null)) {
+                assertNotNull(sub);
+                var file = ds.newFile("more.xml", List.of("EQ"), List.of(), null);
+                assertEquals("more.xml", file.name());
+                assertEquals(file, ds.instances().get(1));
+                try (var e = ds.edit()) {
+                    e.header(file, Edit.HeaderField.DESCRIPTION, "more");
+                    e.set(e.create("Line", "_more", file), "r", 1.0);
+                    e.commit();
+                }
+                var made = events.get(events.size() - 1).changes().stream().filter(c -> c.kind() == Change.Kind.CREATE)
+                        .findFirst().orElseThrow();
+                assertEquals(file, made.file());
+                assertEquals(ds.get("_more").iri(), made.object().iri());
+                ds.undoTo(cp);
+                assertEquals(1, ds.instances().size());
+                // the file is gone, and the change still names it
+                var gone = events.stream().flatMap(e -> e.changes().stream())
+                        .filter(c -> c.kind() == Change.Kind.REMOVE_FILE).findFirst().orElseThrow();
+                assertEquals("more.xml", gone.file().name());
             }
         }
     }
@@ -232,7 +271,12 @@ class SmallTest {
             assertFalse(report.missing().isEmpty()); // #_7#_8 is defined nowhere
             var ex = assertThrows(WriteException.class,
                     () -> ds.write(dir.resolve("strict"), WriteOptions.defaults().withCheck(WriteOptions.Check.FAIL)));
-            assertFalse(ex.missing().isEmpty());
+            assertEquals(report.missing(), ex.missing());
+            var missing = ex.missing().get(0);
+            assertEquals(ds.instances().get(0), missing.file());
+            assertTrue(missing.object().isResolved() && !missing.target().isResolved());
+            assertTrue(missing.property().isAssociation());
+            ds.write(dir.resolve("one"), WriteOptions.defaults().withFiles(missing.file()));
             try (var stream = Files.list(dir.resolve("out"))) {
                 var files = stream.toList();
                 assertEquals(1, files.size());

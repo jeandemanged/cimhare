@@ -596,11 +596,6 @@ impl ClassInfo {
 }
 #[pymethods]
 impl ClassInfo {
-    /// Number of it in its profile set, the one Java and C use.
-    #[getter]
-    fn id(&self) -> u32 {
-        self.id.index()
-    }
     /// Local name.
     #[getter]
     fn name(&self) -> &str {
@@ -621,15 +616,27 @@ impl ClassInfo {
     fn stereotypes(&self) -> Vec<&str> {
         self.meta.class(self.id).stereotypes().collect()
     }
-    /// Direct superclasses.
+    /// All superclasses, nearest first.
     #[getter]
     fn superclasses(&self) -> Vec<ClassInfo> {
+        let all = self.meta.class(self.id).ancestors();
+        all.map(|c| ClassInfo::new(&self.meta, c.id())).collect()
+    }
+    /// The superclasses one level up.
+    #[getter]
+    fn direct_superclasses(&self) -> Vec<ClassInfo> {
         let all = self.meta.class(self.id).superclasses();
         all.map(|c| ClassInfo::new(&self.meta, c.id())).collect()
     }
-    /// Direct subclasses.
+    /// All subclasses, at any depth.
     #[getter]
     fn subclasses(&self) -> Vec<ClassInfo> {
+        let all = self.meta.class(self.id).descendants();
+        all.map(|c| ClassInfo::new(&self.meta, c.id())).collect()
+    }
+    /// The subclasses one level down.
+    #[getter]
+    fn direct_subclasses(&self) -> Vec<ClassInfo> {
         let all = names::subclasses(self.meta.class(self.id));
         all.map(|c| ClassInfo::new(&self.meta, c.id())).collect()
     }
@@ -692,15 +699,6 @@ impl PropertyInfo {
 }
 #[pymethods]
 impl PropertyInfo {
-    /// Number of it in its profile set, the one Java and C use.
-    #[getter]
-    fn id(&self) -> u32 {
-        // attributes first, then association ends, as in C
-        match self.id {
-            PropertyId::Attribute(a) => a.index(),
-            PropertyId::End(e) => self.meta.set.attributes().len() as u32 + e.index(),
-        }
-    }
     /// Short name.
     #[getter]
     fn name(&self) -> &str {
@@ -838,11 +836,6 @@ impl EnumInfo {
 }
 #[pymethods]
 impl EnumInfo {
-    /// Number of it in its profile set, the one Java and C use.
-    #[getter]
-    fn id(&self) -> u32 {
-        self.id.index()
-    }
     /// Local name.
     #[getter]
     fn name(&self) -> &str {
@@ -882,11 +875,6 @@ pub(crate) struct LiteralInfo {
 }
 #[pymethods]
 impl LiteralInfo {
-    /// Number of it in its profile set, the one Java and C use.
-    #[getter]
-    fn id(&self) -> u32 {
-        self.id.index()
-    }
     /// Name without the enumeration, such as `kV` or `s`.
     #[getter]
     fn name(&self) -> &str {

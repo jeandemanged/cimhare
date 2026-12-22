@@ -401,7 +401,7 @@ typedef struct cimhare_class_info {
    */
   struct cimhare_str documentation;
   /**
-   * Direct superclasses.
+   * All superclasses, nearest first.
    */
   struct cimhare_ids superclasses;
   /**
@@ -413,7 +413,7 @@ typedef struct cimhare_class_info {
    */
   bool is_compound;
   /**
-   * Direct subclasses.
+   * All subclasses, at any depth.
    */
   struct cimhare_ids subclasses;
   /**
@@ -428,6 +428,14 @@ typedef struct cimhare_class_info {
    * Stereotypes that cimhare does not interpret, such as `European`.
    */
   struct cimhare_strs stereotypes;
+  /**
+   * The superclasses one level up.
+   */
+  struct cimhare_ids direct_superclasses;
+  /**
+   * The subclasses one level down.
+   */
+  struct cimhare_ids direct_subclasses;
 } cimhare_class_info;
 
 /**

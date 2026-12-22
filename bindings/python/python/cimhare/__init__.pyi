@@ -296,9 +296,6 @@ class ClassInfo:
     """A class of the profile set: a type of objects, or of compound values."""
 
     @property
-    def id(self) -> int:
-        """Number of it in its profile set, the one Java and C use."""
-    @property
     def name(self) -> str:
         """Local name, such as `ACLineSegment`."""
     @property
@@ -312,10 +309,16 @@ class ClassInfo:
         """Those cimhare does not interpret, such as `European`."""
     @property
     def superclasses(self) -> list[ClassInfo]:
-        """Direct superclasses."""
+        """All superclasses, nearest first."""
+    @property
+    def direct_superclasses(self) -> list[ClassInfo]:
+        """The superclasses one level up: one, or none for a root class, in the published profiles."""
     @property
     def subclasses(self) -> list[ClassInfo]:
-        """Direct subclasses."""
+        """All subclasses, at any depth."""
+    @property
+    def direct_subclasses(self) -> list[ClassInfo]:
+        """The subclasses one level down."""
     def is_a(self, other: ClassInfo) -> bool:
         """Whether it is `other` or one of its subclasses."""
     @property
@@ -338,9 +341,6 @@ class ClassInfo:
 class PropertyInfo:
     """An attribute or an end of an association, of a class of the profile set."""
 
-    @property
-    def id(self) -> int:
-        """Number of it in its profile set, the one Java and C use."""
     @property
     def name(self) -> str:
         """Short name, such as `r`."""
@@ -394,9 +394,6 @@ class EnumInfo:
     """An enumeration of the profile set, such as `UnitSymbol`."""
 
     @property
-    def id(self) -> int:
-        """Number of it in its profile set, the one Java and C use."""
-    @property
     def name(self) -> str:
         """Local name, such as `UnitSymbol`."""
     @property
@@ -413,9 +410,6 @@ class EnumInfo:
 class LiteralInfo:
     """A value of an enumeration, such as `UnitSymbol.kV`."""
 
-    @property
-    def id(self) -> int:
-        """Number of it in its profile set, the one Java and C use."""
     @property
     def name(self) -> str:
         """Without the enumeration, such as `kV` or `s`."""
@@ -776,7 +770,7 @@ class Header:
 
 @disjoint_base
 class Object:
-    """An object of a dataset. Light: it only knows the dataset and a number. Generated packages
+    """An object of a dataset. Light: it only knows its dataset. Generated packages
     subclass it.
 
     Properties of the class are Python attributes:
@@ -820,6 +814,9 @@ class Object:
         """Most specific class. `None` if no file describes the object, or if the profiles do not have
         the class."""
     @property
+    def class_info(self) -> ClassInfo | None:
+        """Description of that class. `None` where `class_name` is."""
+    @property
     def is_resolved(self) -> bool:
         """Whether some file describes the object. Reading a property of one that is not resolved
         raises `UnresolvedError`."""
@@ -862,8 +859,7 @@ _O = TypeVar("_O", bound=Object, default=Object, covariant=True)
 
 @disjoint_base
 class Objects(Sequence[_O]):
-    """Several objects, in order, held as an array of object numbers: a read-only sequence, like a
-    tuple, not a copy of the objects. The list is fixed when it is made; the objects are live.
+    """Several objects, in order: a read-only sequence, like a tuple, not a copy of the objects. The list is fixed when it is made; the objects are live.
 
     Generated packages give the class of the objects: `Objects[ACLineSegment]`.
     """

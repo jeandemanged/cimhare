@@ -155,9 +155,9 @@ int main(int argc, char **argv) {
   CHECK(usage == CIMHARE_CLASS_USAGE_CONCRETE);
   OK(cimhare_class(p, str("Thing"), &thing));
   OK(cimhare_class_describe(p, thing, &info));
-  CHECK(is(info.documentation, "Root of everything.") && info.subclasses.len > 0 && info.profiles.len >= 1);
+  CHECK(is(info.documentation, "Root of everything.") && info.subclasses.len >= info.direct_subclasses.len && info.direct_subclasses.len > 0 && info.profiles.len >= 1);
   OK(cimhare_class_describe(p, line, &info));
-  CHECK(info.superclasses.len == 1 && info.superclasses.ptr[0] == thing && info.stereotypes.len == 0);
+  CHECK(info.superclasses.len == 1 && info.superclasses.ptr[0] == thing && info.direct_superclasses.len == 1 && info.stereotypes.len == 0);
   int own_r = 0;
   for (size_t i = 0; i < info.own_properties.len; i++) own_r |= info.own_properties.ptr[i] == r_id;
   CHECK(own_r && info.own_properties.len < info.properties.len);

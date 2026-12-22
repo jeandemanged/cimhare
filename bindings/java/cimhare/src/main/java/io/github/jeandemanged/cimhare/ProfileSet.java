@@ -29,7 +29,11 @@ public final class ProfileSet implements AutoCloseable {
     private final Map<Integer, LiteralInfo> literalInfos = new ConcurrentHashMap<>();
     private final Map<Integer, ResourceInfo> resourceInfos = new ConcurrentHashMap<>();
 
-    ProfileSet(MemorySegment pointer) {
+    /** Same for all handles of one set: that of the user and those of the datasets read with it. */
+    private final Object identity;
+
+    ProfileSet(MemorySegment pointer, ProfileSet same) {
+        this.identity = same == null ? new Object() : same.identity;
         this.handle = Handle.of(this, pointer, Native.profiles_free);
     }
 
@@ -43,46 +47,21 @@ public final class ProfileSet implements AutoCloseable {
             var out = arena.allocate(ADDRESS);
             Native.invoke(Native.profiles_load, Native.str(arena, name), Native.strs(arena, paths), (long) paths.length,
                     cache, out);
-            return new ProfileSet(out.get(ADDRESS, 0));
+            return new ProfileSet(out.get(ADDRESS, 0), null);
         }
     }
 
-    /**
-     * Imports RDFS files carried as resources, such as those of a generated package: they are copied to a temporary
-     * directory, read through the disk cache, and deleted.
-     */
-    public static ProfileSet fromResources(ClassLoader loader, String directory, String name, String... files) {
-        try {
-            var dir = java.nio.file.Files.createTempDirectory("cimhare-profiles");
-            try {
-                for (var f : files) {
-                    try (var in = loader.getResourceAsStream(directory + "/" + f)) {
-                        if (in == null) throw new java.util.NoSuchElementException("no resource " + directory + "/" + f);
-                        java.nio.file.Files.copy(in, dir.resolve(f));
-                    }
-                }
-                return load(name, true, dir);
-            } finally {
-                try (var listed = java.nio.file.Files.list(dir)) {
-                    for (var f : listed.toList()) java.nio.file.Files.deleteIfExists(f);
-                }
-                java.nio.file.Files.deleteIfExists(dir);
-            }
-        } catch (java.io.IOException e) {
-            throw new java.io.UncheckedIOException(e);
-        }
+    boolean same(ProfileSet other) {
+        return other.identity == identity;
     }
-
     MemorySegment pointer() {
         return handle.get();
     }
 
-    /** Number of classes; class ids go from 0 to this. */
-    public int classCount() {
+    private int classCount() {
         return (int) Native.raw(Native.class_count, pointer());
     }
-    /** Id of a class by local name, or by IRI if several have that local name. */
-    public int classId(String name) {
+    int classId(String name) {
         return classes.computeIfAbsent(name, n -> Native.lookup(Native.class_, pointer(), n));
     }
 
@@ -103,8 +82,7 @@ public final class ProfileSet implements AutoCloseable {
     public ClassInfo classInfo(String name) {
         return classInfo(classId(name));
     }
-    /** A class by id. */
-    public ClassInfo classInfo(int classId) {
+    ClassInfo classInfo(int classId) {
         return classInfos.computeIfAbsent(classId, c -> new ClassInfo(this, c));
     }
     /** All enumerations. */
@@ -119,8 +97,7 @@ public final class ProfileSet implements AutoCloseable {
         return enumInfo(Native.lookup(Native.enumeration, pointer(), name));
     }
 
-    /** A property of a class, its own or inherited, by short name ({@code r}), local name or IRI. */
-    public PropertyInfo property(int classId, String name) {
+    PropertyInfo property(int classId, String name) {
         return properties.computeIfAbsent(classId, c -> new ConcurrentHashMap<>()).computeIfAbsent(name, n -> {
             try (var arena = Arena.ofConfined()) {
                 var out = arena.allocate(JAVA_INT);
@@ -129,12 +106,11 @@ public final class ProfileSet implements AutoCloseable {
             }
         });
     }
-    /** A property of a class by name. */
+    /** A property of a class, its own or inherited, by short name ({@code r}), local name or IRI. */
     public PropertyInfo property(String className, String name) {
         return property(classId(className), name);
     }
-    /** A property by id. */
-    public PropertyInfo property(int id) {
+    PropertyInfo property(int id) {
         return byId.computeIfAbsent(id, i -> new PropertyInfo(this, i));
     }
 

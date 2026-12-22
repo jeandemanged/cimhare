@@ -6,6 +6,24 @@ the C ABI and the binary format.
 
 ## Unreleased
 
+- Java: the API no longer shows internal numbers. This breaks code written for 0.1.0, and typed classes must be
+  generated again:
+  - no more ids of objects, classes, properties, enumerations and literals (`id()`, `classId()`, `ids()`,
+    `objects(int)`, …); `CimObject.classInfo()` gives the class of an object;
+  - files are `Instance` objects instead of numbers, in `Dataset.instances()`, `newFile`, `Edit`, `Change` and
+    `WriteReport`; `WriteReport.Missing` holds the file, objects and property themselves;
+  - `CimObjects<T>` replaces `Objects` and `TypedObjects`;
+  - `Table` columns are found by path (`t.doubles("r")`), have a `ValueType`, and give objects instead of ids; the
+    presence bitmap is gone, `isPresent(path, row)` stays;
+  - `Dataset.subscribe` returns a `Subscription`, whose `close` throws no checked exception;
+  - `has` replaces `hasTyped`; what only generated code needs is in `GeneratedCode`.
+- Python: `ClassInfo`, `PropertyInfo`, `EnumInfo` and `LiteralInfo` have no `id` any more, as in Java;
+  `Object.class_info` gives the class of an object.
+- `ClassInfo.superclasses` gives all superclasses, nearest first, and `subclasses` all subclasses; they gave one
+  level. `direct_superclasses` and `direct_subclasses` (`directSuperclasses()`, … in Java) give that. The same in C.
+- Java: descriptions of classes, properties, enumerations and profiles are equal between a profile set and the
+  datasets read with it.
+
 ## 0.1.0 – 2026-12-21
 
 First beta release.

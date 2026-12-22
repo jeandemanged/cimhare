@@ -11,14 +11,14 @@ import java.util.List;
  * @param missing references that neither their file nor a file it depends on defines
  * @param stale files not written that still name a replaced header id
  */
-public record WriteReport(long fileCount, List<Missing> missing, List<String> stale) {
+public record WriteReport(int fileCount, List<Missing> missing, List<Instance> stale) {
     /**
      * A reference that reaches no object.
      *
-     * @param file instance id of the file
-     * @param object id of the object that refers
-     * @param property id of the property
-     * @param target id of the object referred to
+     * @param file the file
+     * @param object the object that refers
+     * @param property the property
+     * @param target the object referred to
      */
-    public record Missing(int file, int object, int property, int target) {}
+    public record Missing(Instance file, CimObject object, PropertyInfo property, CimObject target) {}
 }
