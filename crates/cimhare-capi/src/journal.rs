@@ -73,6 +73,9 @@ pub struct cimhare_change {
     /// For `CREATE` and `DELETE`: class of the object, which a deleted one no longer has; otherwise, or
     /// if unknown, `UINT32_MAX`.
     pub class_id: u32,
+    /// For `CREATE`: no file described the object before, so it is new. For `DELETE`: no file describes it
+    /// after, so it is gone. Otherwise false. The other changes only start or stop what one file says.
+    pub alone: bool,
     /// Before: a value, or the target of a link (type `OBJECT`).
     pub before: *const cimhare_value,
     /// Number of values before: 0 if there was none, more than 1 for an attribute with several.
@@ -128,6 +131,7 @@ fn changes(keep: &mut Keep, ds: &Dataset, ops: &[Op]) -> Result<Vec<cimhare_chan
             property: op.property().map_or(NO_ID, |p| number(set, p)),
             instance: op.instance().index() as u32,
             class_id: NO_ID,
+            alone: false,
             before: std::ptr::null(),
             before_count: 0,
             after: std::ptr::null(),
@@ -140,11 +144,13 @@ fn changes(keep: &mut Keep, ds: &Dataset, ops: &[Op]) -> Result<Vec<cimhare_chan
             v
         };
         match op {
-            Op::Create { class, .. } => {
+            Op::Create { class, alone, .. } => {
+                c.alone = *alone;
                 c.kind = cimhare_change_kind::Create;
                 c.class_id = class.map_or(NO_ID, |c| c.index());
             }
-            Op::Delete { class, .. } => {
+            Op::Delete { class, alone, .. } => {
+                c.alone = *alone;
                 c.kind = cimhare_change_kind::Delete;
                 c.class_id = class.map_or(NO_ID, |c| c.index());
             }

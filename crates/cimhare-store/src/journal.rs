@@ -9,7 +9,7 @@ use crate::change::{Log, Undo};
 use crate::core::{Cell, RowCells};
 use crate::{Dataset, EditError, InstanceId, ObjectId, Spelling, Value};
 use cimhare_meta::{AttrId, ClassId, EndId, PropertyId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::time::SystemTime;
 
@@ -65,6 +65,8 @@ pub enum Op {
         instance: InstanceId,
         /// Whether the instance defines the object (`rdf:ID`), and not only adds to it.
         defines: bool,
+        /// Whether no instance described the object before: see [`existence`].
+        alone: bool,
     },
     /// An instance no longer describes the object.
     Delete {
@@ -76,6 +78,8 @@ pub enum Op {
         instance: InstanceId,
         /// Whether the instance defined the object.
         defines: bool,
+        /// Whether no other instance describes the object after.
+        alone: bool,
     },
     /// The values of an attribute in one instance changed.
     Set {
@@ -126,22 +130,26 @@ impl Op {
                 class,
                 instance,
                 defines,
+                alone,
             } => Op::Delete {
                 object,
                 class,
                 instance,
                 defines,
+                alone,
             },
             Op::Delete {
                 object,
                 class,
                 instance,
                 defines,
+                alone,
             } => Op::Create {
                 object,
                 class,
                 instance,
                 defines,
+                alone,
             },
             Op::Set {
                 object,
@@ -544,6 +552,7 @@ impl Dataset {
             let instance = InstanceId(i as u32);
             log.ops.push(Op::AddInstance { instance });
         }
+        let mut seen: HashSet<ObjectId> = HashSet::new();
         for (t, tab) in self.core.tables.iter().enumerate() {
             if (tab.instance as usize) < first {
                 continue;
@@ -561,11 +570,15 @@ impl Dataset {
                         let mut p = self.instance(instance).profiles();
                         p.any(|p| p.defines(c))
                     });
+                let mut others = self.fragments_of(object).iter();
+                let known =
+                    others.any(|f| (self.core.tables[f.0 as usize].instance as usize) < first);
                 log.ops.push(Op::Create {
                     object,
                     class: tab.class,
                     instance,
                     defines,
+                    alone: seen.insert(object) && !known,
                 });
                 for col in &tab.cols {
                     let cells: Vec<Cell> = col.cells(row).collect();
@@ -608,8 +621,33 @@ impl Dataset {
     }
 }
 
+/// Whether an object was there before some changes, and is after: some instance describes it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Existence {
+    /// Before the first change.
+    pub before: bool,
+    /// After the last change.
+    pub after: bool,
+}
+/// The existence of each object that an instance starts or stops to describe in `ops`, which are changes in
+/// order. An object is created if it was not there before and is after, whatever a single instance does.
+pub fn existence(ops: &[Op]) -> HashMap<ObjectId, Existence> {
+    let mut found: HashMap<ObjectId, Existence> = HashMap::new();
+    for op in ops {
+        let (object, before, after) = match op {
+            Op::Create { object, alone, .. } => (*object, !alone, true),
+            Op::Delete { object, alone, .. } => (*object, true, !alone),
+            _ => continue,
+        };
+        let e = found.entry(object).or_insert(Existence { before, after });
+        e.after = after;
+    }
+    found
+}
+
 /// The net effect of changes in order.
 fn net(path: Vec<Op>) -> Vec<Op> {
+    let exists = existence(&path);
     // what each key had first, and has last
     let mut sets: HashMap<(ObjectId, AttrId, InstanceId), (usize, Values, Values)> = HashMap::new();
     let mut links: HashMap<(ObjectId, EndId, ObjectId, InstanceId), (usize, i32)> = HashMap::new();
@@ -737,6 +775,19 @@ fn net(path: Vec<Op>) -> Vec<Op> {
     for mut part in [first, middle, last] {
         part.sort_by_key(|p| p.0);
         out.extend(part.into_iter().map(|p| p.1));
+    }
+    // an object that is new is so in its first change, and one that is gone in its last
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+    for op in &mut out {
+        if let Op::Create { object, alone, .. } = op {
+            *alone = !exists[object].before && seen.insert(*object);
+        }
+    }
+    seen.clear();
+    for op in out.iter_mut().rev() {
+        if let Op::Delete { object, alone, .. } = op {
+            *alone = !exists[object].after && seen.insert(*object);
+        }
     }
     out
 }

@@ -630,6 +630,29 @@ int main(int argc, char **argv) {
   OK(cimhare_redo(ds, &done));
   CHECK(!done); /* released: nothing is kept */
 
+  /* several calls as one: what comes after the mark is dropped */
+  OK(cimhare_checkpoint_new(ds, (cimhare_str){NULL, 0}, &cp));
+  uint32_t half;
+  size_t mark;
+  OK(cimhare_edit_new(ds, &e));
+  OK(cimhare_edit_create(e, line, str("_half"), 0, &half));
+  OK(cimhare_edit_mark(e, &mark));
+  CHECK(mark == 1);
+  OK(cimhare_edit_set_float(e, half, r_id, 1));
+  OK(cimhare_edit_rollback(e, mark));
+  /* any attribute that the file must have, as this profile has no mRID */
+  OK(cimhare_edit_set_mrid(e, half, name_id));
+  FAILS(cimhare_edit_set_mrid(e, half, pins), ARGUMENT);
+  OK(cimhare_edit_commit(e));
+  OK(cimhare_get(ds, half, r_id, &v));
+  CHECK(v.value_type == CIMHARE_TYPE_NONE);
+  OK(cimhare_get(ds, half, name_id, &v));
+  CHECK(is(v.text, "half"));
+  OK(cimhare_changes(cp, &changes, &count));
+  CHECK(changes[0].kind == CIMHARE_CHANGE_KIND_CREATE && changes[0].object == half && changes[0].alone);
+  CHECK(count == 2 && !changes[1].alone);
+  cimhare_checkpoint_free(cp);
+
   /* threads: the value only grows, so a later read never sees less */
   pthread_t threads[4];
   for (int i = 0; i < 4; i++) CHECK(pthread_create(&threads[i], NULL, read_many, NULL) == 0);

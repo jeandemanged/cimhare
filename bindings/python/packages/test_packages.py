@@ -76,6 +76,22 @@ def test_nc25() -> None:
         pytest.skip("no test data: run ENTSOE/fetch")
 
 
+def test_nc25_mrid() -> None:
+    """RA gives a PinContingency its mRID; SSI, which defines it too, has no mRID."""
+    import cimhare_nc25 as p
+
+    ssi = ENTSOE / "models/relicapgrid/Instance/Espheim/NetworkCode/cimxml/Espheim_SSI.xml"
+    if not ssi.exists():
+        pytest.skip("no test data: run ENTSOE/fetch")
+    ds = p.read(ssi)
+    state = ds.instances[0]
+    assert not ds.create_pin_contingency().has_m_rid()
+    ra = ds.new_file("RA")
+    assert ds.create_pin_contingency(instance=state).instances == [state]
+    there = ds.create_pin_contingency(instance=ra)
+    assert there.m_rid == there.mrid and there.instances == [ra]
+
+
 PACKAGES = ["cimhare_cgmes24", "cimhare_cgmes3", "cimhare_nc25"]
 
 USE = '''

@@ -35,7 +35,7 @@ public class Dataset implements AutoCloseable {
         /** Names of files by id, kept for the changes that name a removed one. */
         final Map<Integer, String> names = new ConcurrentHashMap<>();
         /** The open edit of each thread, which its changes join. */
-        final Map<Thread, Edit> edits = new ConcurrentHashMap<>();
+        final Map<Thread, WeakReference<Edit>> edits = new ConcurrentHashMap<>();
         /** Checkpoints not closed, by number. */
         final Map<Long, WeakReference<Checkpoint>> checkpoints = new ConcurrentHashMap<>();
 
@@ -215,15 +215,17 @@ public class Dataset implements AutoCloseable {
     public Edit edit(String message) {
         if (openEdit() != null) throw new IllegalStateException("cimhare: this thread has an open edit of the dataset");
         var e = newEdit(message);
-        shared.edits.put(Thread.currentThread(), e);
+        shared.edits.values().removeIf(r -> r.get() == null);
+        shared.edits.put(Thread.currentThread(), new WeakReference<>(e));
         return e;
     }
     /** The open edit of this thread; null if none. */
     Edit openEdit() {
-        return shared.edits.get(Thread.currentThread());
+        var open = shared.edits.get(Thread.currentThread());
+        return open == null ? null : open.get();
     }
     void closed(Edit e) {
-        shared.edits.values().remove(e);
+        shared.edits.values().removeIf(r -> r.get() == e);
     }
     /** Makes a change in the open edit of this thread, or as a commit of its own. */
     <R> R change(Function<Edit, R> change) {
@@ -267,14 +269,15 @@ public class Dataset implements AutoCloseable {
     public CimObject create(String className, String iri, Instance file, Map<String, ?> values) {
         return change(e -> e.create(className, iri, file, values));
     }
-    /** For generated code: creates an object, and gives it its mRID if {@code mrid}, the IRI of the property, is not null. */
+    /** For generated code: creates an object. {@code mrid} is the IRI of the mRID attribute, or null; the object gets it if the
+     * profiles of its file make it mandatory. */
     protected final <T extends CimObject> T create(String className, String iri, Instance file, String mrid, Class<T> type,
             Function<CimObject, T> make) {
-        return change(e -> {
+        return change(e -> e.together(() -> {
             var o = e.create(className, iri, file);
-            if (mrid != null) e.set(o, mrid, o.mrid());
+            if (mrid != null) e.mrid(o, profiles().property(className, mrid));
             return CimObjects.as(o, type, make);
-        });
+        }));
     }
     /** Deletes objects, in the open edit of this thread or as a commit of its own. Refused if anything needs them. */
     public void delete(CimObject... objects) {
@@ -286,6 +289,8 @@ public class Dataset implements AutoCloseable {
     }
     /** What deleting would delete, and what refuses, without changing anything. */
     public Deletion deletion(List<? extends CimObject> objects, boolean cascade) {
+        for (var o : objects)
+            if (!o.dataset().equals(this)) throw new IllegalArgumentException("cimhare: " + o + " is of another dataset");
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(Native.DELETION, 8);
             Native.invoke(Native.deletion, pointer(), Native.ints(arena, CimObjects.idsOf(objects)), (long) objects.size(),
@@ -515,7 +520,14 @@ public class Dataset implements AutoCloseable {
             long number = e.get(JAVA_LONG, 8);
             String message = Native.textAt(e, 16); // before Changes.read makes calls
             var changes = Changes.read(target.dataset(), e.get(ADDRESS, 32), e.get(JAVA_LONG, 40));
-            target.listener().accept(new Event(kind, number, message, changes));
+            // an edit open on this thread has nothing to do with what the listener changes
+            var edits = target.dataset().shared.edits;
+            var open = edits.remove(Thread.currentThread());
+            try {
+                target.listener().accept(new Event(kind, number, message, changes));
+            } finally {
+                if (open != null) edits.put(Thread.currentThread(), open);
+            }
         } catch (Throwable t) {
             // nothing may cross back into C
             Logger.getLogger("io.github.jeandemanged.cimhare").log(Level.WARNING, "a cimhare listener failed", t);

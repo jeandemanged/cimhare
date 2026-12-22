@@ -6,7 +6,7 @@ use crate::errors;
 use crate::journal::{Changes, Checkpoint, Commit, Subscription};
 use crate::object::{Object, Objects, apply, changes_for, links, model_error, object_id};
 use crate::profiles::{Profile, ProfileSet, Property, class_id};
-use crate::shared::{Data, Shared};
+use crate::shared::{Data, Member, Shared};
 use cimhare::binding::{Change, Model, Notice};
 use cimhare::io::{self, Input, Mode, ReadOptions};
 use cimhare::meta::ProfileId;
@@ -271,7 +271,8 @@ impl Dataset {
         apply(&self.data, py, changes)?;
         Object::typed(py, &self.data, object)
     }
-    /// For generated packages: creates an object, with its mRID if the IRI of that property is given.
+    /// For generated packages: creates an object. `mrid` is the IRI of the mRID attribute, which it gets if
+    /// the profiles of its file make it mandatory.
     #[pyo3(signature = (class_iri, iri, instance, mrid))]
     fn _create(
         &self,
@@ -289,19 +290,11 @@ impl Dataset {
             class,
             instance,
         }];
-        if let Some(name) = mrid {
-            let text = self
-                .data
-                .with(py, |ds, _| ds.object_by_id(object).mrid())?
-                .into_pyobject(py)?;
-            changes.extend(changes_for(
-                &self.data,
-                (object, class),
-                name,
-                Some(text.as_any()),
-                None,
-                errors::key,
-            )?);
+        if let Some(name) = mrid
+            && let Member::Attribute(attribute) =
+                self.data.meta.member(class, name).map_err(errors::key)?
+        {
+            changes.push(Change::Mrid { object, attribute });
         }
         apply(&self.data, py, changes)?;
         Ok(Object::new(self.data.clone(), object))

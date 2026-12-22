@@ -22,7 +22,8 @@ int main(int argc, char **argv) {
   cimhare_table *table = NULL;
   cimhare_edit *edit = NULL;
   int failed = 1;
-  cimhare_str rdfs = str(argv[1]), model = str(argv[2]);
+  cimhare_str rdfs = str(argv[1]);
+  cimhare_input model = {.name = str(argv[2])};
   if (!check(cimhare_profiles_load((cimhare_str){NULL, 0}, &rdfs, 1, true, &profiles))) goto end;
   const cimhare_profiles *sets[] = {profiles};
   if (!check(cimhare_read(sets, 1, &model, 1, NULL, &ds))) goto end;

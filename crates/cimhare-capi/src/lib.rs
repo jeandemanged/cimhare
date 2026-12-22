@@ -1240,7 +1240,8 @@ pub unsafe extern "C" fn cimhare_edit_new(
     })
 }
 /// Sets an attribute, or links an object. The type `NONE` removes the value or the links. `instance`
-/// says which file gets the value; `UINT32_MAX` chooses: the files that have one, or else the only one
+/// says which file gets or loses the value; `UINT32_MAX` removes it from all files, and for a value
+/// chooses: the files that have one, or else the only one
 /// whose profile owns it.
 ///
 /// A value that cannot be set is refused here already, except what later changes can make right: a
@@ -1376,6 +1377,55 @@ pub unsafe extern "C" fn cimhare_edit_create(
             instance,
         }])?;
         out.write(object.index() as u32);
+        Ok(())
+    })
+}
+/// Gives an object created in this edit its mRID, in the file that defines it, if the profiles of that file
+/// make it mandatory. `property` is the attribute `IdentifiedObject.mRID`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_edit_set_mrid(
+    edit: *mut cimhare_edit,
+    object: u32,
+    property: u32,
+) -> cimhare_status {
+    call(|_| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let e = unsafe { get(edit)? };
+        let change = e.with(|ds| {
+            let PropertyId::Attribute(attribute) = property_id(ds.profile_set(), property)? else {
+                return Err(argument("the property is not an attribute"));
+            };
+            let object = object_id(ds, object)?;
+            Ok(Change::Mrid { object, attribute })
+        })?;
+        e.push(vec![change])
+    })
+}
+/// Number of changes in the edit, for `cimhare_edit_rollback`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_edit_mark(
+    edit: *const cimhare_edit,
+    out: *mut usize,
+) -> cimhare_status {
+    call(|_| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (e, out) = unsafe { (get(edit)?, result(out)?) };
+        out.write(e.changes.lock().map_err(|_| ModelError::Broken)?.len());
+        Ok(())
+    })
+}
+/// Drops the changes made since `cimhare_edit_mark` gave `mark`, so that several calls are made as one or
+/// not at all.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_edit_rollback(
+    edit: *mut cimhare_edit,
+    mark: usize,
+) -> cimhare_status {
+    call(|_| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let e = unsafe { get(edit)? };
+        let mut all = e.changes.lock().map_err(|_| ModelError::Broken)?;
+        all.truncate(mark);
         Ok(())
     })
 }

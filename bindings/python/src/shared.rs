@@ -238,6 +238,15 @@ impl Data {
         }
         Ok(free)
     }
+    /// Takes the open block of this thread away, for a listener. [`put_back`](Self::put_back) it after.
+    pub fn set_aside(&self) -> Option<Vec<Change>> {
+        self.edits().ok()?.remove(&thread::current().id())
+    }
+    pub fn put_back(&self, block: Option<Vec<Change>>) {
+        if let (Some(b), Ok(mut edits)) = (block, self.edits()) {
+            edits.insert(thread::current().id(), b);
+        }
+    }
     /// Ends the block of a thread and gives its changes.
     pub fn end(&self, thread: ThreadId) -> Result<Vec<Change>, ModelError> {
         Ok(self.edits()?.remove(&thread).unwrap_or_default())

@@ -161,7 +161,8 @@ pub enum NewValue {
 /// One change. Objects to create get their id first from [`Model::reserve`].
 #[derive(Clone, Debug)]
 pub enum Change {
-    /// `None` removes the attribute. Without `instance` the store chooses.
+    /// `None` removes the attribute, from all instances without `instance`. For a value, the store then
+    /// chooses.
     Set {
         object: ObjectId,
         attribute: AttrId,
@@ -192,6 +193,9 @@ pub enum Change {
         class: ClassId,
         instance: Option<InstanceId>,
     },
+    /// Gives a created object its mRID in the instance that defines it, if a profile of that instance makes
+    /// the attribute mandatory.
+    Mrid { object: ObjectId, attribute: AttrId },
     /// Adds an object with a reserved id to an instance, without defining it.
     Describe {
         object: ObjectId,
@@ -607,7 +611,10 @@ impl Model {
                     instance,
                 } => {
                     let Some(value) = value else {
-                        t.unset(*object, *attribute);
+                        match instance {
+                            Some(i) => t.unset_in(*i, *object, *attribute),
+                            None => t.unset(*object, *attribute),
+                        };
                         continue;
                     };
                     let value = value_for(&set, *attribute, value);
@@ -656,6 +663,22 @@ impl Model {
                         Some(i) => t.create_in(*i, *class, Some(&iri))?,
                         None => t.create(*class, Some(&iri))?,
                     };
+                }
+                Change::Mrid { object, attribute } => {
+                    let property = PropertyId::Attribute(*attribute);
+                    let o = t.dataset().object_by_id(*object);
+                    if !o.is_resolved() {
+                        // it is created by an earlier change
+                        return Err(EditError::NotDefined(o.iri()).into());
+                    }
+                    let mandatory = o.fragments().map(|f| f.instance()).find(|i| {
+                        let mut all = i.profiles().filter_map(|p| p.multiplicity(property));
+                        all.any(|m| m.min > 0)
+                    });
+                    if let Some(i) = mandatory.map(|i| i.id()) {
+                        let mrid = o.mrid();
+                        t.set_in(i, *object, *attribute, Value::Text(&mrid))?;
+                    }
                 }
                 Change::Describe {
                     object,

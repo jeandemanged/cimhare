@@ -145,6 +145,9 @@ final class Native {
     static final MethodHandle conflicts = status("cimhare_conflicts", ADDRESS, ADDRESS, ADDRESS);
     static final MethodHandle unresolved = status("cimhare_unresolved", ADDRESS, ADDRESS);
     static final MethodHandle undefined = status("cimhare_undefined", ADDRESS, ADDRESS);
+    static final MethodHandle edit_set_mrid = status("cimhare_edit_set_mrid", ADDRESS, JAVA_INT, JAVA_INT);
+    static final MethodHandle edit_mark = status("cimhare_edit_mark", ADDRESS, ADDRESS);
+    static final MethodHandle edit_rollback = status("cimhare_edit_rollback", ADDRESS, JAVA_LONG);
     static final MethodHandle edit_describe = status("cimhare_edit_describe", ADDRESS, JAVA_INT, STR, JAVA_INT, ADDRESS);
     static final MethodHandle edit_set_many = status("cimhare_edit_set_many", ADDRESS, ADDRESS, JAVA_LONG, STR, ADDRESS,
             JAVA_LONG);

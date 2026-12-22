@@ -221,9 +221,26 @@ impl Changes {
         let all = self.ops.iter().filter(|o| keep(o)).filter_map(Op::object);
         all.filter(|o| seen.insert(*o)).collect()
     }
-    /// Classes of the objects, also of those deleted since.
+    /// Objects whose existence before and after is this.
+    fn existing(&self, before: bool, after: bool) -> Vec<ObjectId> {
+        let all = store::existence(&self.ops);
+        let wanted = store::Existence { before, after };
+        self.objects(|op| {
+            matches!(op, Op::Create { .. } | Op::Delete { .. })
+                && op.object().is_some_and(|o| all.get(&o) == Some(&wanted))
+        })
+    }
+    /// Classes of the objects, also of those deleted since. The most specific one: a file can know an
+    /// object only roughly.
     fn classes(&self, ds: &Dataset) -> HashMap<ObjectId, ClassId> {
-        let mut found = HashMap::new();
+        let set = ds.profile_set();
+        let mut found: HashMap<ObjectId, ClassId> = HashMap::new();
+        let mut add = |o: ObjectId, c: ClassId| {
+            let known = found.entry(o).or_insert(c);
+            if set.class(c).is_a(*known) {
+                *known = c;
+            }
+        };
         for op in self.ops.iter() {
             if let Op::Create {
                 object,
@@ -236,7 +253,7 @@ impl Changes {
                 ..
             } = op
             {
-                found.insert(*object, *c);
+                add(*object, *c);
             }
         }
         for op in self.ops.iter() {
@@ -246,7 +263,7 @@ impl Changes {
             };
             for o in op.object().into_iter().chain(targets) {
                 if let Some(c) = ds.object_by_id(o).class() {
-                    found.entry(o).or_insert(c.id());
+                    add(o, c.id());
                 }
             }
         }
@@ -320,16 +337,16 @@ impl Changes {
         }
         self.change(py, &self.ops[i as usize])?.into_py_any(py)
     }
-    /// Objects created.
+    /// Objects created: no file described them before.
     #[getter]
     fn created(&self) -> Objects {
-        let ids = self.objects(|o| matches!(o, Op::Create { .. }));
+        let ids = self.existing(false, true);
         Objects::new(self.data.clone(), ids, None)
     }
-    /// IRIs of the objects deleted.
+    /// IRIs of the objects deleted: no file describes them after.
     #[getter]
     fn deleted(&self, py: Python<'_>) -> PyResult<Vec<String>> {
-        let ids = self.objects(|o| matches!(o, Op::Delete { .. }));
+        let ids = self.existing(true, false);
         self.data.with(py, |ds, _| {
             ids.iter().map(|o| ds.object_by_id(*o).iri()).collect()
         })
@@ -440,6 +457,8 @@ impl Subscription {
             let Some(data) = Shared::upgrade(&weak) else {
                 return;
             };
+            // the block that is open here has nothing to do with what the listener changes
+            let aside = data.set_aside();
             Python::attach(|py| {
                 let kind = match e.commit {
                     CommitKind::Load => "load",
@@ -452,6 +471,7 @@ impl Subscription {
                     err.write_unraisable(py, Some(callback.bind(py)));
                 }
             });
+            data.put_back(aside);
         };
         let id = data.model.subscribe(listen).map_err(errors::model)?;
         Ok(Self {

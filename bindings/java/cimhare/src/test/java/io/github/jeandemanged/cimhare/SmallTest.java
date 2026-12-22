@@ -364,6 +364,88 @@ class SmallTest {
     }
 
     @Test
+    void aFileIsNotTheWholeObject() {
+        try (var ds = read(); var _ = ds.checkpoint(null)) {
+            var line = ds.get("_1");
+            var ssh = ds.newFile("SSH");
+            var events = new ArrayList<Event>();
+            try (var _ = ds.subscribe(events::add)) {
+                line.set("name", "far", ssh);
+                assertEquals(2, line.getAll("name").size());
+                // one more file describes the line, which is not new
+                assertTrue(ds.changes().stream().anyMatch(c -> c.kind() == Change.Kind.CREATE));
+                assertTrue(ds.changes().created().isEmpty() && events.get(0).changes().created().isEmpty());
+                ds.undo();
+                assertTrue(events.get(1).changes().deleted().isEmpty());
+                ds.redo();
+                line.set("name", null, ssh); // from this file only
+                assertEquals(List.of("a <b> c"), line.getAll("name").stream().map(CimObject.Given::value).toList());
+                ds.delete(line);
+                assertEquals(List.of("_1"), ds.changes().deleted());
+                assertEquals(List.of("_1"), events.getLast().changes().deleted());
+            }
+        }
+    }
+
+    @Test
+    void editsThatFail() {
+        try (var ds = read(); var other = read()) {
+            var line = ds.get("_1");
+            var foreign = other.get("_1");
+            assertThrows(IllegalArgumentException.class, () -> ds.delete(foreign));
+            assertThrows(IllegalArgumentException.class, () -> ds.deletion(List.of(foreign), false));
+            assertThrows(IllegalArgumentException.class, () -> ds.get("_5").targets("Pins").get(0).set("Line", foreign));
+            assertThrows(IllegalArgumentException.class, () -> line.set("name", "x", other.instances().get(0)));
+            assertThrows(IllegalArgumentException.class, () -> ds.create("Line", null, other.instances().get(0)));
+            try (var e = ds.edit()) {
+                assertThrows(IllegalArgumentException.class, () -> e.set(foreign, "r", 1.0));
+                // nothing of a creation that fails stays in the edit
+                line.set("r", 3.0);
+                assertThrows(CimhareException.class, () -> ds.create("Line", "_half", null, Map.of("r", "bad")));
+                e.commit();
+            }
+            assertNull(ds.get("_half"));
+            assertEquals(3.0, line.get("r"));
+            ds.objects("Line").setEach("r", ds.objects("Line").stream().map(x -> Double.NaN).toList());
+            assertEquals(3.0, line.get("r"));
+        }
+    }
+
+    @Test
+    void listenersAreNotPartOfAnEdit() {
+        try (var ds = read()) {
+            var line = ds.get("_1");
+            try (var _ = ds.subscribe(ev -> {
+                if (ev.changes().get(0).kind() == Change.Kind.FILE) line.set("r", 7.0);
+            }); var e = ds.edit()) {
+                line.set("name", "dropped");
+                ds.newFile("SSH"); // calls the listener
+                assertEquals(7.0, line.get("r"));
+                assertSame(e, ds.openEdit());
+            }
+            assertEquals("a <b> c", line.get("name"));
+        }
+    }
+
+    @Test
+    void aForgottenEditEnds() throws Exception {
+        try (var ds = read()) {
+            forget(ds);
+            for (int i = 0; i < 100 && ds.openEdit() != null; i++) {
+                System.gc();
+                Thread.sleep(20);
+            }
+            assertNull(ds.openEdit());
+            ds.get("_1").set("r", 4.0);
+            assertEquals(4.0, ds.get("_1").get("r"));
+        }
+    }
+    @SuppressWarnings("resource") // on purpose
+    private static void forget(Dataset ds) {
+        assertNotNull(ds.edit());
+    }
+
+    @Test
     void files() {
         try (var ds = read()) {
             var events = new ArrayList<Event>();
