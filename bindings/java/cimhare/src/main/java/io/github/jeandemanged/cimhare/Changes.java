@@ -7,9 +7,11 @@ import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static java.lang.foreign.ValueLayout.*;
 
@@ -17,14 +19,17 @@ import static java.lang.foreign.ValueLayout.*;
 public final class Changes extends AbstractList<Change> {
     private final Dataset dataset;
     private final List<Change> all;
-    /** Classes of the created and deleted objects, as the latter no longer have one: the most specific one. */
-    private final Map<CimObject, ClassInfo> classes;
+    /**
+     * Classes of the created and deleted objects, as the latter no longer have one. All that were recorded: a file can
+     * know an object only roughly, and an object can be deleted and created again with another class.
+     */
+    private final Map<CimObject, Set<ClassInfo>> classes;
     /** Whether each created or deleted object was there before, and is after. */
     private final Map<CimObject, Existence> existence;
 
     private record Existence(boolean before, boolean after) {}
 
-    private Changes(Dataset dataset, List<Change> all, Map<CimObject, ClassInfo> classes,
+    private Changes(Dataset dataset, List<Change> all, Map<CimObject, Set<ClassInfo>> classes,
             Map<CimObject, Existence> existence) {
         this.dataset = dataset;
         this.all = all;
@@ -46,14 +51,13 @@ public final class Changes extends AbstractList<Change> {
                 Native.structsAt(c, 40, Native.VALUE.byteSize(), Values::raw)));
         var kinds = Change.Kind.values();
         var all = new ArrayList<Change>(rows.size());
-        var classes = new HashMap<CimObject, ClassInfo>();
+        var classes = new HashMap<CimObject, Set<ClassInfo>>();
         var existence = new LinkedHashMap<CimObject, Existence>();
         for (var r : rows) {
             var object = r.object() == Native.NONE ? null : ds.object(r.object());
             var property = r.property() == Native.NONE ? null : ds.profiles().property(r.property());
             if (r.type() != Native.NONE) {
-                // a file can know an object only roughly
-                classes.merge(object, ds.profiles().classInfo(r.type()), (a, b) -> b.isA(a) ? b : a);
+                classes.computeIfAbsent(object, _ -> new HashSet<>()).add(ds.profiles().classInfo(r.type()));
             }
             var kind = kinds[r.kind()];
             if (kind == Change.Kind.CREATE || kind == Change.Kind.DELETE) {
@@ -133,8 +137,7 @@ public final class Changes extends AbstractList<Change> {
     }
     private boolean is(CimObject o, ClassInfo c) {
         if (o == null) return false;
-        var recorded = classes.get(o);
-        if (recorded != null && recorded.isA(c)) return true;
+        if (classes.getOrDefault(o, Set.of()).stream().anyMatch(x -> x.isA(c))) return true;
         var now = o.classInfo();
         return now != null && now.isA(c);
     }

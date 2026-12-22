@@ -210,26 +210,40 @@ public class Dataset implements AutoCloseable {
      * Reads give the old values until the commit. A thread can have one open edit per dataset.
      *
      * @param message the commit message; null for none
-     * @throws IllegalStateException if this thread has one open already
+     * @throws IllegalStateException if this thread has one open already, or forgot to close one
      */
     public Edit edit(String message) {
-        if (openEdit() != null) throw new IllegalStateException("cimhare: this thread has an open edit of the dataset");
+        if (joinedEdit() != null) throw new IllegalStateException("cimhare: this thread has an open edit of the dataset");
         var e = newEdit(message);
-        shared.edits.values().removeIf(r -> r.get() == null);
+        shared.edits.keySet().removeIf(t -> !t.isAlive());
         shared.edits.put(Thread.currentThread(), new WeakReference<>(e));
         return e;
     }
     /** The open edit of this thread; null if none. */
     Edit openEdit() {
         var open = shared.edits.get(Thread.currentThread());
-        return open == null ? null : open.get();
+        var e = open == null ? null : open.get();
+        return e != null && e.isOpen() ? e : null; // another thread can have ended it
+    }
+    /**
+     * The open edit of this thread, for a change; null if none. Fails once if the edit was forgotten and collected: a
+     * change that was meant for it must not be committed alone.
+     */
+    private Edit joinedEdit() {
+        var open = shared.edits.get(Thread.currentThread());
+        if (open != null && open.get() == null) {
+            shared.edits.remove(Thread.currentThread());
+            throw new IllegalStateException(
+                    "cimhare: an edit of this thread was never closed, and its changes are lost: open edits in a try");
+        }
+        return openEdit();
     }
     void closed(Edit e) {
         shared.edits.values().removeIf(r -> r.get() == e);
     }
     /** Makes a change in the open edit of this thread, or as a commit of its own. */
     <R> R change(Function<Edit, R> change) {
-        var open = openEdit();
+        var open = joinedEdit();
         if (open != null) return change.apply(open);
         try (var e = newEdit(null)) {
             var r = change.apply(e);
@@ -526,7 +540,9 @@ public class Dataset implements AutoCloseable {
             try {
                 target.listener().accept(new Event(kind, number, message, changes));
             } finally {
-                if (open != null) edits.put(Thread.currentThread(), open);
+                // unless the listener ended it
+                var edit = open == null ? null : open.get();
+                if (open != null && (edit == null || edit.isOpen())) edits.put(Thread.currentThread(), open);
             }
         } catch (Throwable t) {
             // nothing may cross back into C

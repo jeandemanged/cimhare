@@ -5,6 +5,7 @@ package io.github.jeandemanged.cimhare;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandle;
+import java.lang.ref.Reference;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +32,9 @@ public final class Edit implements AutoCloseable {
     }
     MemorySegment pointer() {
         return handle.get();
+    }
+    boolean isOpen() {
+        return handle.isOpen();
     }
 
     /** A call that a deletion can make fail. */
@@ -71,6 +75,8 @@ public final class Edit implements AutoCloseable {
         } catch (RuntimeException | Error e) {
             Native.invoke(Native.edit_rollback, pointer(), mark);
             throw e;
+        } finally {
+            Reference.reachabilityFence(this); // the cleaner must not free a forgotten edit during a call
         }
     }
 
@@ -98,7 +104,8 @@ public final class Edit implements AutoCloseable {
     /** Sets a value in one file; null removes the value of an attribute from that file only. */
     public Edit set(CimObject object, PropertyInfo p, Object value, Instance file) {
         try (var arena = Arena.ofConfined()) {
-            Native.invoke(Native.edit_set, pointer(), id(object), p.id(), write(arena, value), id(file));
+            Native.invoke(Native.edit_set, pointer(), id(object), p.id(), write(arena, value),
+                    id(Objects.requireNonNull(file, "file")));
         }
         return this;
     }

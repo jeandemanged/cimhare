@@ -24,7 +24,7 @@ the C ABI and the binary format.
 - Java: descriptions of classes, properties, enumerations and profiles are equal between a profile set and the
   datasets read with it.
 - `Changes.created` and `deleted` are about whole objects: an SSH file that starts to describe a line of EQ does not
-  create it. `touches` finds an object by its most specific class, also when a file calls it just an `Equipment`.
+  create it. `touches` finds an object by any class it had, also when a file calls it just an `Equipment`.
 - What a listener changes is no longer part of an edit that is open on its thread.
 - Typed creation: `ds.createACLineSegment()` in Java, `ds.create_ac_line_segment()` in Python, for each class that a
   profile defines, with the mRID where the profiles of its file make it mandatory.

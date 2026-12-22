@@ -671,7 +671,8 @@ impl Model {
                         // it is created by an earlier change
                         return Err(EditError::NotDefined(o.iri()).into());
                     }
-                    let mandatory = o.fragments().map(|f| f.instance()).find(|i| {
+                    let defining = o.fragments().filter(|f| f.defines()).map(|f| f.instance());
+                    let mandatory = { defining }.find(|i| {
                         let mut all = i.profiles().filter_map(|p| p.multiplicity(property));
                         all.any(|m| m.min > 0)
                     });

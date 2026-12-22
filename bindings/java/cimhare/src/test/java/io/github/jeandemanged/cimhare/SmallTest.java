@@ -396,6 +396,7 @@ class SmallTest {
             assertThrows(IllegalArgumentException.class, () -> ds.deletion(List.of(foreign), false));
             assertThrows(IllegalArgumentException.class, () -> ds.get("_5").targets("Pins").get(0).set("Line", foreign));
             assertThrows(IllegalArgumentException.class, () -> line.set("name", "x", other.instances().get(0)));
+            assertThrows(NullPointerException.class, () -> line.set("name", null, null)); // not from every file
             assertThrows(IllegalArgumentException.class, () -> ds.create("Line", null, other.instances().get(0)));
             try (var e = ds.edit()) {
                 assertThrows(IllegalArgumentException.class, () -> e.set(foreign, "r", 1.0));
@@ -428,6 +429,39 @@ class SmallTest {
     }
 
     @Test
+    void aListenerCanEndTheEdit() {
+        try (var ds = read(); var e = ds.edit()) {
+            var line = ds.get("_1");
+            line.set("r", 3.0);
+            try (var _ = ds.subscribe(ev -> {
+                if (ev.changes().get(0).kind() == Change.Kind.FILE) e.commit();
+            })) {
+                ds.newFile("SSH");
+            }
+            assertEquals(3.0, line.get("r"));
+            assertNull(ds.openEdit());
+            line.set("r", 4.0);
+            assertEquals(4.0, line.get("r"));
+        }
+    }
+
+    @Test
+    void anObjectThatChangesClass() {
+        var events = new ArrayList<Event>();
+        try (var ds = read(); var _ = ds.subscribe(events::add)) {
+            var file = ds.instances().get(0);
+            try (var e = ds.edit()) {
+                ds.delete(List.of(ds.get("_1")), true);
+                ds.create("Pin", "_1", file);
+                e.commit();
+            }
+            ds.delete(ds.get("_1"));
+            var changes = events.get(0).changes();
+            assertTrue(changes.touches("Line") && changes.touches("Pin"));
+        }
+    }
+
+    @Test
     void aForgottenEditEnds() throws Exception {
         try (var ds = read()) {
             forget(ds);
@@ -436,6 +470,9 @@ class SmallTest {
                 Thread.sleep(20);
             }
             assertNull(ds.openEdit());
+            // its changes are lost: the next change says so once, and is not made alone
+            assertThrows(IllegalStateException.class, () -> ds.get("_1").set("r", 4.0));
+            assertEquals(1.5, ds.get("_1").get("r"));
             ds.get("_1").set("r", 4.0);
             assertEquals(4.0, ds.get("_1").get("r"));
         }
@@ -443,6 +480,7 @@ class SmallTest {
     @SuppressWarnings("resource") // on purpose
     private static void forget(Dataset ds) {
         assertNotNull(ds.edit());
+        ds.get("_1").set("name", "lost");
     }
 
     @Test

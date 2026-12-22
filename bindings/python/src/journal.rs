@@ -230,15 +230,14 @@ impl Changes {
                 && op.object().is_some_and(|o| all.get(&o) == Some(&wanted))
         })
     }
-    /// Classes of the objects, also of those deleted since. The most specific one: a file can know an
-    /// object only roughly.
-    fn classes(&self, ds: &Dataset) -> HashMap<ObjectId, ClassId> {
-        let set = ds.profile_set();
-        let mut found: HashMap<ObjectId, ClassId> = HashMap::new();
+    /// Classes of the objects, also of those deleted since. All of them: a file can know an object only
+    /// roughly, and an object can be deleted and created again with another class.
+    fn classes(&self, ds: &Dataset) -> HashMap<ObjectId, Vec<ClassId>> {
+        let mut found: HashMap<ObjectId, Vec<ClassId>> = HashMap::new();
         let mut add = |o: ObjectId, c: ClassId| {
-            let known = found.entry(o).or_insert(c);
-            if set.class(c).is_a(*known) {
-                *known = c;
+            let known = found.entry(o).or_default();
+            if !known.contains(&c) {
+                known.push(c);
             }
         };
         for op in self.ops.iter() {
@@ -380,7 +379,7 @@ impl Changes {
         let is = |o: &ObjectId| {
             classes
                 .get(o)
-                .is_some_and(|c| meta.set.class(*c).is_a(class))
+                .is_some_and(|all| all.iter().any(|c| meta.set.class(*c).is_a(class)))
         };
         Ok(self.ops.iter().any(|op| {
             let (o, target) = match op {

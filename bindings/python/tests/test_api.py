@@ -392,6 +392,15 @@ def test_changes_of_one_file(ds):
         assert list(ds.changes(cp).created) == [ds["_n1"]]
 
 
+def test_object_that_changes_class(ds):
+    heard = []
+    with ds.subscribe(heard.append), ds.edit():
+        ds.delete(ds["_2"])  # no pin is deleted with it
+        ds.create("Pin", iri="_2", instance=ds.instances[0])
+    changes = heard[0]
+    assert changes.touches("Line") and changes.touches("Pin")
+
+
 def test_listener_outside_block(ds):
     """What a listener changes is not part of the block that is open when it is called."""
     line = ds["_1"]
