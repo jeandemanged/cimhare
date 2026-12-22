@@ -19,6 +19,8 @@ the C ABI and the binary format.
   - `has` replaces `hasTyped`; what only generated code needs is in `GeneratedCode`.
 - Python: `ClassInfo`, `PropertyInfo`, `EnumInfo` and `LiteralInfo` have no `id` any more, as in Java;
   `Object.class_info` gives the class of an object.
+- `ClassInfo.superclasses` gives all superclasses, nearest first, and `subclasses` all subclasses; they gave one
+  level. `direct_superclasses` and `direct_subclasses` (`directSuperclasses()`, … in Java) give that. The same in C.
 - Java: descriptions of classes, properties, enumerations and profiles are equal between a profile set and the
   datasets read with it.
 

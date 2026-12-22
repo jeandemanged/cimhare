@@ -11,9 +11,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
@@ -171,14 +169,10 @@ public final class GeneratedCode {
             }
         }
         private Optional<MethodHandle> find(int classId) {
-            var queue = new ArrayDeque<>(List.of(set.classInfo(classId)));
-            while (!queue.isEmpty()) {
-                var c = queue.poll();
-                var m = makers.get(c.id());
-                if (m != null) return Optional.of(m);
-                queue.addAll(c.superclasses());
-            }
-            return Optional.empty();
+            var own = makers.get(classId);
+            if (own != null) return Optional.of(own);
+            return set.classInfo(classId).superclasses().stream().map(c -> makers.get(c.id())).filter(m -> m != null)
+                    .findFirst();
         }
     }
 }

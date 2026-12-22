@@ -74,6 +74,11 @@ class Cgmes3Test {
             assertNotNull(info.documentation());
             assertEquals("ohm", info.property("r").unit());
             assertTrue(info.isA(io.github.jeandemanged.cimhare.cgmes3.ConductingEquipment.info()));
+            assertEquals(java.util.List.of("Conductor", "ConductingEquipment", "Equipment", "PowerSystemResource",
+                    "IdentifiedObject"), info.superclasses().stream().map(c -> c.name()).toList());
+            assertEquals(java.util.List.of(Conductor.info()), info.directSuperclasses());
+            var top = IdentifiedObject.info();
+            assertTrue(top.subclasses().contains(info) && !top.directSubclasses().contains(info));
             var symbols = Cgmes3Dataset.profileSet().enumeration("UnitSymbol").literals().stream()
                     .map(io.github.jeandemanged.cimhare.LiteralInfo::name).toList();
             assertTrue(symbols.contains("s") && symbols.contains("S"));

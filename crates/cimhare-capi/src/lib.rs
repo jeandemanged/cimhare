@@ -189,13 +189,13 @@ pub struct cimhare_class_info {
     pub name: cimhare_str,
     /// `ptr` is NULL if there is none.
     pub documentation: cimhare_str,
-    /// Direct superclasses.
+    /// All superclasses, nearest first.
     pub superclasses: cimhare_ids,
     /// Attributes and association ends, with inherited ones.
     pub properties: cimhare_ids,
     /// Whether it is a type of values and not of objects.
     pub is_compound: bool,
-    /// Direct subclasses.
+    /// All subclasses, at any depth.
     pub subclasses: cimhare_ids,
     /// Attributes and association ends it declares itself.
     pub own_properties: cimhare_ids,
@@ -203,6 +203,10 @@ pub struct cimhare_class_info {
     pub profiles: cimhare_ids,
     /// Stereotypes that cimhare does not interpret, such as `European`.
     pub stereotypes: cimhare_strs,
+    /// The superclasses one level up.
+    pub direct_superclasses: cimhare_ids,
+    /// The subclasses one level down.
+    pub direct_subclasses: cimhare_ids,
 }
 /// Type of an attribute, a value or a column.
 #[repr(C)]
@@ -278,9 +282,11 @@ pub unsafe extern "C" fn cimhare_class_describe(
         // SAFETY: the caller follows the rules at the top of the header
         let (p, out) = unsafe { (get(profiles)?, result(out)?) };
         let c = p.set.class(to_class(&p.set, class_id)?);
-        let supers = c.superclasses().map(|c| c.id().index()).collect();
+        let supers = c.ancestors().map(|c| c.id().index()).collect();
+        let direct_supers = c.superclasses().map(|c| c.id().index()).collect();
         let properties = names::properties(c).map(|x| number(&p.set, x.0)).collect();
-        let subclasses = names::subclasses(c).map(|c| c.id().index()).collect();
+        let subclasses = c.descendants().map(|c| c.id().index()).collect();
+        let direct_subclasses = names::subclasses(c).map(|c| c.id().index()).collect();
         let own = names::own_properties(c)
             .map(|x| number(&p.set, x))
             .collect();
@@ -296,6 +302,8 @@ pub unsafe extern "C" fn cimhare_class_describe(
             own_properties: keep.ids(own),
             profiles: keep.ids(profiles.map(|f| f.id().index()).collect()),
             stereotypes: keep.strs(c.stereotypes()),
+            direct_superclasses: keep.ids(direct_supers),
+            direct_subclasses: keep.ids(direct_subclasses),
         });
         Ok(())
     })

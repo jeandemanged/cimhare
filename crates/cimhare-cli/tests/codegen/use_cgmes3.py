@@ -31,7 +31,13 @@ assert len(typed.conducting_equipments()) == len(dynamic.objects("ConductingEqui
 info = cgmes3.ACLineSegment.info()
 assert info == typed.profiles.class_info("ACLineSegment") == cgmes3.ACLineSegment.info(typed.profiles)
 assert info.documentation and info.property("r").documentation and info.property("r").unit == "ohm"
-assert cgmes3.Conductor.info() in info.superclasses and info.is_a(cgmes3.ConductingEquipment.info())
+assert [c.name for c in info.superclasses] == [
+    "Conductor", "ConductingEquipment", "Equipment", "PowerSystemResource", "IdentifiedObject"
+]
+assert info.direct_superclasses == [cgmes3.Conductor.info()]
+top = cgmes3.IdentifiedObject.info()
+assert info in top.subclasses and info not in top.direct_subclasses
+assert info.is_a(cgmes3.ConductingEquipment.info())
 symbols = [l.name for l in typed.profiles.enumeration("UnitSymbol").literals]
 assert "s" in symbols and "S" in symbols
 

@@ -32,7 +32,7 @@ final class Native {
             JAVA_INT.withName("object"), MemoryLayout.paddingLayout(4), JAVA_DOUBLE.withName("number"),
             JAVA_LONG.withName("integer"), STR.withName("text"), STR.withName("language"));
     static final long OBJECT_INFO = 40, READ_OPTIONS = 8, WARNING = 64, WRITE_OPTIONS = 56, MISSING = 16,
-            WRITE_REPORT = 40, COLUMN = 80, CLASS_INFO = 152, PROPERTY_INFO = 144, PROFILE_INFO = 208, RESOURCE_INFO = 136, ENUM_INFO = 64,
+            WRITE_REPORT = 40, COLUMN = 80, CLASS_INFO = 184, PROPERTY_INFO = 144, PROFILE_INFO = 208, RESOURCE_INFO = 136, ENUM_INFO = 64,
             LITERAL_INFO = 56, COMMIT = 48, CHANGE = 144,
             EVENT = 48;
 

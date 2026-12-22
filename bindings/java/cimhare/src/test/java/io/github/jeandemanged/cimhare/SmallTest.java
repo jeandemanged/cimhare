@@ -44,6 +44,7 @@ class SmallTest {
         assertEquals("Root of everything.", thing.documentation());
         assertTrue(thing.subclasses().contains(line));
         assertEquals(List.of(thing), line.superclasses());
+        assertEquals(List.of(thing), line.directSuperclasses());
         assertTrue(line.isA(thing) && !thing.isA(line) && !line.isCompound());
         assertEquals(ClassUsage.CONCRETE, eq.usage(line));
         assertTrue(eq.classes().contains(line) && line.profiles().contains(eq));

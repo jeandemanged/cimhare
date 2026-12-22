@@ -29,7 +29,7 @@ def test_profiles(profiles):
     assert thing.documentation == "Root of everything." and thing.iri == NS + "Thing"
     assert "Line" in [c.name for c in thing.subclasses]
     line = profiles.class_info(profiles.classes.Line)
-    assert line.superclasses == [thing]
+    assert line.superclasses == line.direct_superclasses == [thing] and line in thing.direct_subclasses
     p = {p.name: p for p in line.properties}
     assert (p["r"].type, p["r"].unit, p["r"].is_association) == ("Float", "ohm", False)
     assert p["r"].value_type == cimhare.ValueType.FLOAT and p["r"].declaring_class == line

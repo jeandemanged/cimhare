@@ -309,10 +309,16 @@ class ClassInfo:
         """Those cimhare does not interpret, such as `European`."""
     @property
     def superclasses(self) -> list[ClassInfo]:
-        """Direct superclasses."""
+        """All superclasses, nearest first."""
+    @property
+    def direct_superclasses(self) -> list[ClassInfo]:
+        """The superclasses one level up: one, or none for a root class, in the published profiles."""
     @property
     def subclasses(self) -> list[ClassInfo]:
-        """Direct subclasses."""
+        """All subclasses, at any depth."""
+    @property
+    def direct_subclasses(self) -> list[ClassInfo]:
+        """The subclasses one level down."""
     def is_a(self, other: ClassInfo) -> bool:
         """Whether it is `other` or one of its subclasses."""
     @property

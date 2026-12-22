@@ -616,15 +616,27 @@ impl ClassInfo {
     fn stereotypes(&self) -> Vec<&str> {
         self.meta.class(self.id).stereotypes().collect()
     }
-    /// Direct superclasses.
+    /// All superclasses, nearest first.
     #[getter]
     fn superclasses(&self) -> Vec<ClassInfo> {
+        let all = self.meta.class(self.id).ancestors();
+        all.map(|c| ClassInfo::new(&self.meta, c.id())).collect()
+    }
+    /// The superclasses one level up.
+    #[getter]
+    fn direct_superclasses(&self) -> Vec<ClassInfo> {
         let all = self.meta.class(self.id).superclasses();
         all.map(|c| ClassInfo::new(&self.meta, c.id())).collect()
     }
-    /// Direct subclasses.
+    /// All subclasses, at any depth.
     #[getter]
     fn subclasses(&self) -> Vec<ClassInfo> {
+        let all = self.meta.class(self.id).descendants();
+        all.map(|c| ClassInfo::new(&self.meta, c.id())).collect()
+    }
+    /// The subclasses one level down.
+    #[getter]
+    fn direct_subclasses(&self) -> Vec<ClassInfo> {
         let all = names::subclasses(self.meta.class(self.id));
         all.map(|c| ClassInfo::new(&self.meta, c.id())).collect()
     }
