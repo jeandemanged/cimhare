@@ -188,6 +188,8 @@ cimhare --profiles CGMES/RDFS codegen --name cgmes3 --lang python,java --java-pa
 
 ## Documentation
 
+- [cimhare.readthedocs.io](https://cimhare.readthedocs.io): the tutorial, in Python and Java, and the API. It is being
+  written; the user guide has the rest.
 - [User guide](docs/user-guide.md): profiles, reading, navigation, columns, editing, journal, writing,
   formats, typed classes, in Python, Java and C.
 - [Command line](docs/cli.md)

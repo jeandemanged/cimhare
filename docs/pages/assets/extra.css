@@ -1,0 +1,14 @@
+/* SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com> */
+/* SPDX-License-Identifier: Apache-2.0 */
+/* the colours of assets/brand */
+:root {
+  --md-primary-fg-color: #17364f;
+  --md-primary-fg-color--light: #2b5273;
+  --md-primary-fg-color--dark: #0f2536;
+  --md-primary-bg-color: #ffffff;
+  --md-accent-fg-color: #ea6b1f;
+  --md-typeset-a-color: #c2500c;
+}
+[data-md-color-scheme="slate"] {
+  --md-typeset-a-color: #f58b4a;
+}
