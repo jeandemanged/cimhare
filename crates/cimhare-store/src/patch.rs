@@ -239,7 +239,12 @@ impl Patch<'_, '_> {
                 if let Some(c) = self.t.ds.core.tables[table as usize].col(key.2) {
                     let cells = c.row(row);
                     source = cells.source();
-                    old.extend(cells.iter());
+                    // a file can say it twice, with two classes
+                    for c in cells.iter() {
+                        if !old.iter().any(|o| self.same(*o, c)) {
+                            old.push(c);
+                        }
+                    }
                 }
             }
             self.order.push(key);
@@ -261,7 +266,11 @@ impl Patch<'_, '_> {
             for (table, row) in self.places(object) {
                 if self.instance_of((table, row)) == instance {
                     let all = &self.t.ds.core.tables[table as usize].undeclared;
-                    now.extend(crate::core::of_row(all, row).iter().map(|s| s.1.clone()));
+                    for (_, s) in crate::core::of_row(all, row) {
+                        if !now.contains(s) {
+                            now.push(s.clone());
+                        }
+                    }
                 }
             }
             self.statement_order.push(key);

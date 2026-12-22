@@ -87,6 +87,8 @@ struct Cells {
     tag: Vec<u8>,
     a: Vec<u64>,
     b: Vec<u32>,
+    /// New numbers of the rows of compounds, by table.
+    rows: Arc<Vec<Vec<u32>>>,
 }
 impl Cells {
     fn push(&mut self, c: Cell) {
@@ -99,7 +101,9 @@ impl Cells {
             Cell::Lang(s, l) => (5, u64::from(s), l),
             Cell::Literal(l) => (6, u64::from(l.index()), 0),
             Cell::Invalid(s) => (7, u64::from(s), 0),
-            Cell::Compound { table, row } => (8, u64::from(table), row),
+            Cell::Compound { table, row } => {
+                (8, u64::from(table), self.rows[table as usize][row as usize])
+            }
             Cell::Object(o) => (9, u64::from(o.0), 0),
         };
         self.tag.push(tag);
@@ -211,9 +215,38 @@ impl Dataset {
         put("forgotten", prim::<UInt32Type>(forgotten));
 
         let mut t = TableArrays::default();
-        for (kind, tables) in [(0, &core.tables), (1, &core.compounds)] {
-            for tab in tables {
-                t.push(kind, tab)?;
+        // compounds that no value has any more, for example of a difference, are left out
+        let used = core.used_compounds();
+        let number = |used: &Vec<bool>| {
+            let mut next = 0;
+            let number = |u: &bool| {
+                next += u32::from(*u);
+                next.saturating_sub(1)
+            };
+            used.iter().map(number).collect()
+        };
+        t.cells.rows = Arc::new(used.iter().map(number).collect());
+        t.extra.rows = Arc::clone(&t.cells.rows);
+        for tab in &core.tables {
+            // an undone load leaves empty tables of instances that are gone
+            if (tab.instance as usize) < self.instances.len() {
+                t.push(0, tab)?;
+            }
+        }
+        for (tab, used) in core.compounds.iter().zip(&used) {
+            let gone = (0..).zip(used).filter(|u| !u.1);
+            let gone: Vec<u32> = gone.map(|u| u.0).collect();
+            if gone.is_empty() {
+                t.push(1, tab)?;
+            } else {
+                let mut tab = tab.clone();
+                tab.undeclared.retain(|u| used[u.0 as usize]);
+                for c in &mut tab.cols {
+                    c.extra.retain(|e| used[e.0 as usize]);
+                    c.source.retain(|e| used[e.0 as usize]);
+                }
+                tab.remove_rows(&gone);
+                t.push(1, &tab)?;
             }
         }
         t.arrays(&mut a);

@@ -518,8 +518,13 @@ fn new_header(
     });
     let new: Vec<_> = new.cloned().collect();
     let mut out = old;
+    // DCAT has two ways to say it
+    let mut all = difference.fields.iter();
+    let has_time = all.any(|f| f.0 == Field::ScenarioTime);
     out.retain(|(p, _)| {
-        Vocabulary::field(p) != Some(Field::Supersedes) && new.iter().all(|n| n.0 != *p)
+        let field = Vocabulary::field(p);
+        let is_time = field == Some(Field::ScenarioTime) || p.strip_prefix(DCT) == Some("temporal");
+        field != Some(Field::Supersedes) && !(has_time && is_time) && new.iter().all(|n| n.0 != *p)
     });
     out.extend(new);
     out

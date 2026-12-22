@@ -1476,3 +1476,123 @@ fn one_of_two_classes_goes() {
     );
     assert!(a.get(attr(ds.profile_set(), "Thing.name")).is_some());
 }
+
+#[cfg(feature = "arrow")]
+#[test]
+fn binary_after_changes() {
+    let set = registry();
+    let o = ReadOptions {
+        record: true,
+        ..ReadOptions::default()
+    };
+    let address = |street: &str| {
+        format!(
+            "<c:Line.address><c:Address><c:Thing.name>{street}</c:Thing.name><x:deep rdf:parseType=\"Resource\"><x:er>{street}</x:er></x:deep></c:Address></c:Line.address>"
+        )
+    };
+    let line = |n: &str| format!("<c:Line rdf:ID=\"_{n}\">{}</c:Line>", address(n));
+    let model = bytes(
+        "eq.xml",
+        bare(&format!("{MODEL}{}{}{}", line("a"), line("b"), line("c"))),
+    );
+    let mut ds = read(&set, &[model], &o).unwrap().dataset;
+    let same = |ds: &Dataset| {
+        let mut file = vec![];
+        ds.write_binary(&mut file).unwrap();
+        let again = Dataset::read_binary(std::sync::Arc::clone(ds.profile_set()), &file).unwrap();
+        assert_eq!(loaded(&again), loaded(ds));
+    };
+    let start = loaded(&ds);
+    let c = ds.checkpoint(None);
+    let swap = |from: &str, to: &str| {
+        difference(
+            2,
+            1,
+            &[],
+            &about("b", &address(from)),
+            &about("b", &address(to)),
+        )
+    };
+    assert!(apply(&mut ds, &[swap("wrong", "new")], &o).is_err());
+    same(&ds);
+    apply(&mut ds, &[swap("b", "new")], &o).unwrap();
+    same(&ds);
+    assert!(format!("{:?}", loaded(&ds)).contains("new"));
+    ds.undo_to(c).unwrap();
+    assert_eq!(loaded(&ds), start);
+    same(&ds);
+    // a load that was undone, and one that failed
+    let mut ds = read_more(ds, &[other(&line("x"))], &o).unwrap().dataset;
+    same(&ds);
+    ds.undo().unwrap();
+    same(&ds);
+    let (ds, _) = *read_more(ds, &[other(&line("y")), swap("wrong", "new")], &o).unwrap_err();
+    same(&ds);
+}
+
+#[test]
+fn the_same_value_with_two_classes() {
+    let set = registry();
+    let o = ReadOptions::default();
+    let body = format!("{}<x:note>n</x:note>", name("A"));
+    let both =
+        format!("<c:Line rdf:about=\"#_a\">{body}</c:Line><c:Pin rdf:about=\"#_a\">{body}</c:Pin>");
+    let model = bytes("eq.xml", bare(&format!("{MODEL}{both}")));
+    let open = || {
+        read(&set, std::slice::from_ref(&model), &o)
+            .unwrap()
+            .dataset
+    };
+    let values = |ds: &Dataset| {
+        let a = ds.object("_a").unwrap();
+        let names = a.fragments().flat_map(|f| f.attributes());
+        let names: Vec<_> = names.map(|v| format!("{:?}", v.1)).collect();
+        (names, a.fragments().flat_map(|f| f.undeclared()).count())
+    };
+    let mut ds = open();
+    let new = format!("{}<x:note>m</x:note>", name("B"));
+    let d = difference(2, 1, &[], &about("a", &body), &about("a", &new));
+    assert_eq!(apply(&mut ds, &[d], &o).unwrap().conflicts, []);
+    assert_eq!(values(&ds), (vec!["Text(\"B\")".to_owned()], 1));
+    let mut ds = open();
+    let d = difference(2, 1, &[], "<c:Line rdf:about=\"#_a\"/>", "");
+    apply(&mut ds, &[d], &o).unwrap();
+    assert_eq!(values(&ds), (vec!["Text(\"A\")".to_owned()], 1));
+}
+
+#[test]
+fn both_forms_of_the_scenario_time() {
+    let set = registry();
+    let o = ReadOptions::default();
+    let start = |t: &str| format!("<dcat:startDate>{t}</dcat:startDate>");
+    let period = |t: &str| {
+        format!(
+            "<dct:temporal><dct:PeriodOfTime>{}</dct:PeriodOfTime></dct:temporal>",
+            start(t)
+        )
+    };
+    let node = |n: u32, class: &str, more: &str| {
+        format!(
+            r##"<{class} xmlns:dcat="http://www.w3.org/ns/dcat#" xmlns:dct="http://purl.org/dc/terms/" xmlns:dcatcim="https://cim4.eu/ns/dcatcim#" rdf:about="{}">{more}</{class}>"##,
+            id(n)
+        )
+    };
+    let profile = "<dct:conformsTo rdf:resource=\"http://example.org/EQ/1.2\"/>";
+    let link = format!("<dcat:previousVersion rdf:resource=\"{}\"/>", id(1));
+    for (old, new) in [
+        (start("2024"), period("2025")),
+        (period("2024"), start("2025")),
+    ] {
+        let eq = bytes("eq.xml", bare(&node(1, "dcat:Dataset", &(old + profile))));
+        let d = node(2, "dcatcim:DifferenceSet", &(new + &link));
+        let ds = read(&set, &[eq, bytes("d.xml", bare(&d))], &o)
+            .unwrap()
+            .dataset;
+        let eq = ds.instances().next().unwrap();
+        assert_eq!(Header::of(eq).unwrap().scenario_time, Some("2025"));
+        assert!(
+            !eq.header()
+                .any(|s| format!("{:?}", s.value).contains("2024"))
+        );
+    }
+}
