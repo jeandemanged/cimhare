@@ -101,7 +101,7 @@ public final class Profile {
     }
     /** How it uses a class; null if it does not mention it. */
     public ClassUsage usage(ClassInfo c) {
-        if (c.set() != set) return null;
+        if (!c.set().same(set)) return null;
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(JAVA_INT);
             Native.invoke(Native.profile_class_usage, set.pointer(), id, c.id(), out);
@@ -112,6 +112,15 @@ public final class Profile {
                 default -> null;
             };
         }
+    }
+    /** The same one of the same profile set, as seen from the profile set or from a dataset read with it. */
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof Profile p && p.id == id && p.set.same(set);
+    }
+    @Override
+    public int hashCode() {
+        return id;
     }
     @Override
     public String toString() {

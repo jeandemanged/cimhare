@@ -41,10 +41,10 @@ public final class Edit implements AutoCloseable {
         }
         return this;
     }
-    /** Sets a value in one file, by instance id. */
-    public Edit set(CimObject object, PropertyInfo p, Object value, int file) {
+    /** Sets a value in one file. */
+    public Edit set(CimObject object, PropertyInfo p, Object value, Instance file) {
         try (var arena = Arena.ofConfined()) {
-            Native.invoke(Native.edit_set, pointer(), object.id(), p.id(), Values.write(arena, value), file);
+            Native.invoke(Native.edit_set, pointer(), object.id(), p.id(), Values.write(arena, value), file.id());
         }
         return this;
     }
@@ -97,10 +97,13 @@ public final class Edit implements AutoCloseable {
 
     /** Creates an object in the file whose profile defines the class. Usable in this edit. */
     public CimObject create(String className, String iri) {
-        return create(className, iri, Native.NONE);
+        return createIn(className, iri, Native.NONE);
     }
-    /** Creates an object in a file, by instance id. */
-    public CimObject create(String className, String iri, int file) {
+    /** Creates an object in a file. */
+    public CimObject create(String className, String iri, Instance file) {
+        return createIn(className, iri, file.id());
+    }
+    private CimObject createIn(String className, String iri, int file) {
         int c = dataset.profiles().classId(className);
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(JAVA_INT);
@@ -113,7 +116,7 @@ public final class Edit implements AutoCloseable {
     /** Deletes objects; with {@code cascade}, also what needs them. Refused otherwise if anything needs them. */
     public Edit delete(List<? extends CimObject> objects, boolean cascade) {
         try (var arena = Arena.ofConfined()) {
-            Native.invoke(Native.edit_delete, pointer(), Native.ints(arena, Objects.idsOf(objects)), (long) objects.size(),
+            Native.invoke(Native.edit_delete, pointer(), Native.ints(arena, CimObjects.idsOf(objects)), (long) objects.size(),
                     cascade);
         }
         return this;
@@ -133,10 +136,10 @@ public final class Edit implements AutoCloseable {
         /** {@code Model.Supersedes}. */
         SUPERSEDES
     }
-    /** Sets a header field of a file, by instance id; no values removes it. */
-    public Edit header(int file, HeaderField field, String... values) {
+    /** Sets a header field of a file; no values removes it. */
+    public Edit header(Instance file, HeaderField field, String... values) {
         try (var arena = Arena.ofConfined()) {
-            Native.invoke(Native.edit_header, pointer(), file, field.ordinal(), Native.strs(arena, values),
+            Native.invoke(Native.edit_header, pointer(), file.id(), field.ordinal(), Native.strs(arena, values),
                     (long) values.length);
         }
         return this;

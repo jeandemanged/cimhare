@@ -332,6 +332,21 @@ try (var ds = Cgmes3Dataset.read(Path.of("MicroGrid.zip"))) {
 }
 ```
 
+Collections are `CimObjects<T>`: read-only lists that also read or follow all their objects at once. Columns are
+found by their path, and files are `Instance` objects:
+
+```java
+CimObjects<ACLineSegment> lines = ds.acLineSegments();
+Table t = lines.columns("r", "BaseVoltage/nominalVoltage");
+double[] r = t.doubles("r");                       // NaN where absent; t.isPresent("r", row) tells
+CimObjects<CimObject> nodes = lines.follow("Terminals/ConnectivityNode");
+
+for (Instance file : ds.instances()) System.out.println(file.name());
+var report = ds.write(Path.of("out"));
+for (var m : report.missing())                     // references that reach no object
+    System.out.println(m.file().name() + ": " + m.object() + " " + m.property().name() + " " + m.target().iri());
+```
+
 Requirements: Java 25 or newer, run with `--enable-native-access=ALL-UNNAMED` (or the module name
 `io.github.jeandemanged.cimhare`). The jar contains the C library for Linux x86_64 and aarch64, Windows x86_64
 and macOS aarch64; `-Dcimhare.library=PATH` or `CIMHARE_LIBRARY` uses another build. `ProfileSet`, `Dataset`

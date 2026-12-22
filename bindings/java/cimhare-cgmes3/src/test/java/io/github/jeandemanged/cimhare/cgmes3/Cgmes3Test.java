@@ -78,6 +78,10 @@ class Cgmes3Test {
                     .map(io.github.jeandemanged.cimhare.LiteralInfo::name).toList();
             assertTrue(symbols.contains("s") && symbols.contains("S"));
 
+            // typed objects keep the class of the profiles, and so do the targets of paths
+            assertEquals(info, lines.get(0).classInfo());
+            assertInstanceOf(Terminal.class, lines.follow("Terminals").get(0));
+
             // the same edits, typed and dynamic
             var line = lines.get(0);
             var other = dynamic.get(line.iri());

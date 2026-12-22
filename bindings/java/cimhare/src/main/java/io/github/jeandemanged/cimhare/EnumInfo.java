@@ -25,8 +25,7 @@ public final class EnumInfo {
         }
     }
 
-    /** Number in the profile set. */
-    public int id() {
+    int id() {
         return id;
     }
     /** Full IRI. */
@@ -44,6 +43,15 @@ public final class EnumInfo {
     /** Its literals, in the order of the RDFS files. */
     public List<LiteralInfo> literals() {
         return set.literalInfos(literals);
+    }
+    /** The same one of the same profile set, as seen from the profile set or from a dataset read with it. */
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof EnumInfo i && i.id == id && i.set.same(set);
+    }
+    @Override
+    public int hashCode() {
+        return id;
     }
     @Override
     public String toString() {

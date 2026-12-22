@@ -5,46 +5,37 @@ package io.github.jeandemanged.cimhare;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.NoSuchElementException;
 
 import static java.lang.foreign.ValueLayout.*;
 
 /**
- * Values of objects as columns, copied into Java arrays. Absent values are marked in a bitmap: bit {@code i % 64} of
- * {@code present(c)[i / 64]} is set if row {@code i} has a value.
+ * Values of objects as columns, copied into Java arrays: one row per object, one column per path. A value may be absent:
+ * see {@link #isPresent}.
  */
 public final class Table {
+    private record Column(ValueType type, long[] present, Object data) {}
+
     private final Dataset dataset;
     private final List<String> paths;
     private final int rows;
-    private final String[] types;
-    private final long[][] present;
-    private final Object[] data;
+    private final Map<String, Column> columns = new HashMap<>();
 
-    Table(Dataset dataset, MemorySegment pointer, String[] paths) {
+    Table(Dataset dataset, MemorySegment pointer, String[] paths, int rows) {
         this.dataset = dataset;
         this.paths = List.of(paths);
-        this.types = new String[paths.length];
-        this.present = new long[paths.length][];
-        this.data = new Object[paths.length];
-        int n = 0;
+        this.rows = rows;
         try (var arena = Arena.ofConfined()) {
             var c = arena.allocate(Native.COLUMN);
             for (int i = 0; i < paths.length; i++) {
                 Native.invoke(Native.table_column, pointer, (long) i, c);
-                n = (int) c.get(JAVA_LONG, 8);
-                present[i] = bitmap(c.get(ADDRESS, 16), n);
+                int n = (int) c.get(JAVA_LONG, 8);
                 int type = c.get(JAVA_INT, 0);
-                types[i] = switch (type) {
-                    case Native.T_FLOAT -> "float";
-                    case Native.T_INTEGER -> "integer";
-                    case Native.T_BOOLEAN -> "boolean";
-                    case Native.T_OBJECT -> "object";
-                    case Native.T_ENUMERATION -> "enumeration";
-                    case Native.T_NONE -> "none";
-                    default -> "text";
-                };
-                data[i] = switch (type) {
+                Object data = switch (type) {
                     case Native.T_FLOAT -> n == 0 ? new double[0] : c.get(ADDRESS, 24).reinterpret(n * 8L).toArray(JAVA_DOUBLE);
                     case Native.T_INTEGER -> n == 0 ? new long[0] : c.get(ADDRESS, 32).reinterpret(n * 8L).toArray(JAVA_LONG);
                     case Native.T_BOOLEAN -> booleans(c.get(ADDRESS, 40), n);
@@ -52,11 +43,12 @@ public final class Table {
                     case Native.T_NONE -> null;
                     default -> strings(c.get(ADDRESS, 56), c.get(ADDRESS, 64), n);
                 };
+                columns.put(paths[i], new Column(type == Native.T_NONE ? null : ValueType.of(type),
+                        bitmap(c.get(ADDRESS, 16), n), data));
             }
         } finally {
             Native.raw(Native.table_free, pointer);
         }
-        this.rows = n;
     }
     private static long[] bitmap(MemorySegment validity, int n) {
         var out = new long[(n + 63) / 64];
@@ -89,42 +81,44 @@ public final class Table {
     public List<String> paths() {
         return paths;
     }
-    /** Type of a column: float, integer, boolean, object, enumeration, text or none. */
-    public String type(int column) {
-        return types[column];
+    private Column column(String path) {
+        var c = columns.get(path);
+        if (c == null) throw new NoSuchElementException("no column " + path + ": the table has " + paths);
+        return c;
     }
-    /** The presence bitmap of a column. */
-    public long[] present(int column) {
-        return present[column].clone();
+    private <T> T data(String path, Class<T> array, ValueType... types) {
+        var c = column(path);
+        if (!List.of(types).contains(c.type())) throw new IllegalArgumentException("column " + path + " is " + c.type());
+        return array.cast(c.data());
+    }
+    /** Kind of the values of a column; null if it has none to tell it from. */
+    public ValueType type(String path) {
+        return column(path).type();
     }
     /** Whether a row has a value in a column. */
-    public boolean isPresent(int column, int row) {
-        return (present[column][row >>> 6] & (1L << row)) != 0;
+    public boolean isPresent(String path, int row) {
+        return (column(path).present()[java.util.Objects.checkIndex(row, rows) >>> 6] & (1L << row)) != 0;
     }
-    private <T> T column(int column, String type, Class<T> cls) {
-        if (!types[column].equals(type)) throw new IllegalArgumentException("column " + column + " is " + types[column]);
-        return cls.cast(data[column]);
+    /** A Float column; NaN where absent. */
+    public double[] doubles(String path) {
+        return data(path, double[].class, ValueType.FLOAT).clone();
     }
-    /** A float column; NaN where absent, but see {@link #present}. */
-    public double[] doubles(int column) {
-        return column(column, "float", double[].class).clone();
+    /** An Integer column; 0 where absent. */
+    public long[] longs(String path) {
+        return data(path, long[].class, ValueType.INTEGER).clone();
     }
-    /** An integer column; 0 where absent. */
-    public long[] longs(int column) {
-        return column(column, "integer", long[].class).clone();
+    /** A Boolean column; false where absent. */
+    public boolean[] booleans(String path) {
+        return data(path, boolean[].class, ValueType.BOOLEAN).clone();
     }
-    /** A boolean column; false where absent. */
-    public boolean[] booleans(int column) {
-        return column(column, "boolean", boolean[].class).clone();
-    }
-    /** Object ids; -1 where absent. */
-    public int[] objectIds(int column) {
-        return column(column, "object", int[].class).clone();
+    /** A column of objects; null where absent. */
+    public CimObject[] objects(String path) {
+        return Arrays.stream(data(path, int[].class, ValueType.OBJECT))
+                .mapToObj(i -> i == Native.NONE ? null : dataset.object(i)).toArray(CimObject[]::new);
     }
     /** A text or enumeration column; empty where absent. */
-    public String[] strings(int column) {
-        if (types[column].equals("enumeration")) return ((String[]) data[column]).clone();
-        return column(column, "text", String[].class).clone();
+    public String[] strings(String path) {
+        return data(path, String[].class, ValueType.TEXT, ValueType.ENUMERATION).clone();
     }
     /** The dataset. */
     public Dataset dataset() {

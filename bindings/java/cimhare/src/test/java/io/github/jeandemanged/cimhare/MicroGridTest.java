@@ -45,7 +45,10 @@ class MicroGridTest {
             assertTrue(node.targets("Terminals").contains(terminals.get(0)));
             var t = lines.columns("r", "x", "BaseVoltage/nominalVoltage");
             assertEquals(7, t.rows());
-            assertEquals(line.getDouble(r, 0), t.doubles(0)[0]);
+            assertEquals(line.getDouble(r, 0), t.doubles("r")[0]);
+            assertEquals(ValueType.FLOAT, t.type("BaseVoltage/nominalVoltage"));
+            assertArrayEquals(t.doubles("r"), lines.columns(r).doubles("r"));
+            assertEquals(bv, lines.columns("BaseVoltage").objects("BaseVoltage")[0]);
 
             // many threads read at once
             double sum = lines.stream().mapToDouble(l -> l.getDouble(r, 0)).sum();

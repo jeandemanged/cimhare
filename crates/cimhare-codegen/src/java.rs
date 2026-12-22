@@ -180,7 +180,6 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
             "\n    /** The same object, as a {}. */\n    public {}(io.github.jeandemanged.cimhare.CimObject object) {{\n        super(object);\n    }}",
             c.name, c.name
         );
-        let b = format!("{bindings}.of(this)");
         for a in &c.attrs {
             let (n, cap) = (&a.name, upper_first(&a.name));
             let kind = match a.kind {
@@ -191,8 +190,8 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
                 AttrKind::Enum(_) => "ENUMERATION",
                 AttrKind::Compound => "COMPOUND",
             };
-            let _ = writeln!(table, "P\t{slot}\t{}\t{}\t{kind}\tfalse", c.iri, a.iri);
-            let p = format!("{b}.p[{slot}]");
+            let _ = writeln!(table, "P\t{}\t{}\t{kind}\tfalse", c.iri, a.iri);
+            let p = format!("{bindings}.property(this, {slot})");
             slot += 1;
             let absent = format!(
                 "throw new java.util.NoSuchElementException(iri() + \" has no {}\")",
@@ -204,7 +203,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
                     doc(&mut w, "    ", a.doc.as_deref(), a.unit.as_deref());
                     let _ = writeln!(
                         w,
-                        "    public double {n}() {{\n        var p = {p};\n        double v = getDouble(p, java.lang.Double.NaN);\n        if (v != v && !hasTyped(p)) {absent};\n        return v;\n    }}"
+                        "    public double {n}() {{\n        var p = {p};\n        double v = getDouble(p, java.lang.Double.NaN);\n        if (v != v && !has(p)) {absent};\n        return v;\n    }}"
                     );
                     let _ = writeln!(
                         w,
@@ -219,7 +218,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
                     doc(&mut w, "    ", a.doc.as_deref(), a.unit.as_deref());
                     let _ = writeln!(
                         w,
-                        "    public long {n}() {{\n        var p = {p};\n        long v = getLong(p, java.lang.Long.MIN_VALUE);\n        if (v == java.lang.Long.MIN_VALUE && !hasTyped(p)) {absent};\n        return v;\n    }}"
+                        "    public long {n}() {{\n        var p = {p};\n        long v = getLong(p, java.lang.Long.MIN_VALUE);\n        if (v == java.lang.Long.MIN_VALUE && !has(p)) {absent};\n        return v;\n    }}"
                     );
                     let _ = writeln!(
                         w,
@@ -234,7 +233,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
                     doc(&mut w, "    ", a.doc.as_deref(), a.unit.as_deref());
                     let _ = writeln!(
                         w,
-                        "    public boolean {n}() {{\n        var p = {p};\n        if (!hasTyped(p)) {absent};\n        return getBoolean(p, false);\n    }}"
+                        "    public boolean {n}() {{\n        var p = {p};\n        if (!has(p)) {absent};\n        return getBoolean(p, false);\n    }}"
                     );
                     let _ = writeln!(
                         w,
@@ -286,7 +285,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
             }
             let _ = writeln!(
                 w,
-                "    /** Whether a file gives {{@code {n}}}. */\n    public boolean has{cap}() {{\n        return hasTyped({p});\n    }}"
+                "    /** Whether a file gives {{@code {n}}}. */\n    public boolean has{cap}() {{\n        return has({p});\n    }}"
             );
             let _ = writeln!(
                 w,
@@ -295,8 +294,8 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
         }
         for e in &c.ends {
             let (n, cap) = (&e.name, upper_first(&e.name));
-            let _ = writeln!(table, "P\t{slot}\t{}\t{}\tOBJECT\t{}", c.iri, e.iri, e.many);
-            let p = format!("{b}.p[{slot}]");
+            let _ = writeln!(table, "P\t{}\t{}\tOBJECT\t{}", c.iri, e.iri, e.many);
+            let p = format!("{bindings}.property(this, {slot})");
             slot += 1;
             let t = match e.target {
                 Some(t) => model.classes[t].name.clone(),
@@ -311,7 +310,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
             if e.many {
                 let _ = writeln!(
                     w,
-                    "    public io.github.jeandemanged.cimhare.TypedObjects<{t}> {n}() {{\n        return new io.github.jeandemanged.cimhare.TypedObjects<>(targets({p}), {make});\n    }}"
+                    "    public io.github.jeandemanged.cimhare.CimObjects<{t}> {n}() {{\n        return targets({p}, {make});\n    }}"
                 );
                 let _ = writeln!(
                     w,
@@ -320,11 +319,11 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
             } else {
                 let _ = writeln!(
                     w,
-                    "    public {t} {n}() {{\n        return io.github.jeandemanged.cimhare.TypedObjects.as(target({p}), {make});\n    }}"
+                    "    public {t} {n}() {{\n        return target({p}, {make});\n    }}"
                 );
                 let _ = writeln!(
                     w,
-                    "    /** Whether {{@code {n}}} has a target. */\n    public boolean has{cap}() {{\n        return hasTyped({p});\n    }}"
+                    "    /** Whether {{@code {n}}} has a target. */\n    public boolean has{cap}() {{\n        return has({p});\n    }}"
                 );
                 let _ = writeln!(
                     w,
@@ -353,21 +352,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
     );
     let _ = writeln!(
         w,
-        "    private static final java.lang.String[] PROFILES = {{{}}};",
-        options
-            .profile_files
-            .iter()
-            .map(|f| quote(f))
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    let _ = writeln!(
-        w,
-        "    private static volatile io.github.jeandemanged.cimhare.ProfileSet profiles;\n"
-    );
-    let _ = writeln!(
-        w,
-        "    /** The same dataset with typed access; checks that its profiles match. */\n    public {dataset}(io.github.jeandemanged.cimhare.Dataset dataset) {{\n        super(dataset, {bindings}.of(dataset)::type);\n    }}"
+        "    /** The same dataset with typed access; checks that its profiles match. */\n    public {dataset}(io.github.jeandemanged.cimhare.Dataset dataset) {{\n        super(dataset, {bindings}.CODE);\n    }}"
     );
     let _ = writeln!(
         w,
@@ -375,13 +360,11 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
     );
     let _ = writeln!(
         w,
-        "    /** Throws {{@link io.github.jeandemanged.cimhare.CimhareException}} if the profiles of the dataset do not match this code. */\n    public static void check(io.github.jeandemanged.cimhare.Dataset dataset) {{\n        {bindings}.of(dataset);\n    }}"
+        "    /** Throws {{@link io.github.jeandemanged.cimhare.CimhareException}} if the profiles of the dataset do not match this code. */\n    public static void check(io.github.jeandemanged.cimhare.Dataset dataset) {{\n        {bindings}.CODE.check(dataset);\n    }}"
     );
     let _ = writeln!(
         w,
-        "    /** The profiles that came with the code. */\n    public static io.github.jeandemanged.cimhare.ProfileSet profileSet() {{\n        var p = profiles;\n        if (p != null) return p;\n        synchronized ({dataset}.class) {{\n            if (profiles == null) {{\n                if (PROFILES.length == 0) throw new java.lang.IllegalStateException(\"generated without its profiles: read with a ProfileSet\");\n                profiles = io.github.jeandemanged.cimhare.ProfileSet.fromResources({dataset}.class.getClassLoader(), {}, {}, PROFILES);\n            }}\n            return profiles;\n        }}\n    }}",
-        quote(&format!("{}/profiles", pkg.replace('.', "/"))),
-        quote(&options.set_name)
+        "    /** The profiles that came with the code. */\n    public static io.github.jeandemanged.cimhare.ProfileSet profileSet() {{\n        return {bindings}.CODE.profileSet();\n    }}"
     );
     let _ = writeln!(
         w,
@@ -395,7 +378,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
         let (n, pl, s) = (&c.name, &c.plural, &c.singular);
         let _ = writeln!(
             w,
-            "\n    /** All {n} objects, with subclasses. */\n    public io.github.jeandemanged.cimhare.TypedObjects<{n}> {pl}() {{\n        return new io.github.jeandemanged.cimhare.TypedObjects<>(objects({n}.IRI), {n}.class, {n}::new);\n    }}"
+            "\n    /** All {n} objects, with subclasses. */\n    public io.github.jeandemanged.cimhare.CimObjects<{n}> {pl}() {{\n        return objects({n}.IRI, {n}.class, {n}::new);\n    }}"
         );
         let _ = writeln!(
             w,
@@ -405,13 +388,16 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
     w.push_str("}\n");
     files.push((format!("{dir}/{dataset}.java",), w));
 
-    // resolved properties and classes, per dataset
+    // the link to the core
     let mut w = header.clone();
     let _ = writeln!(w, "package {pkg};\n");
-    w.push_str(
-        &BINDINGS
-            .replace("PACKAGE_PATH", &pkg.replace('.', "/"))
-            .replace("SLOTS", &slot.to_string()),
+    let args: String = std::iter::once(&options.set_name)
+        .chain(&options.profile_files)
+        .map(|f| format!(",\n            {}", quote(f)))
+        .collect();
+    let _ = writeln!(
+        w,
+        "/** Links the classes of this package to cimhare. */\nfinal class {bindings} {{\n    static final io.github.jeandemanged.cimhare.GeneratedCode CODE = new io.github.jeandemanged.cimhare.GeneratedCode(java.lang.invoke.MethodHandles.lookup(){args});\n\n    private {bindings}() {{}}\n\n    /** A property by its line in cimhare-model.tsv. */\n    static io.github.jeandemanged.cimhare.PropertyInfo property(io.github.jeandemanged.cimhare.CimObject object, int number) {{\n        return CODE.property(object, number);\n    }}\n}}"
     );
     files.push((format!("{dir}/{bindings}.java"), w));
 
@@ -420,13 +406,10 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
     let packages = [
         enums_pkg.as_str(),
         "io.github.jeandemanged.cimhare",
-        "java.util.concurrent",
         "java.lang.invoke",
-        "java.nio.charset",
         "java.nio.file",
         "java.lang",
         "java.util",
-        "java.io",
     ];
     let classes: HashSet<String> = model
         .classes
@@ -555,97 +538,3 @@ fn doc(w: &mut String, indent: &str, d: Option<&str>, unit: Option<&str>) {
     }
     let _ = writeln!(w, "{indent} */");
 }
-
-const BINDINGS: &str = r#"/** What the generated classes need of a dataset: its properties resolved, and which class makes which object. */
-final class CimhareBindings {
-    private static final java.lang.String TABLE = "PACKAGE_PATH/cimhare-model.tsv";
-    private static final java.lang.invoke.MethodType MAKE =
-            java.lang.invoke.MethodType.methodType(void.class, io.github.jeandemanged.cimhare.CimObject.class);
-
-    final io.github.jeandemanged.cimhare.PropertyInfo[] p = new io.github.jeandemanged.cimhare.PropertyInfo[SLOTS];
-    private final io.github.jeandemanged.cimhare.ProfileSet set;
-    private final java.util.Map<java.lang.Integer, java.lang.invoke.MethodHandle> makers =
-            new java.util.concurrent.ConcurrentHashMap<>();
-    private final java.util.Map<java.lang.Integer, java.util.Optional<java.lang.invoke.MethodHandle>> found =
-            new java.util.concurrent.ConcurrentHashMap<>();
-
-    /** The bindings of a dataset, made and checked the first time. */
-    static CimhareBindings of(io.github.jeandemanged.cimhare.Dataset dataset) {
-        if (dataset.generatedData() instanceof CimhareBindings b) return b;
-        synchronized (dataset.profiles()) {
-            if (dataset.generatedData() instanceof CimhareBindings b) return b;
-            var b = new CimhareBindings(dataset.profiles());
-            dataset.setGeneratedData(b);
-            return b;
-        }
-    }
-    static CimhareBindings of(io.github.jeandemanged.cimhare.CimObject object) {
-        return object.dataset().generatedData() instanceof CimhareBindings b ? b : of(object.dataset());
-    }
-
-    private CimhareBindings(io.github.jeandemanged.cimhare.ProfileSet set) {
-        this.set = set;
-        var problems = new java.util.ArrayList<java.lang.String>();
-        var lookup = java.lang.invoke.MethodHandles.lookup();
-        try (var in = CimhareBindings.class.getClassLoader().getResourceAsStream(TABLE)) {
-            if (in == null) throw new java.lang.IllegalStateException("no resource " + TABLE);
-            var reader = new java.io.BufferedReader(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
-            for (var line = reader.readLine(); line != null; line = reader.readLine()) {
-                var f = line.split("\t");
-                int classId;
-                try {
-                    classId = set.classId(f[2]);
-                } catch (java.util.NoSuchElementException e) {
-                    problems.add("no class " + f[2]);
-                    continue;
-                }
-                if (f[0].equals("C")) {
-                    var cls = java.lang.Class.forName(CimhareBindings.class.getPackageName() + "." + f[1]);
-                    makers.put(classId, lookup.findConstructor(cls, MAKE));
-                    continue;
-                }
-                try {
-                    var prop = set.property(classId, f[3]);
-                    if (!prop.valueType().name().equals(f[4]) || prop.isMany() != java.lang.Boolean.parseBoolean(f[5]))
-                        problems.add(f[3] + " is " + prop.valueType() + (prop.isMany() ? " many" : "") + ", not " + f[4]
-                                + (f[5].equals("true") ? " many" : ""));
-                    p[java.lang.Integer.parseInt(f[1])] = prop;
-                } catch (java.util.NoSuchElementException e) {
-                    problems.add("no property " + f[3]);
-                }
-            }
-        } catch (java.io.IOException e) {
-            throw new java.io.UncheckedIOException(e);
-        } catch (java.lang.ReflectiveOperationException e) {
-            throw new java.lang.IllegalStateException(e);
-        }
-        if (!problems.isEmpty())
-            throw new io.github.jeandemanged.cimhare.CimhareException("the profiles do not match the generated code: "
-                    + java.lang.String.join("; ", problems.subList(0, java.lang.Math.min(20, problems.size()))));
-    }
-
-    /** The object as the generated class of its class, or of the nearest superclass that has one. */
-    io.github.jeandemanged.cimhare.CimObject type(io.github.jeandemanged.cimhare.CimObject plain, int classId) {
-        if (classId < 0) return plain;
-        var make = found.computeIfAbsent(classId, this::find);
-        if (make.isEmpty()) return plain;
-        try {
-            return (io.github.jeandemanged.cimhare.CimObject) make.get().invoke(plain);
-        } catch (java.lang.RuntimeException | java.lang.Error e) {
-            throw e;
-        } catch (java.lang.Throwable t) {
-            throw new java.lang.IllegalStateException(t);
-        }
-    }
-    private java.util.Optional<java.lang.invoke.MethodHandle> find(int classId) {
-        var queue = new java.util.ArrayDeque<java.lang.Integer>(java.util.List.of(classId));
-        while (!queue.isEmpty()) {
-            int c = queue.poll();
-            var m = makers.get(c);
-            if (m != null) return java.util.Optional.of(m);
-            for (var s : set.classInfo(c).superclasses()) queue.add(s.id());
-        }
-        return java.util.Optional.empty();
-    }
-}
-"#;

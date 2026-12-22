@@ -8,7 +8,7 @@ import java.util.List;
 
 import static java.lang.foreign.ValueLayout.JAVA_BOOLEAN;
 
-/** Description of a class. Made by its {@link ProfileSet}, once: the same class always gives the same object. */
+/** Description of a class. Made by its {@link ProfileSet}. */
 public final class ClassInfo {
     private final ProfileSet set;
     private final int id;
@@ -39,8 +39,7 @@ public final class ClassInfo {
     ProfileSet set() {
         return set;
     }
-    /** Number in the profile set. */
-    public int id() {
+    int id() {
         return id;
     }
     /** Full IRI. */
@@ -69,11 +68,11 @@ public final class ClassInfo {
     }
     /** Whether it is {@code other} or one of its subclasses. */
     public boolean isA(ClassInfo other) {
-        if (other.set != set) return false;
+        if (!other.set.same(set)) return false;
         var queue = new ArrayDeque<ClassInfo>(List.of(this));
         while (!queue.isEmpty()) {
             var c = queue.poll();
-            if (c == other) return true;
+            if (c.equals(other)) return true;
             queue.addAll(c.superclasses());
         }
         return false;
@@ -97,6 +96,15 @@ public final class ClassInfo {
     /** The profiles that mention it. */
     public List<Profile> profiles() {
         return set.profiles(profiles);
+    }
+    /** The same one of the same profile set, as seen from the profile set or from a dataset read with it. */
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof ClassInfo i && i.id == id && i.set.same(set);
+    }
+    @Override
+    public int hashCode() {
+        return id;
     }
     @Override
     public String toString() {

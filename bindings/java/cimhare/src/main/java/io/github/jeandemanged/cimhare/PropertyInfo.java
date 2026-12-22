@@ -44,8 +44,7 @@ public final class PropertyInfo {
         }
     }
 
-    /** Number in the profile set. */
-    public int id() {
+    int id() {
         return id;
     }
     /** Full IRI. */
@@ -119,6 +118,15 @@ public final class PropertyInfo {
             int m = max.get(JAVA_INT, 0);
             return new Multiplicity(min.get(JAVA_INT, 0), m == Native.NONE ? Multiplicity.UNBOUNDED : m);
         }
+    }
+    /** The same one of the same profile set, as seen from the profile set or from a dataset read with it. */
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof PropertyInfo i && i.id == id && i.set.same(set);
+    }
+    @Override
+    public int hashCode() {
+        return id;
     }
     @Override
     public String toString() {
