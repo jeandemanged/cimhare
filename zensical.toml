@@ -72,7 +72,7 @@ permalink = true
 [project.markdown_extensions.pymdownx.tabbed]
 alternate_style = true
 [project.markdown_extensions.pymdownx.snippets]
-base_path = ["docs/examples", "bindings/java/cimhare-cgmes3/src/test/java/io/github/jeandemanged/cimhare/cgmes3/tutorial"]
+base_path = ["docs/pages", "docs/examples", "bindings/java/cimhare-cgmes3/src/test/java/io/github/jeandemanged/cimhare/cgmes3/tutorial"]
 check_paths = true # a missing file or section stops the build
 dedent_subsections = true
 

@@ -10,13 +10,12 @@ Take the one for your data:
 | Network Codes 2.5 | `cimhare-nc25` | `io.github.jeandemanged:cimhare-nc25` |
 | Other profiles | `cimhare`, the core | `io.github.jeandemanged:cimhare` |
 
+<!-- --8<-- [start:command] -->
 === "Python"
 
     ```sh
     pip install cimhare-cgmes3
     ```
-
-    Add `"cimhare[arrow]"` for the export to Arrow tables, which needs pyarrow.
 
 === "Java"
 
@@ -27,8 +26,10 @@ Take the one for your data:
       <version>X.Y.Z</version> <!-- the last release -->
     </dependency>
     ```
+<!-- --8<-- [end:command] -->
 
-    Run with `--enable-native-access=ALL-UNNAMED`: cimhare calls its compiled library.
+- **Python:** add `"cimhare[arrow]"` for the export to Arrow tables, which needs pyarrow.
+- **Java:** run with `--enable-native-access=ALL-UNNAMED`, as cimhare calls its compiled library.
 
 The compiled library comes with the packages, for Linux (x86_64, aarch64), Windows (x86_64) and macOS (Apple
 silicon).
