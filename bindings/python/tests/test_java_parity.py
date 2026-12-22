@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
 """The Python and Java APIs offer the same things: every public member of one has its counterpart in
-the other, or is listed here with the reason why not. Compares names only."""
+the other, or is listed here with the reason why not. Compares names only: tests of each
+binding check what they do."""
 
 import ast
 import re

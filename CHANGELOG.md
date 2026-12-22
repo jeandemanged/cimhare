@@ -37,7 +37,8 @@ the C ABI and the binary format.
   - `Deletion` has the references that would be removed, and those that refuse, instead of the objects only;
   - `newFile` takes a `NewFile`, with every header field, or only profile keywords.
   - `Commit.changes()`, and `Changes` with `created()`, `deleted()`, `changed()` and `touches(…)`, also in `Event`;
-    `Commit` is a class, without `changeCount`; `Event.Kind.LOAD` tells a load from an edit;
+    `Change` lists all values of an attribute with several; `Commit` is a class, without `changeCount`;
+    `Event.Kind.LOAD` tells a load from an edit;
   - `Dataset.checkpoints()`, `Checkpoint.isValid()`, and `history()` and `changes()` without a checkpoint;
   - reading from memory (`Input`), with several profile sets, and with `ReadOptions.withNamespaceAliases`;
   - `CimObject.isA(…)` and `toMap()`; `Compound` has its class and parts instead of its owner; `LangString` keeps the
@@ -48,7 +49,8 @@ the C ABI and the binary format.
 - C: the same, with `cimhare_instance_describe`, `cimhare_object_instances`, `cimhare_get_all`, `cimhare_referrers`,
   `cimhare_conflicts`, `cimhare_unresolved`, `cimhare_undefined` and `cimhare_edit_set_many`; `cimhare_deletion` and
   `cimhare_new_file` take structs, and `cimhare_write_report` lists the files. `cimhare_read` and `cimhare_dataset_add`
-  take `cimhare_input`, a path or bytes; compounds have their parts; `cimhare_checkpoints`, `cimhare_commit_changes`,
+  take `cimhare_input`, a path or bytes; compounds have their parts; `cimhare_change` has all
+  values before and after; `cimhare_checkpoints`, `cimhare_commit_changes`,
   `cimhare_object_values`, `cimhare_refused_by`, `cimhare_profiles_describe` and `cimhare_profiles_same` are new.
 
 ## 0.1.0 – 2026-12-21

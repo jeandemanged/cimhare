@@ -58,8 +58,7 @@ pub enum cimhare_change_kind {
     Header = 7,
 }
 
-/// One change. A link is given once, on the end that files write. For an attribute with several values,
-/// `before` and `after` have the first.
+/// One change. A link is given once, on the end that files write.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct cimhare_change {
@@ -75,9 +74,13 @@ pub struct cimhare_change {
     /// if unknown, `UINT32_MAX`.
     pub class_id: u32,
     /// Before: a value, or the target of a link (type `OBJECT`).
-    pub before: cimhare_value,
+    pub before: *const cimhare_value,
+    /// Number of values before: 0 if there was none, more than 1 for an attribute with several.
+    pub before_count: usize,
     /// After.
-    pub after: cimhare_value,
+    pub after: *const cimhare_value,
+    /// Number of values after.
+    pub after_count: usize,
 }
 
 /// What a listener hears.
@@ -125,8 +128,10 @@ fn changes(keep: &mut Keep, ds: &Dataset, ops: &[Op]) -> Result<Vec<cimhare_chan
             property: op.property().map_or(NO_ID, |p| number(set, p)),
             instance: op.instance().index() as u32,
             class_id: NO_ID,
-            before: cimhare_value::NONE,
-            after: cimhare_value::NONE,
+            before: std::ptr::null(),
+            before_count: 0,
+            after: std::ptr::null(),
+            after_count: 0,
         };
         let target = |o: ObjectId| {
             let mut v = cimhare_value::NONE;
@@ -147,20 +152,21 @@ fn changes(keep: &mut Keep, ds: &Dataset, ops: &[Op]) -> Result<Vec<cimhare_chan
             Op::AddInstance { .. } => c.kind = cimhare_change_kind::File,
             Op::RemoveInstance { .. } => c.kind = cimhare_change_kind::RemoveFile,
             Op::Set { old, new, .. } => {
-                if let Some(v) = old.get(ds).next() {
-                    c.before = keep.value(set, v)?;
-                }
-                if let Some(v) = new.get(ds).next() {
-                    c.after = keep.value(set, v)?;
-                }
+                let mut values = |all: &cimhare::store::Values| -> Result<_, Failure> {
+                    let all: Result<Vec<_>, _> = all.get(ds).map(|v| keep.value(set, v)).collect();
+                    let all = all?;
+                    Ok((all.len(), keep.list(all)))
+                };
+                (c.before_count, c.before) = values(old)?;
+                (c.after_count, c.after) = values(new)?;
             }
             Op::Link { target: t, .. } => {
                 c.kind = cimhare_change_kind::Link;
-                c.after = target(*t);
+                (c.after_count, c.after) = (1, keep.list(vec![target(*t)]));
             }
             Op::Unlink { target: t, .. } => {
                 c.kind = cimhare_change_kind::Unlink;
-                c.before = target(*t);
+                (c.before_count, c.before) = (1, keep.list(vec![target(*t)]));
             }
             _ => continue,
         }

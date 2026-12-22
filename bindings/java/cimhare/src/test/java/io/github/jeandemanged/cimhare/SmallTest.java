@@ -347,6 +347,23 @@ class SmallTest {
     }
 
     @Test
+    void changesOfSeveralValues() throws Exception {
+        var red = "<x:Thing.color rdf:resource=\"http://example.org/cim#Color.red\"/>";
+        var text = Files.readString(DATA.resolve("cimxml/forms.xml"));
+        var two = text.replace(red, red + red.replace("Color.red", "Color.blue"));
+        assertNotEquals(text, two);
+        try (var ds = Dataset.read(List.of(profiles), ReadOptions.defaults(), List.of(Input.of("two.xml", two.getBytes(UTF_8))));
+                var cp = ds.checkpoint(null)) {
+            ds.get("_1").set("color", new Literal("Color.blue"));
+            var change = cp.changes().get(0);
+            assertEquals(List.of(new Literal("Color.red"), new Literal("Color.blue")), change.before());
+            assertEquals(new Literal("Color.blue"), change.after());
+            ds.undo();
+            assertEquals(2, ds.get("_1").getAll("color").size());
+        }
+    }
+
+    @Test
     void files() {
         try (var ds = read()) {
             var events = new ArrayList<Event>();

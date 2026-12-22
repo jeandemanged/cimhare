@@ -28,13 +28,15 @@ public final class Changes extends AbstractList<Change> {
         return new Changes(dataset, List.of(), Map.of());
     }
 
-    private record Row(int kind, int object, int property, int file, int type, Values.Raw before, Values.Raw after) {}
+    private record Row(int kind, int object, int property, int file, int type, List<Values.Raw> before,
+            List<Values.Raw> after) {}
 
     /** Copies every row first: resolving objects and properties calls C, which frees the array. */
     static Changes read(Dataset ds, MemorySegment pointer, long n) {
         var rows = Native.structs(pointer, n, Native.CHANGE, c -> new Row(c.get(JAVA_INT, 0), c.get(JAVA_INT, 4),
                 c.get(JAVA_INT, 8), c.get(JAVA_INT, 12), c.get(JAVA_INT, 16),
-                Values.raw(c.asSlice(24, Native.VALUE.byteSize())), Values.raw(c.asSlice(112, Native.VALUE.byteSize()))));
+                Native.structsAt(c, 24, Native.VALUE.byteSize(), Values::raw),
+                Native.structsAt(c, 40, Native.VALUE.byteSize(), Values::raw)));
         var kinds = Change.Kind.values();
         var all = new ArrayList<Change>(rows.size());
         var classes = new HashMap<CimObject, ClassInfo>();
@@ -42,10 +44,18 @@ public final class Changes extends AbstractList<Change> {
             var object = r.object() == Native.NONE ? null : ds.object(r.object());
             var property = r.property() == Native.NONE ? null : ds.profiles().property(r.property());
             if (r.type() != Native.NONE) classes.put(object, ds.profiles().classInfo(r.type()));
-            all.add(new Change(kinds[r.kind()], object, property, ds.instance(r.file()), Values.value(ds, r.before()),
-                    Values.value(ds, r.after())));
+            all.add(new Change(kinds[r.kind()], object, property, ds.instance(r.file()), value(ds, r.before()), value(ds, r.after())));
         }
         return new Changes(ds, all, classes);
+    }
+
+    /** Null for none, the value for one, a list for several. */
+    private static Object value(Dataset ds, List<Values.Raw> all) {
+        return switch (all.size()) {
+            case 0 -> null;
+            case 1 -> Values.value(ds, all.get(0));
+            default -> all.stream().map(v -> Values.value(ds, v)).toList();
+        };
     }
 
     @Override

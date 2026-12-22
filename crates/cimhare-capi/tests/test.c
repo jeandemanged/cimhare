@@ -606,10 +606,10 @@ int main(int argc, char **argv) {
   const cimhare_change *changes;
   OK(cimhare_changes(cp, &changes, &count));
   CHECK(count == 1 && changes[0].kind == CIMHARE_CHANGE_KIND_SET && changes[0].object == line_1);
-  CHECK(changes[0].property == name_id && is(changes[0].after.text, "named"));
-  CHECK(changes[0].before.value_type == CIMHARE_TYPE_NONE);
+  CHECK(changes[0].property == name_id && changes[0].after_count == 1 && is(changes[0].after[0].text, "named"));
+  CHECK(changes[0].before_count == 0 && changes[0].before == NULL);
   OK(cimhare_commit_changes(cp, commit, &changes, &count));
-  CHECK(count == 1 && changes[0].object == line_1 && is(changes[0].after.text, "named"));
+  CHECK(count == 1 && changes[0].object == line_1 && changes[0].after_count == 1 && is(changes[0].after[0].text, "named"));
   FAILS(cimhare_commit_changes(cp, commit + 1, &changes, &count), ARGUMENT);
   bool done;
   OK(cimhare_undo(ds, &done));

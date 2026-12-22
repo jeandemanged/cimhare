@@ -1049,8 +1049,7 @@ typedef struct cimhare_checkpoint_info {
 } cimhare_checkpoint_info;
 
 /**
- * One change. A link is given once, on the end that files write. For an attribute with several values,
- * `before` and `after` have the first.
+ * One change. A link is given once, on the end that files write.
  */
 typedef struct cimhare_change {
   /**
@@ -1077,11 +1076,19 @@ typedef struct cimhare_change {
   /**
    * Before: a value, or the target of a link (type `OBJECT`).
    */
-  struct cimhare_value before;
+  const struct cimhare_value *before;
+  /**
+   * Number of values before: 0 if there was none, more than 1 for an attribute with several.
+   */
+  size_t before_count;
   /**
    * After.
    */
-  struct cimhare_value after;
+  const struct cimhare_value *after;
+  /**
+   * Number of values after.
+   */
+  size_t after_count;
 } cimhare_change;
 
 /**

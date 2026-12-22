@@ -9,8 +9,8 @@ package io.github.jeandemanged.cimhare;
  * @param object the object; null for a file
  * @param property the property; null if none
  * @param file the file it is in; null if none
- * @param before the old value or target
- * @param after the new value or target
+ * @param before the old value or target; null if there was none, a list if the attribute had several values
+ * @param after the new value or target; null if there is none, a list if the attribute has several values
  */
 public record Change(Kind kind, CimObject object, PropertyInfo property, Instance file, Object before, Object after) {
     /** What changed. */
