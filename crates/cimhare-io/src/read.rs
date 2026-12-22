@@ -89,7 +89,8 @@ pub struct Loaded {
 /// fails.
 ///
 /// Difference models among the files are applied to the others once those are loaded, see
-/// [`apply`](crate::apply). They are no instances themselves.
+/// [`apply`](crate::apply). They are no instances themselves. Their order, and the models they change, are
+/// decided from the headers, before any object is read.
 ///
 /// The name of an instance is its path. For a file in a zip it is `grid.zip/EQ.xml`.
 pub fn read(
@@ -126,21 +127,37 @@ pub fn read(
         None if heads.is_empty() => find_set(registry, &sources, &differences, options)?,
         None => find_set(registry, &sources, &heads, options)?,
     };
+    let steps = plan(vec![], &sources, &heads, &differences, set, options)?;
     let differences = difference::read(&sources, differences, set, options)?;
     let (parts, warnings) = fill_all(&sources, heads, set, options)?;
     let mut loaded = finish(Loader::new(Arc::clone(set)), parts, warnings);
-    apply_differences(&mut loaded, differences, options)?;
+    apply_differences(&mut loaded, differences, steps, options)?;
     Ok(loaded)
+}
+
+/// Plans the differences read with models, which come after those already `loaded`.
+fn plan(
+    mut loaded: Vec<difference::Model>,
+    sources: &[Source<'_>],
+    heads: &[(usize, Head)],
+    differences: &[(usize, Head)],
+    set: &ProfileSet,
+    options: &ReadOptions,
+) -> Result<Vec<difference::Step>, ReadError> {
+    let new = |(i, h): &(usize, Head)| difference::Model::new(&sources[*i], h, set);
+    loaded.extend(heads.iter().map(new));
+    difference::plan(loaded, sources, differences, set, options)
 }
 
 /// Applies the differences that were read with the models.
 fn apply_differences(
     loaded: &mut Loaded,
     differences: Vec<difference::Difference>,
+    steps: Vec<difference::Step>,
     options: &ReadOptions,
 ) -> Result<(), ReadError> {
     if !differences.is_empty() {
-        let done = difference::apply_all(&mut loaded.dataset, differences, options)?;
+        let done = difference::apply_all(&mut loaded.dataset, differences, steps, options)?;
         loaded.warnings.extend(done.warnings);
         loaded.conflicts = done.conflicts;
     }
@@ -177,13 +194,22 @@ fn more(
     let parts = || {
         let (heads, differences) = difference::split(heads(sources, options)?);
         let set = dataset.profile_set();
+        let loaded = dataset.instances().map(|i| difference::Model::loaded(&i));
+        let steps = plan(
+            loaded.collect(),
+            sources,
+            &heads,
+            &differences,
+            set,
+            options,
+        )?;
         let differences = difference::read(sources, differences, set, options)?;
         let (parts, warnings) = fill_all(sources, heads, set, options)?;
-        Ok((parts, warnings, differences))
+        Ok((parts, warnings, differences, steps))
     };
     let first = InstanceId::from_index(dataset.instances().len() as u32);
     match parts() {
-        Ok((parts, warnings, differences)) => {
+        Ok((parts, warnings, differences, steps)) => {
             let any = !parts.is_empty();
             let mut loaded = finish(Loader::extend(dataset), parts, warnings);
             let record = options.record && any;
@@ -192,7 +218,7 @@ fn more(
                     .dataset
                     .prepare_load(first, options.difference.message.as_deref());
             }
-            if let Err(e) = apply_differences(&mut loaded, differences, options) {
+            if let Err(e) = apply_differences(&mut loaded, differences, steps, options) {
                 loaded.dataset.unload(first);
                 return Err(Box::new((loaded.dataset, e)));
             }

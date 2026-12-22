@@ -22,8 +22,10 @@ Give the differences to `read` with the other files, in any order:
     ```
 
 cimhare reads the complete models first, then applies the differences. Each one comes after those that it supersedes
-or depends on, as their headers say. Differences that wait for each other in a circle are an error. A model that a
-difference depends on does not have to be there.
+or depends on, as their headers say. A model that a difference depends on does not have to be there.
+
+The headers are checked before anything else is read. These are errors at once, also with large files: differences that
+wait for each other in a circle, and a difference to a model that no file has.
 
 ## Apply them later
 

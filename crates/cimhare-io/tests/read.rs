@@ -766,6 +766,40 @@ fn difference_of_objects() {
 }
 
 #[test]
+fn headers_of_differences_are_checked_first() {
+    let set = registry();
+    let o = ReadOptions::default();
+    // the objects of this model cannot be read, so an error about the headers came before
+    let broken = || {
+        bytes(
+            "eq.xml",
+            bare(&format!("{MODEL}<c:Line rdf:ID=\"_a\"><c:Oops>")),
+        )
+    };
+    let e = |all: &[Input], o: &ReadOptions| read(&set, all, o).unwrap_err();
+    assert!(matches!(e(&[broken()], &o), ReadError::Syntax { .. }));
+    let unknown = difference(2, 7, &[], "", "");
+    let circle = [
+        broken(),
+        difference(2, 3, &[], "", ""),
+        difference(3, 2, &[], "", ""),
+    ];
+    assert!(matches!(e(&circle, &o), ReadError::DifferenceCycle(_)));
+    assert!(matches!(
+        e(&[broken(), unknown.clone()], &o),
+        ReadError::DifferenceBase { .. }
+    ));
+    let mut to = ReadOptions::default();
+    to.difference.to = vec!["other.xml".into()];
+    let named = e(&[broken(), unknown.clone()], &to);
+    assert!(matches!(named, ReadError::DifferenceBase { .. }));
+    // also when files are added
+    let ds = read(&set, &[bytes("f.xml", file(""))], &o).unwrap().dataset;
+    let (_, e) = *read_more(ds, &[broken(), unknown], &o).unwrap_err();
+    assert!(matches!(e, ReadError::DifferenceBase { .. }));
+}
+
+#[test]
 fn differences_that_follow() {
     let set = registry();
     let o = ReadOptions::default();
