@@ -4,6 +4,7 @@ package io.github.jeandemanged.cimhare;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.invoke.MethodHandle;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,21 @@ public final class Edit implements AutoCloseable {
     }
     MemorySegment pointer() {
         return handle.get();
+    }
+
+    /** A call that a deletion can make fail. */
+    private void refusable(MethodHandle h, Object... args) {
+        int status = Native.call(h, args);
+        if (status == Native.EDIT) {
+            String message = Native.lastError(); // before the next call
+            try (var arena = Arena.ofConfined()) {
+                var out = arena.allocate(16, 8);
+                Native.invoke(Native.refused_by, dataset.pointer(), out, out.asSlice(8, 8));
+                var by = Native.structsAt(out, 0, Native.LINK, l -> l.toArray(JAVA_INT));
+                throw by.isEmpty() ? new EditException(message) : new DeleteRefusedException(message, dataset.links(by));
+            }
+        }
+        Native.check(status);
     }
 
     int classOfCreated(CimObject o) {
@@ -121,6 +137,12 @@ public final class Edit implements AutoCloseable {
             return dataset.object(id, c);
         }
     }
+    /** Creates an object with values and links, by name of the property. The other parameters may be null. */
+    public CimObject create(String className, String iri, Instance file, Map<String, ?> values) {
+        var o = create(className, iri, file);
+        values.forEach((name, value) -> set(o, name, value));
+        return o;
+    }
     /**
      * Adds an object to a file without defining it ({@code rdf:about}), as SSH adds to what EQ defines. Works when the
      * file that defines it is not loaded.
@@ -138,7 +160,7 @@ public final class Edit implements AutoCloseable {
     /** Deletes objects; with {@code cascade}, also what needs them. Refused otherwise if anything needs them. */
     public Edit delete(List<? extends CimObject> objects, boolean cascade) {
         try (var arena = Arena.ofConfined()) {
-            Native.invoke(Native.edit_delete, pointer(), Native.ints(arena, CimObjects.idsOf(objects)), (long) objects.size(),
+            refusable(Native.edit_delete, pointer(), Native.ints(arena, CimObjects.idsOf(objects)), (long) objects.size(),
                     cascade);
         }
         return this;
@@ -171,7 +193,7 @@ public final class Edit implements AutoCloseable {
     public void commit() {
         dataset.closed(this); // before listeners run, as they can edit
         // the C library frees the edit, whether the commit succeeds or not
-        Native.invoke(Native.edit_commit, handle.release());
+        refusable(Native.edit_commit, handle.release());
     }
     /** Drops the changes if not committed. */
     @Override

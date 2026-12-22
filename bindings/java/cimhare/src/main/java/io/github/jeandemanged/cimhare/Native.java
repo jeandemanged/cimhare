@@ -26,14 +26,15 @@ final class Native {
 
     static final StructLayout STR = MemoryLayout.structLayout(ADDRESS.withName("ptr"), JAVA_LONG.withName("len"));
     static final StructLayout IDS = STR;
-    /** cimhare_value: type @0, boolean @4, object @8, number @16, integer @24, text @32, language @48. */
+    /** cimhare_value: type @0, boolean @4, object @8, class @12, number @16, integer @24, text @32, language @48, parts @64. */
     static final StructLayout VALUE = MemoryLayout.structLayout(
             JAVA_INT.withName("value_type"), JAVA_BOOLEAN.withName("boolean"), MemoryLayout.paddingLayout(3),
-            JAVA_INT.withName("object"), MemoryLayout.paddingLayout(4), JAVA_DOUBLE.withName("number"),
-            JAVA_LONG.withName("integer"), STR.withName("text"), STR.withName("language"));
-    static final long OBJECT_INFO = 40, READ_OPTIONS = 8, WARNING = 64, WRITE_OPTIONS = 56, MISSING = 16,
+            JAVA_INT.withName("object"), JAVA_INT.withName("class_id"), JAVA_DOUBLE.withName("number"),
+            JAVA_LONG.withName("integer"), STR.withName("text"), STR.withName("language"),
+            ADDRESS.withName("part_names"), ADDRESS.withName("part_values"), JAVA_LONG.withName("part_count"));
+    static final long OBJECT_INFO = 40, READ_OPTIONS = 24, INPUT = 32, ALIAS = 32, PROFILES_INFO = 32, CHECKPOINT_INFO = 32, PART = 112, WARNING = 64, WRITE_OPTIONS = 56, MISSING = 16,
             WRITE_REPORT = 64, WRITTEN = 64, INSTANCE_INFO = 176, CONFLICT = 24, LINK = 12, DELETION = 48, NEW_FILE = 144, COLUMN = 80, CLASS_INFO = 184, PROPERTY_INFO = 144, PROFILE_INFO = 208, RESOURCE_INFO = 136, ENUM_INFO = 64,
-            LITERAL_INFO = 56, COMMIT = 48, CHANGE = 144,
+            LITERAL_INFO = 56, COMMIT = 48, CHANGE = 200,
             EVENT = 48;
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -89,6 +90,8 @@ final class Native {
     static final MethodHandle abi_version = fn("cimhare_abi_version", JAVA_INT);
     static final MethodHandle last_error = fn("cimhare_last_error", STR);
     static final MethodHandle profiles_load = status("cimhare_profiles_load", STR, ADDRESS, JAVA_LONG, JAVA_BOOLEAN, ADDRESS);
+    static final MethodHandle profiles_describe = status("cimhare_profiles_describe", ADDRESS, ADDRESS);
+    static final MethodHandle profiles_same = status("cimhare_profiles_same", ADDRESS, ADDRESS, ADDRESS);
     static final MethodHandle profiles_free = fn("cimhare_profiles_free", null, ADDRESS);
     static final MethodHandle class_ = status("cimhare_class", ADDRESS, STR, ADDRESS);
     static final MethodHandle property = status("cimhare_property", ADDRESS, JAVA_INT, STR, ADDRESS);
@@ -136,6 +139,8 @@ final class Native {
     static final MethodHandle instance_describe = status("cimhare_instance_describe", ADDRESS, JAVA_INT, ADDRESS);
     static final MethodHandle object_instances = status("cimhare_object_instances", ADDRESS, JAVA_INT, ADDRESS);
     static final MethodHandle get_all = status("cimhare_get_all", ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS);
+    static final MethodHandle object_values = status("cimhare_object_values", ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
+    static final MethodHandle refused_by = status("cimhare_refused_by", ADDRESS, ADDRESS, ADDRESS);
     static final MethodHandle referrers = status("cimhare_referrers", ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
     static final MethodHandle conflicts = status("cimhare_conflicts", ADDRESS, ADDRESS, ADDRESS);
     static final MethodHandle unresolved = status("cimhare_unresolved", ADDRESS, ADDRESS);
@@ -150,6 +155,9 @@ final class Native {
     static final MethodHandle checkpoint_new = status("cimhare_checkpoint_new", ADDRESS, STR, ADDRESS);
     static final MethodHandle checkpoint_free = fn("cimhare_checkpoint_free", null, ADDRESS);
     static final MethodHandle history = status("cimhare_history", ADDRESS, ADDRESS, ADDRESS);
+    static final MethodHandle checkpoints = status("cimhare_checkpoints", ADDRESS, ADDRESS, ADDRESS);
+    static final MethodHandle checkpoint_number = fn("cimhare_checkpoint_number", JAVA_LONG, ADDRESS);
+    static final MethodHandle commit_changes = status("cimhare_commit_changes", ADDRESS, JAVA_LONG, ADDRESS, ADDRESS);
     static final MethodHandle changes = status("cimhare_changes", ADDRESS, ADDRESS, ADDRESS);
     static final MethodHandle undo = status("cimhare_undo", ADDRESS, ADDRESS);
     static final MethodHandle redo = status("cimhare_redo", ADDRESS, ADDRESS);

@@ -7,6 +7,7 @@ import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -18,17 +19,19 @@ import static java.lang.foreign.ValueLayout.*;
  * see {@link #isPresent}.
  */
 public final class Table {
-    private record Column(ValueType type, long[] present, Object data) {}
+    private record Column(ValueType type, long[] present, Object data, long invalid) {}
 
     private final Dataset dataset;
+    private final CimObjects<?> objects;
     private final List<String> paths;
     private final int rows;
     private final Map<String, Column> columns = new HashMap<>();
 
-    Table(Dataset dataset, MemorySegment pointer, String[] paths, int rows) {
-        this.dataset = dataset;
+    Table(CimObjects<?> objects, MemorySegment pointer, String[] paths) {
+        this.objects = objects;
+        this.dataset = objects.dataset();
         this.paths = List.of(paths);
-        this.rows = rows;
+        this.rows = objects.size();
         try (var arena = Arena.ofConfined()) {
             var c = arena.allocate(Native.COLUMN);
             for (int i = 0; i < paths.length; i++) {
@@ -44,7 +47,7 @@ public final class Table {
                     default -> strings(c.get(ADDRESS, 56), c.get(ADDRESS, 64), n);
                 };
                 columns.put(paths[i], new Column(type == Native.T_NONE ? null : ValueType.of(type),
-                        bitmap(c.get(ADDRESS, 16), n), data));
+                        bitmap(c.get(ADDRESS, 16), n), data, c.get(JAVA_LONG, 72)));
             }
         } finally {
             Native.raw(Native.table_free, pointer);
@@ -76,6 +79,20 @@ public final class Table {
     /** Number of rows: one per object. */
     public int rows() {
         return rows;
+    }
+    /** The object of each row. */
+    public CimObjects<?> objects() {
+        return objects;
+    }
+    /** The IRI of each row. */
+    public List<String> iris() {
+        return objects.stream().map(CimObject::iri).toList();
+    }
+    /** Number of values that are not valid for their type, for the columns that have any. They count as absent. */
+    public Map<String, Long> invalid() {
+        var found = new LinkedHashMap<String, Long>();
+        for (var p : paths) if (columns.get(p).invalid() > 0) found.put(p, columns.get(p).invalid());
+        return found;
     }
     /** The paths, one per column. */
     public List<String> paths() {

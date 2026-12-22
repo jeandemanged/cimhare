@@ -86,6 +86,8 @@ const JAVA_OBJECT: &[&str] = &[
     "classInfo",
     "className",
     "isResolved",
+    "isA",
+    "toMap",
     "property",
     "get",
     "has",

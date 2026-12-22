@@ -382,6 +382,10 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
         w,
         "    /** Reads with options. */\n    public static {dataset} read(io.github.jeandemanged.cimhare.ReadOptions options, java.nio.file.Path... paths) {{\n        return wrap(io.github.jeandemanged.cimhare.Dataset.read(profileSet(), options, paths));\n    }}"
     );
+    let _ = writeln!(
+        w,
+        "    /** Reads files, also from memory. */\n    public static {dataset} read(io.github.jeandemanged.cimhare.ReadOptions options, java.util.List<io.github.jeandemanged.cimhare.Input> inputs) {{\n        return wrap(io.github.jeandemanged.cimhare.Dataset.read(java.util.List.of(profileSet()), options, inputs));\n    }}"
+    );
     for c in &model.classes {
         let (n, pl, s) = (&c.name, &c.plural, &c.singular);
         let _ = writeln!(

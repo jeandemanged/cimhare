@@ -394,6 +394,21 @@ Attributes of many objects are set in one call, and one commit: `lines.set("r", 
 `lines.setEach("r", values)` one each (NaN or null leaves an object as it is). After a write, `report.files()` lists
 the files written, with their model ids.
 
+Checkpoints, history and listeners tell what changed:
+
+```java
+try (var cp = ds.checkpoint("before the study")) {
+    line.setR(0.2);
+    for (Commit c : ds.history()) System.out.println(c.message() + ": " + c.changes().changed());
+    if (ds.changes().touches("ACLineSegment", "r")) recompute();
+    ds.undoTo(cp);                                 // cp.isValid() until a change after an undo drops what it needs
+}
+```
+
+Files can also come from memory, and the headers choose among several profile sets:
+`Dataset.read(List.of(cgmes3, nc), ReadOptions.defaults(), List.of(Input.of(path), Input.of("ssh.xml", bytes)))`.
+`object.toMap()` gives everything the files say about an object.
+
 Requirements: Java 25 or newer, run with `--enable-native-access=ALL-UNNAMED` (or the module name
 `io.github.jeandemanged.cimhare`). The jar contains the C library for Linux x86_64 and aarch64, Windows x86_64
 and macOS aarch64; `-Dcimhare.library=PATH` or `CIMHARE_LIBRARY` uses another build. `ProfileSet`, `Dataset`

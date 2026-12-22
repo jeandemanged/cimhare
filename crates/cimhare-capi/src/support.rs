@@ -7,7 +7,9 @@ use cimhare::columns::{Column, Values};
 use cimhare::io::{Input, Mode, ReadError, ReadOptions, WriteError};
 use cimhare::meta::{AttrId, ClassId, EndId};
 use cimhare::names::NameError;
-use cimhare::store::{Dataset, InstanceId, ObjectId, Value};
+use cimhare::store::{
+    Compound, Dataset, EditError, InstanceId, Link, ObjectId, StatementValue, Value,
+};
 use std::cell::RefCell;
 use std::error::Error;
 use std::mem::MaybeUninit;
@@ -20,6 +22,8 @@ pub(crate) const NO_ID: u32 = u32::MAX;
 
 thread_local! {
     pub(crate) static LAST_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
+    /// What refused the last deletion on this thread.
+    pub(crate) static REFUSED: RefCell<Vec<Link>> = const { RefCell::new(Vec::new()) };
     /// Memory of the last result on this thread.
     static RESULT: RefCell<Keep> = RefCell::default();
 }
@@ -91,6 +95,11 @@ impl From<cimhare::meta::Error> for Failure {
 }
 impl From<ModelError> for Failure {
     fn from(e: ModelError) -> Self {
+        let refused = match &e {
+            ModelError::Edit(EditError::Needed { by, .. }) => by.clone(),
+            _ => vec![],
+        };
+        let _ = REFUSED.try_with(|r| *r.borrow_mut() = refused);
         let status = match e {
             ModelError::Profiles(e) => return e.into(),
             ModelError::Read(ReadError::Io { .. })
@@ -177,19 +186,36 @@ pub(crate) unsafe fn texts<'a>(p: *const cimhare_str, n: usize) -> Result<Vec<&'
     // SAFETY: see above
     unsafe { slice(p, n)?.iter().map(|s| text(*s)).collect() }
 }
-pub(crate) unsafe fn inputs(p: *const cimhare_str, n: usize) -> Result<Vec<Input>, Failure> {
+pub(crate) unsafe fn inputs(p: *const cimhare_input, n: usize) -> Result<Vec<Input>, Failure> {
     // SAFETY: see above
-    Ok(unsafe { texts(p, n)? }
-        .into_iter()
-        .map(Input::path)
-        .collect())
+    let all = unsafe { slice(p, n)? };
+    let input = |i: &cimhare_input| {
+        // SAFETY: see above
+        let name = unsafe { text(i.name)? };
+        if i.data.is_null() {
+            return Ok(Input::path(name));
+        }
+        // SAFETY: see above
+        let data = unsafe { slice(i.data, i.size)? }.to_vec();
+        let name = name.to_owned();
+        Ok(Input::Bytes { name, data })
+    };
+    all.iter().map(input).collect()
 }
 pub(crate) unsafe fn read_options(p: *const cimhare_read_options) -> Result<ReadOptions, Failure> {
     // SAFETY: see above
     let Some(o) = (unsafe { p.as_ref() }) else {
         return Ok(ReadOptions::default());
     };
+    let mut aliases = vec![];
+    // SAFETY: see above
+    for a in unsafe { slice(o.namespace_aliases, o.namespace_alias_count)? } {
+        // SAFETY: see above
+        let (wrong, right) = unsafe { (text(a.wrong)?, text(a.right)?) };
+        aliases.push((wrong.to_owned(), right.to_owned()));
+    }
     Ok(ReadOptions {
+        namespace_aliases: aliases,
         mode: match o.strict {
             true => Mode::Strict,
             false => Mode::Tolerant,
@@ -324,6 +350,10 @@ impl cimhare_value {
         integer: 0,
         text: cimhare_str::NONE,
         language: cimhare_str::NONE,
+        class_id: 0,
+        part_names: std::ptr::null(),
+        part_values: std::ptr::null(),
+        part_count: 0,
     };
 }
 
@@ -433,7 +463,7 @@ impl Keep {
                 v.text = self.text(set.literal(l).local_name());
                 cimhare_type::Enumeration
             }
-            Value::Compound(_) => cimhare_type::Compound,
+            Value::Compound(c) => return self.compound(set, c),
             Value::Invalid(t) => {
                 v.text = self.text(t);
                 cimhare_type::Invalid
@@ -441,6 +471,56 @@ impl Keep {
             _ => return Err(unsupported()),
         };
         v.value_type = kind as u32;
+        Ok(v)
+    }
+    fn compound(&mut self, set: &ProfileSet, c: Compound<'_>) -> Result<cimhare_value, Failure> {
+        let mut parts = vec![];
+        for (a, value) in c.values() {
+            let name = self.text(cimhare::names::short(set.attribute(a).iri()));
+            parts.push((name, self.value(set, value)?));
+        }
+        for s in c.undeclared() {
+            parts.push((self.text(s.predicate), self.undeclared(s.value)?));
+        }
+        Ok(self.parts(c.class().map_or(NO_ID, |c| c.index()), parts))
+    }
+    fn parts(&mut self, class_id: u32, parts: Vec<(cimhare_str, cimhare_value)>) -> cimhare_value {
+        let (names, values): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+        cimhare_value {
+            value_type: cimhare_type::Compound as u32,
+            class_id,
+            part_count: names.len(),
+            part_names: self.list(names),
+            part_values: self.list(values),
+            ..cimhare_value::NONE
+        }
+    }
+    /// The value of a statement that the profiles do not declare.
+    pub(crate) fn undeclared(
+        &mut self,
+        value: StatementValue<'_>,
+    ) -> Result<cimhare_value, Failure> {
+        let mut v = cimhare_value::NONE;
+        v.value_type = cimhare_type::Text as u32;
+        match value {
+            StatementValue::Object(o) => {
+                v.value_type = cimhare_type::Object as u32;
+                v.object = o.index() as u32;
+            }
+            StatementValue::Iri(i) => v.text = self.text(i),
+            StatementValue::Text { text, language, .. } => {
+                v.text = self.text(text);
+                v.language = language.map_or(cimhare_str::NONE, |l| self.text(l));
+            }
+            StatementValue::Nested(all) => {
+                let mut parts = vec![];
+                for s in all {
+                    parts.push((self.text(s.predicate), self.undeclared(s.value)?));
+                }
+                v = self.parts(NO_ID, parts);
+            }
+            _ => return Err(unsupported()),
+        }
         Ok(v)
     }
 }

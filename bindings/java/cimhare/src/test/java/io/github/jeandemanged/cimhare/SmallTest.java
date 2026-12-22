@@ -11,8 +11,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** The small hand-written files of the repository: every part of the API. */
@@ -112,7 +114,17 @@ class SmallTest {
             assertEquals(42.0, ds.get("_2").getDouble(r, 42.0)); // absent
             assertThrows(IllegalArgumentException.class, () -> line.getDouble("name", 0));
             assertThrows(NoSuchElementException.class, () -> line.get("nothing"));
-            assertInstanceOf(CimObject.Compound.class, ds.get("_2").get("address"));
+            var address = assertInstanceOf(CimObject.Compound.class, ds.get("_2").get("address"));
+            assertEquals("Address", address.className());
+            assertFalse(address.values().isEmpty());
+            assertThrows(NoSuchElementException.class, () -> address.get("nothing"));
+            assertEquals(new LangString("spät", "de"), ds.get("_4").get("name"));
+            assertTrue(line.isA("Line") && line.isA("Thing") && !line.isA("Pin"));
+
+            var all = line.toMap();
+            assertEquals(1.5, all.get("r"));
+            assertEquals("a <b> c", all.get("name"));
+            assertEquals(ds.get("_5"), ds.get("_5").targets("Pins").get(0).toMap().get("Line"));
 
             var lines = ds.objects("Line");
             assertTrue(lines.size() >= 5);
@@ -135,6 +147,31 @@ class SmallTest {
     }
 
     @Test
+    void readingFromMemory() throws Exception {
+        var file = DATA.resolve("cimxml/forms.xml");
+        var text = Files.readString(file);
+        var wrong = text.replace("http://example.org/cim#", "http://wrong.example/cim#");
+        assertNotEquals(text, wrong);
+        var options = ReadOptions.defaults().withNamespaceAliases(Map.of("http://wrong.example/cim#", "http://example.org/cim#"));
+        try (var other = ProfileSet.load("nc", false, DATA.resolve("rdfs/old-ssh.rdf"));
+                var ds = Dataset.read(List.of(other, profiles), options, List.of(Input.of("memory.xml", wrong.getBytes(UTF_8))))) {
+            assertEquals("nc", other.name());
+            assertNotNull(other.diagnostics());
+            assertEquals("memory.xml", ds.instances().get(0).name());
+            // the header says which profile set
+            assertEquals(profiles.classInfo("Line"), ds.get("_1").classInfo());
+            assertEquals(profiles.name(), ds.profiles().name());
+            assertEquals(1.5, ds.get("_1").get("r"));
+            try (var _ = ds.checkpoint(null)) {
+                ds.add(ReadOptions.defaults().withRecord(true), List.of(Input.of(file)));
+                var load = ds.history().get(0);
+                assertTrue(load.isLoad());
+                assertEquals(2, ds.instances().size());
+            }
+        }
+    }
+
+    @Test
     void columns() {
         try (var ds = read()) {
             var t = ds.objects("Line").columns("r", "name");
@@ -148,6 +185,15 @@ class SmallTest {
             assertThrows(IndexOutOfBoundsException.class, () -> t.isPresent("r", t.rows()));
             var pins = ds.objects("Pin").columns("Line").objects("Line");
             assertEquals(ds.get("_5"), pins[0]);
+            assertEquals(ds.objects("Line"), t.objects());
+            assertEquals("_1", t.iris().get(0));
+            assertTrue(t.invalid().values().stream().allMatch(n -> n > 0));
+
+            var lines = ds.objects("Line");
+            var pairs = lines.followPairs("Pins");
+            assertEquals(pairs.sources().length, pairs.targets().size());
+            for (int i = 0; i < pairs.sources().length; i++)
+                assertTrue(lines.get(pairs.sources()[i]).targets("Pins").contains(pairs.targets().get(i)));
         }
     }
 
@@ -188,7 +234,13 @@ class SmallTest {
             var refused = ds.deletion(List.of(five), false);
             assertEquals(List.of(new Link(pin, pin.property("Line"), five)), refused.neededBy());
             assertEquals(refused.neededBy(), five.referrers());
-            assertThrows(EditException.class, () -> ds.delete(five));
+            var ex = assertThrows(DeleteRefusedException.class, () -> ds.delete(five));
+            assertEquals(refused.neededBy(), ex.neededBy());
+            assertThrows(EditException.class, () -> pin.unset("Line"));
+
+            var whole = ds.create("Line", Map.of("r", 4.0, "name", "neu"));
+            assertEquals(4.0, whole.get("r"));
+            assertEquals("neu", whole.get("name"));
             try (var e = ds.edit()) {
                 e.delete(List.of(made), false);
                 e.commit();
@@ -238,6 +290,59 @@ class SmallTest {
             line.set("r", 9.0);
             assertEquals(9.0, line.get("r"));
             failing.close();
+        }
+    }
+
+    @Test
+    void checkpointsAndCommits() {
+        try (var ds = read()) {
+            assertTrue(ds.checkpoints().isEmpty() && ds.history().isEmpty() && ds.changes().isEmpty());
+            var line = ds.get("_1");
+            var five = ds.get("_5");
+            var pin = five.targets("Pins").get(0);
+            try (var first = ds.checkpoint("first")) {
+                line.set("r", 4.0);
+                var second = ds.checkpoint("second");
+                pin.set("Line", line);
+                assertEquals(List.of(first, second), ds.checkpoints());
+                assertEquals(2, ds.history().size());
+                assertEquals(1, second.history().size());
+
+                // what each commit changed
+                var r = ds.history().get(0).changes();
+                assertEquals(4.0, r.get(0).after());
+                assertEquals(List.of(line), r.changed());
+                assertTrue(r.touches("Line") && r.touches("Thing") && !r.touches("Line", "name") && !r.touches("Pin"));
+                var link = ds.history().get(1).changes();
+                assertTrue(link.touches("Pin", "Line") && link.touches("Line", "Pins") && !link.touches("Line", "r"));
+
+                // a new change after an undo drops what the second one needs
+                ds.undo();
+                ds.undo();
+                assertTrue(second.isValid());
+                try (var e = ds.edit("delete")) {
+                    e.delete(List.of(five), true);
+                    e.create("Line", "_made");
+                    e.commit();
+                }
+                assertTrue(first.isValid() && !second.isValid());
+                assertThrows(EditException.class, second::history);
+                var deleted = ds.changes();
+                assertEquals(List.of(ds.get("_made")), deleted.created());
+                assertEquals(java.util.Set.of("_5", pin.iri()), java.util.Set.copyOf(deleted.deleted()));
+                assertTrue(deleted.touches("Pin")); // it has no class any more, but had one
+
+                second.close();
+                assertFalse(second.isValid());
+                assertEquals(List.of(first), ds.checkpoints());
+
+                ds.instances().get(0).header().setDescription("changed");
+                var header = ds.history().get(1).changes().get(0);
+                assertEquals(Change.Kind.HEADER, header.kind());
+                assertEquals(ds.instances().get(0), header.file());
+                assertNull(header.object());
+            }
+            assertTrue(ds.checkpoints().isEmpty());
         }
     }
 

@@ -11,8 +11,8 @@ use crate::meta::{
 };
 use crate::names;
 use crate::store::{
-    Checkpoint, CommitKind, Dataset, DeleteMode, Deletion, EditError, InstanceId, ObjectId, Op,
-    Problem, Step, Transaction, Value,
+    Checkpoint, CommitKind, Dataset, DeleteMode, Deletion, EditError, InstanceId, Object, ObjectId,
+    Op, Problem, StatementValue, Step, Transaction, Value,
 };
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -208,6 +208,78 @@ pub enum Change {
         objects: Vec<ObjectId>,
         cascade: bool,
     },
+}
+
+/// One thing files say about an object.
+pub struct Said<'d> {
+    /// Short name; the IRI if another property of the object has the same one, or if undeclared.
+    pub name: String,
+    /// `None` if the profiles do not declare it for the object.
+    pub property: Option<PropertyId>,
+    pub value: SaidValue<'d>,
+}
+pub enum SaidValue<'d> {
+    Value(Value<'d>),
+    Target(ObjectId),
+    Undeclared(StatementValue<'d>),
+}
+/// Everything the files say about an object, in the order of the files, each once: attributes, then
+/// targets by association, then undeclared properties.
+pub fn everything<'d>(set: &ProfileSet, o: Object<'d>) -> Vec<Said<'d>> {
+    // a short name that two properties have is no use as a key
+    let mut short: std::collections::HashMap<&str, PropertyId> = Default::default();
+    let mut key = |p: PropertyId| {
+        let iri = names::iri(set, p);
+        match *short.entry(names::short(iri)).or_insert(p) == p {
+            true => names::short(iri).to_owned(),
+            false => iri.to_owned(),
+        }
+    };
+    let (mut values, mut undeclared) = (vec![], vec![]);
+    let mut targets: Vec<(EndId, Vec<ObjectId>)> = vec![];
+    for f in o.fragments() {
+        for v in f.attributes() {
+            if !values.contains(&v) {
+                values.push(v);
+            }
+        }
+        for (e, t) in f.references() {
+            match targets.iter_mut().find(|x| x.0 == e) {
+                Some((_, all)) if all.contains(&t) => {}
+                Some((_, all)) => all.push(t),
+                None => targets.push((e, vec![t])),
+            }
+        }
+        for s in f.undeclared() {
+            if !undeclared.contains(&s) {
+                undeclared.push(s);
+            }
+        }
+    }
+    let mut all = vec![];
+    for (a, v) in values {
+        let p = PropertyId::Attribute(a);
+        all.push(Said {
+            name: key(p),
+            property: Some(p),
+            value: SaidValue::Value(v),
+        });
+    }
+    for (e, ids) in targets {
+        let p = PropertyId::End(e);
+        let name = key(p);
+        all.extend(ids.into_iter().map(|t| Said {
+            name: name.clone(),
+            property: Some(p),
+            value: SaidValue::Target(t),
+        }));
+    }
+    all.extend(undeclared.into_iter().map(|s| Said {
+        name: s.predicate.to_owned(),
+        property: None,
+        value: SaidValue::Undeclared(s.value),
+    }));
+    all
 }
 
 impl Model {

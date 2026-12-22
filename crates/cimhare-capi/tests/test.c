@@ -195,15 +195,41 @@ int main(int argc, char **argv) {
 
   /* reading */
   const cimhare_profiles *sets[] = {p, p};
-  FAILS(cimhare_read(sets, 1, &missing, 1, NULL, &ds), IO);
-  FAILS(cimhare_read(sets, 1, &rdfs, 1, NULL, &ds), FORMAT);
+  FAILS(cimhare_read(sets, 1, &(cimhare_input){.name = missing}, 1, NULL, &ds), IO);
+  FAILS(cimhare_read(sets, 1, &(cimhare_input){.name = rdfs}, 1, NULL, &ds), FORMAT);
   cimhare_read_options strict = {.threads = 1, .strict = true};
-  FAILS(cimhare_read(sets, 1, &model, 1, &strict, &ds), FORMAT);
+  FAILS(cimhare_read(sets, 1, &(cimhare_input){.name = model}, 1, &strict, &ds), FORMAT);
   const cimhare_profiles *null_set[] = {NULL};
-  FAILS(cimhare_read(null_set, 1, &model, 1, NULL, &ds), ARGUMENT);
-  OK(cimhare_read(sets, 2, &model, 1, NULL, &ds));
+  FAILS(cimhare_read(null_set, 1, &(cimhare_input){.name = model}, 1, NULL, &ds), ARGUMENT);
+  OK(cimhare_read(sets, 2, &(cimhare_input){.name = model}, 1, NULL, &ds));
+  cimhare_profiles_info about;
+  OK(cimhare_profiles_describe(p, &about));
+  CHECK(is(about.name, "test"));
+  FAILS(cimhare_profiles_describe(NULL, &about), ARGUMENT);
+  OK(cimhare_dataset_profiles(ds, &q));
+  bool same = false;
+  OK(cimhare_profiles_same(p, q, &same));
+  CHECK(same);
   cimhare_profiles_free(p); /* the dataset keeps them */
-  OK(cimhare_dataset_profiles(ds, &p));
+  p = q;
+  {
+    /* from memory, with a namespace to correct */
+    FILE *f = fopen(argv[2], "rb");
+    CHECK(f != NULL);
+    static uint8_t bytes[1 << 16];
+    cimhare_input in = {.name = str("memory.xml"), .data = bytes};
+    in.size = fread(bytes, 1, sizeof bytes, f);
+    fclose(f);
+    cimhare_alias alias = {str("http://wrong.example/"), str("http://right.example/")};
+    cimhare_read_options o = {.namespace_aliases = &alias, .namespace_alias_count = 1};
+    const cimhare_profiles *one[] = {p};
+    cimhare_dataset *other = NULL;
+    OK(cimhare_read(one, 1, &in, 1, &o, &other));
+    cimhare_str name;
+    OK(cimhare_instance_name(other, 0, &name));
+    CHECK(is(name, "memory.xml"));
+    cimhare_dataset_free(other);
+  }
   CHECK(cimhare_class_count(p) == classes);
 
   size_t warnings = cimhare_warning_count(ds);
@@ -220,8 +246,33 @@ int main(int argc, char **argv) {
   OK(cimhare_instance_name(ds, 0, &s));
   CHECK(has(s, "forms.xml"));
   FAILS(cimhare_instance_name(ds, 1, &s), ARGUMENT);
+  /* everything about each object, with the parts of compounds */
+  {
+    size_t compounds = 0, undeclared = 0;
+    cimhare_ids all;
+    OK(cimhare_objects(ds, NONE, &all));
+    uint32_t n = (uint32_t)all.len, *ids = malloc(n * sizeof *ids);
+    memcpy(ids, all.ptr, n * sizeof *ids);
+    for (uint32_t i = 0; i < n; i++) {
+      const cimhare_part *parts;
+      size_t count;
+      OK(cimhare_object_values(ds, ids[i], &parts, &count));
+      for (size_t k = 0; k < count; k++) {
+        CHECK(parts[k].name.len > 0 && parts[k].value.value_type != CIMHARE_TYPE_NONE);
+        undeclared += parts[k].property == NONE;
+        if (parts[k].value.value_type != CIMHARE_TYPE_COMPOUND) continue;
+        compounds++;
+        for (size_t j = 0; j < parts[k].value.part_count; j++) CHECK(parts[k].value.part_names[j].len > 0);
+      }
+    }
+    free(ids);
+    CHECK(compounds > 0 && undeclared > 0);
+    const cimhare_part *parts;
+    size_t count;
+    FAILS(cimhare_object_values(ds, NONE, &parts, &count), ARGUMENT);
+  }
   /* a failed addition changes nothing */
-  FAILS(cimhare_dataset_add(ds, &missing, 1, NULL), IO);
+  FAILS(cimhare_dataset_add(ds, &(cimhare_input){.name = missing}, 1, NULL), IO);
   CHECK(cimhare_instance_count(ds) == 1);
 
   /* objects */
@@ -422,9 +473,15 @@ int main(int argc, char **argv) {
   OK(cimhare_edit_new(ds, &e));
   OK(cimhare_edit_delete(e, &new_line, 1, false));
   FAILS(cimhare_edit_commit(e), EDIT);
+  const cimhare_link *by;
+  size_t by_count;
+  OK(cimhare_refused_by(ds, &by, &by_count));
+  CHECK(by_count == 1 && by[0].object == new_pin && by[0].property == pin_line && by[0].target == new_line);
   OK(cimhare_edit_new(ds, &e));
   OK(cimhare_edit_unlink(e, pin_5, pin_line, line_1));
   FAILS(cimhare_edit_commit(e), EDIT);
+  OK(cimhare_refused_by(ds, &by, &by_count));
+  CHECK(by_count == 0);
   OK(cimhare_edit_new(ds, &e));
   x.value_type = CIMHARE_TYPE_NONE;
   OK(cimhare_edit_set(e, pin_5, pin_line, &x, NONE));
@@ -470,7 +527,7 @@ int main(int argc, char **argv) {
   OK(cimhare_get(ds, far, name_id, &v));
   CHECK(is(v.text, "far"));
   /* what the files say about it */
-  cimhare_ids from, by;
+  cimhare_ids from, refer;
   const cimhare_value *values;
   OK(cimhare_object_instances(ds, far, &from));
   CHECK(from.len == 1 && from.ptr[0] == ssh);
@@ -483,8 +540,8 @@ int main(int argc, char **argv) {
   CHECK(found == 1);
   OK(cimhare_unresolved(ds, &from));
   CHECK(from.len >= 1);
-  OK(cimhare_referrers(ds, line_5, &by, &from));
-  CHECK(from.len == 1 && from.ptr[0] == pin_5 && by.ptr[0] == pin_line);
+  OK(cimhare_referrers(ds, line_5, &refer, &from));
+  CHECK(from.len == 1 && from.ptr[0] == pin_5 && refer.ptr[0] == pin_line);
   const cimhare_conflict *conflicts;
   size_t conflict_count;
   OK(cimhare_conflicts(ds, &conflicts, &conflict_count));
@@ -540,12 +597,20 @@ int main(int argc, char **argv) {
   OK(cimhare_history(cp, &commits, &count));
   CHECK(count == 1 && is(commits[0].message, "new name") && !commits[0].is_load);
   CHECK(commits[0].time > 1700000000 && commits[0].change_count == 1);
+  uint64_t commit = commits[0].number;
+  const cimhare_checkpoint_info *held;
+  OK(cimhare_checkpoints(ds, &held, &count));
+  CHECK(count == 1 && held[0].is_valid && held[0].number == cimhare_checkpoint_number(cp));
+  CHECK(cimhare_checkpoint_number(NULL) == 0);
   FAILS(cimhare_history(NULL, &commits, &count), ARGUMENT);
   const cimhare_change *changes;
   OK(cimhare_changes(cp, &changes, &count));
   CHECK(count == 1 && changes[0].kind == CIMHARE_CHANGE_KIND_SET && changes[0].object == line_1);
   CHECK(changes[0].property == name_id && is(changes[0].after.text, "named"));
   CHECK(changes[0].before.value_type == CIMHARE_TYPE_NONE);
+  OK(cimhare_commit_changes(cp, commit, &changes, &count));
+  CHECK(count == 1 && changes[0].object == line_1 && is(changes[0].after.text, "named"));
+  FAILS(cimhare_commit_changes(cp, commit + 1, &changes, &count), ARGUMENT);
   bool done;
   OK(cimhare_undo(ds, &done));
   CHECK(done && calls == 2 && last_kind == CIMHARE_EVENT_KIND_UNDO);
@@ -598,7 +663,15 @@ int main(int argc, char **argv) {
     cimhare_str text = str("edited in C");
     OK(cimhare_edit_header(e, 0, CIMHARE_HEADER_FIELD_DESCRIPTION, &text, 1));
     FAILS(cimhare_edit_header(e, 0, 9, &text, 1), ARGUMENT);
+    cimhare_checkpoint *before_header;
+    OK(cimhare_checkpoint_new(ds, none, &before_header));
     OK(cimhare_edit_commit(e));
+    const cimhare_change *headers;
+    size_t header_count;
+    OK(cimhare_changes(before_header, &headers, &header_count));
+    CHECK(header_count == 1 && headers[0].kind == CIMHARE_CHANGE_KIND_HEADER);
+    CHECK(headers[0].object == NONE && headers[0].instance == 0);
+    cimhare_checkpoint_free(before_header);
     wo.check = CIMHARE_CHECK_OFF;
     cimhare_str ssh = str("EQ");
     wo.profiles = &ssh;
@@ -641,9 +714,9 @@ int main(int argc, char **argv) {
   OK(cimhare_edit_new(ds, &e));
   cimhare_dataset_free(ds);
   OK(cimhare_edit_commit(e));
-  FAILS(cimhare_read(sets, 0, &out, 1, NULL, &ds), FORMAT);
+  FAILS(cimhare_read(sets, 0, &(cimhare_input){.name = out}, 1, NULL, &ds), FORMAT);
   sets[0] = p;
-  OK(cimhare_read(sets, 1, &out, 1, NULL, &ds));
+  OK(cimhare_read(sets, 1, &(cimhare_input){.name = out}, 1, NULL, &ds));
   OK(cimhare_object_find(ds, str("_1"), &line_1));
   OK(cimhare_get(ds, line_1, r_id, &v));
   CHECK(v.number == 600);

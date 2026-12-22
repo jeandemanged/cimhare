@@ -65,6 +65,23 @@ public final class CimObjects<T extends CimObject> extends AbstractList<T> imple
         }
         return of(dataset, current);
     }
+    /**
+     * The links of an association from the objects of a list.
+     *
+     * @param sources position in this list of the object each link starts from, ascending
+     * @param targets the target of each link
+     */
+    public record Pairs(int[] sources, CimObjects<CimObject> targets) {}
+    /** Like {@link #follow} for one association, with one entry per link, and the object it starts from. */
+    public Pairs followPairs(String property) {
+        try (var arena = Arena.ofConfined()) {
+            var sources = arena.allocate(Native.IDS);
+            var targets = arena.allocate(Native.IDS);
+            Native.invoke(Native.follow, dataset.pointer(), Native.ints(arena, ids), (long) ids.length,
+                    Native.str(arena, property), sources, targets);
+            return new Pairs(Native.ids(sources), of(dataset, Native.ids(targets)));
+        }
+    }
     private int[] followOne(int[] from, String property) {
         try (var arena = Arena.ofConfined()) {
             var sources = arena.allocate(Native.IDS);
@@ -136,7 +153,7 @@ public final class CimObjects<T extends CimObject> extends AbstractList<T> imple
             var out = arena.allocate(ADDRESS);
             Native.invoke(Native.table_new, dataset.pointer(), Native.ints(arena, ids), (long) ids.length,
                     Native.strs(arena, paths), (long) paths.length, out);
-            return new Table(dataset, out.get(ADDRESS, 0), names, ids.length);
+            return new Table(this, out.get(ADDRESS, 0), names);
         }
     }
 }

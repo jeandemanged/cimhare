@@ -8,6 +8,9 @@ import java.lang.invoke.MethodHandle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.Collections;
 import java.util.function.Function;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -74,6 +77,15 @@ public class CimObject {
         var c = classInfo();
         return c == null ? null : c.name();
     }
+    /** Whether its class is this one or a subclass of it; false if unresolved. Takes a local name or an IRI. */
+    public final boolean isA(String className) {
+        return isA(dataset.profiles().classInfo(className));
+    }
+    /** Whether its class is this one or a subclass of it; false if unresolved. */
+    public final boolean isA(ClassInfo c) {
+        var own = classInfo();
+        return own != null && own.isA(c);
+    }
     /** Whether a file describes it with a class. */
     public final boolean isResolved() {
         try (var arena = Arena.ofConfined()) {
@@ -92,12 +104,12 @@ public class CimObject {
         return dataset.profiles().property(c, name);
     }
 
-    /** The value: Double, Long, Boolean, String, {@link Literal}, {@link CimObject}, {@link Compound}, {@link Invalid}; null if none. */
+    /** The value: Double, Long, Boolean, String, {@link LangString}, {@link Literal}, {@link CimObject}, {@link Compound}, {@link Invalid}; null if none. */
     public final Object get(PropertyInfo p) {
         try (var arena = Arena.ofConfined()) {
             var v = arena.allocate(Native.VALUE);
             Native.invoke(Native.get, dataset.pointer(), id, p.id(), v);
-            return Values.read(dataset, v, this, p);
+            return Values.value(dataset, Values.raw(v));
         }
     }
     /** The value of a property by name. */
@@ -260,12 +272,34 @@ public class CimObject {
         }
         var all = new ArrayList<Given>(files.length);
         for (int i = 0; i < files.length; i++)
-            all.add(new Given(dataset.instance(files[i]), Values.value(dataset, values.get(i), this, p)));
+            all.add(new Given(dataset.instance(files[i]), Values.value(dataset, values.get(i))));
         return List.copyOf(all);
     }
     /** Every value of an attribute, by name. */
     public final List<Given> getAll(String name) {
         return getAll(property(name));
+    }
+    /**
+     * Everything the files say, in one call: values as {@link #get} gives them, by short name, associations as the files
+     * write them, and what the profiles do not declare, by IRI. Several different values give a list, and so does an
+     * association that allows several targets.
+     */
+    public final Map<String, Object> toMap() {
+        record Part(String name, int property, Values.Raw value) {}
+        List<Part> parts;
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(16, 8);
+            Native.invoke(Native.object_values, dataset.pointer(), id, out, out.asSlice(8, 8));
+            parts = Native.structsAt(out, 0, Native.PART, p -> new Part(Native.textAt(p, 0), p.get(JAVA_INT, 16),
+                    Values.raw(p.asSlice(24, Native.VALUE.byteSize()))));
+        }
+        var all = new LinkedHashMap<String, Object>();
+        for (var p : parts) {
+            var property = p.property() == Native.NONE ? null : dataset.profiles().property(p.property());
+            Values.put(all, p.name(), Values.value(dataset, p.value()),
+                    property != null && property.isAssociation() && property.isMany());
+        }
+        return Collections.unmodifiableMap(all);
     }
     /** Every reference to this object from another, as the files write them. */
     public final List<Link> referrers() {
@@ -313,12 +347,26 @@ public class CimObject {
     }
 
     /**
-     * A value with parts, read with paths: {@code objects.columns("address/town")}.
+     * A value with parts, such as an address. For many objects, {@code columns("mainAddress/streetDetail/name")} is faster.
      *
-     * @param owner the object
-     * @param property the property
+     * @param classInfo its class; null if unknown
+     * @param values the parts that the file gives, by short name; those the profiles do not declare by IRI
      */
-    public record Compound(CimObject owner, PropertyInfo property) {}
+    public record Compound(ClassInfo classInfo, Map<String, Object> values) {
+        /** Makes the map read-only. */
+        public Compound {
+            values = Collections.unmodifiableMap(values);
+        }
+        /** Name of its class, such as {@code StreetAddress}; null if unknown. */
+        public String className() {
+            return classInfo == null ? null : classInfo.name();
+        }
+        /** A part: a value as {@link CimObject#get} gives it; null if the file does not give it. Takes any form of the name. */
+        public Object get(String name) {
+            var v = values.get(name);
+            return v != null || classInfo == null ? v : values.get(classInfo.property(name).name());
+        }
+    }
     /**
      * Text that is not valid for the type of the attribute.
      *

@@ -87,6 +87,8 @@ pub struct cimhare_strs {
 /// Imported profiles. Immutable.
 pub struct cimhare_profiles {
     set: Arc<ProfileSet>,
+    /// Repairs made by the import, for `cimhare_profiles_describe`.
+    diagnostics: Vec<String>,
 }
 /// A model in memory.
 pub struct cimhare_dataset {
@@ -138,8 +140,52 @@ pub unsafe extern "C" fn cimhare_profiles_load(
         if paths.is_empty() {
             return Err(argument("no path given"));
         }
-        let (set, _) = binding::load_profiles(name, &paths, cache)?;
-        out.write(Box::into_raw(Box::new(cimhare_profiles { set })));
+        let (set, found) = binding::load_profiles(name, &paths, cache)?;
+        let diagnostics = found.iter().map(ToString::to_string).collect();
+        out.write(Box::into_raw(Box::new(cimhare_profiles {
+            set,
+            diagnostics,
+        })));
+        Ok(())
+    })
+}
+/// What a profile set is.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cimhare_profiles_info {
+    /// Name given to `cimhare_profiles_load`, or the first path.
+    pub name: cimhare_str,
+    /// Quirks of the RDFS files that were repaired. Empty for a handle from `cimhare_dataset_profiles`.
+    pub diagnostics: cimhare_strs,
+}
+/// Describes a profile set.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_profiles_describe(
+    profiles: *const cimhare_profiles,
+    out: *mut cimhare_profiles_info,
+) -> cimhare_status {
+    call(|keep| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (p, out) = unsafe { (get(profiles)?, result(out)?) };
+        out.write(cimhare_profiles_info {
+            name: keep.text(p.set.name()),
+            diagnostics: keep.owned_strs(p.diagnostics.clone()),
+        });
+        Ok(())
+    })
+}
+/// Whether two handles are of the same profile set, so that ids of one are valid for the other. Tells
+/// which one a dataset uses, after a read with several.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_profiles_same(
+    a: *const cimhare_profiles,
+    b: *const cimhare_profiles,
+    out: *mut bool,
+) -> cimhare_status {
+    call(|_| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (a, b, out) = unsafe { (get(a)?, get(b)?, result(out)?) };
+        out.write(Arc::ptr_eq(&a.set, &b.set));
         Ok(())
     })
 }
@@ -389,6 +435,30 @@ pub struct cimhare_read_options {
     /// For `cimhare_dataset_add`: the new files are one commit, which `cimhare_undo` removes, if a
     /// checkpoint is held.
     pub record: bool,
+    /// Wrong namespaces, with the right ones to read instead.
+    pub namespace_aliases: *const cimhare_alias,
+    /// Number of `namespace_aliases`.
+    pub namespace_alias_count: usize,
+}
+/// A namespace that files use by mistake.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cimhare_alias {
+    /// As in the files.
+    pub wrong: cimhare_str,
+    /// What it should be.
+    pub right: cimhare_str,
+}
+/// Something to read: a file, a zip or a directory, or the content of a file.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cimhare_input {
+    /// The path. With `data`, a name for messages, whose extension, if any, helps to find the format.
+    pub name: cimhare_str,
+    /// Content of a model file or a zip, which is copied; NULL to read the path.
+    pub data: *const u8,
+    /// Number of bytes of `data`.
+    pub size: usize,
 }
 /// Reads files, zips and directories into one dataset. If several profile sets are given, the headers
 /// decide which one is used. `options` can be NULL.
@@ -396,17 +466,17 @@ pub struct cimhare_read_options {
 pub unsafe extern "C" fn cimhare_read(
     profiles: *const *const cimhare_profiles,
     profiles_count: usize,
-    paths: *const cimhare_str,
-    path_count: usize,
+    inputs: *const cimhare_input,
+    input_count: usize,
     options: *const cimhare_read_options,
     out: *mut *mut cimhare_dataset,
 ) -> cimhare_status {
     call(|_| {
         // SAFETY: the caller follows the rules at the top of the header
-        let (sets, inputs, options, out) = unsafe {
+        let (sets, all_inputs, options, out) = unsafe {
             (
                 slice(profiles, profiles_count)?,
-                inputs(paths, path_count)?,
+                support::inputs(inputs, input_count)?,
                 read_options(options)?,
                 result(out)?,
             )
@@ -416,7 +486,7 @@ pub unsafe extern "C" fn cimhare_read(
             // SAFETY: the caller follows the rules at the top of the header
             all.push(Arc::clone(unsafe { &get(*p)?.set }));
         }
-        let model = Arc::new(Model::read(&all, &inputs, &options)?);
+        let model = Arc::new(Model::read(&all, &all_inputs, &options)?);
         out.write(Box::into_raw(Box::new(cimhare_dataset { model })));
         Ok(())
     })
@@ -425,8 +495,8 @@ pub unsafe extern "C" fn cimhare_read(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_dataset_add(
     dataset: *mut cimhare_dataset,
-    paths: *const cimhare_str,
-    path_count: usize,
+    inputs: *const cimhare_input,
+    input_count: usize,
     options: *const cimhare_read_options,
 ) -> cimhare_status {
     call(|_| {
@@ -434,7 +504,7 @@ pub unsafe extern "C" fn cimhare_dataset_add(
         let (d, inputs, options) = unsafe {
             (
                 get(dataset)?,
-                inputs(paths, path_count)?,
+                support::inputs(inputs, input_count)?,
                 read_options(options)?,
             )
         };
@@ -457,7 +527,11 @@ pub unsafe extern "C" fn cimhare_dataset_profiles(
         // SAFETY: the caller follows the rules at the top of the header
         let (d, out) = unsafe { (get(dataset)?, result(out)?) };
         let set = d.model.with(|ds, _| Arc::clone(ds.profile_set()))?;
-        out.write(Box::into_raw(Box::new(cimhare_profiles { set })));
+        let diagnostics = vec![];
+        out.write(Box::into_raw(Box::new(cimhare_profiles {
+            set,
+            diagnostics,
+        })));
         Ok(())
     })
 }
@@ -938,6 +1012,8 @@ pub struct cimhare_value {
     pub boolean: bool,
     /// For `OBJECT`.
     pub object: u32,
+    /// For `COMPOUND`: its class; `UINT32_MAX` if unknown.
+    pub class_id: u32,
     /// For `FLOAT`.
     pub number: f64,
     /// For `INTEGER`.
@@ -946,6 +1022,23 @@ pub struct cimhare_value {
     pub text: cimhare_str,
     /// Language of a text; `ptr` is NULL if it has none.
     pub language: cimhare_str,
+    /// For `COMPOUND`: names of its parts, short, or the IRI if the profiles do not declare one.
+    pub part_names: *const cimhare_str,
+    /// Values of the parts, in the order of `part_names`.
+    pub part_values: *const cimhare_value,
+    /// Number of parts.
+    pub part_count: usize,
+}
+/// One thing that files say about an object.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cimhare_part {
+    /// Short name; the IRI if it would be ambiguous, or if the profiles do not declare the property.
+    pub name: cimhare_str,
+    /// `UINT32_MAX` if the profiles do not declare it.
+    pub property: u32,
+    /// The value, or for an association the target (type `OBJECT`).
+    pub value: cimhare_value,
 }
 /// The value of an attribute, or the target of an association. If files disagree, the first in load
 /// order. No value is not an error, but gives the type `NONE`. An association that allows several targets

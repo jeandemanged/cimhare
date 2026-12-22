@@ -4,6 +4,7 @@
 
 use crate::support::*;
 use crate::*;
+use cimhare::binding::SaidValue;
 use cimhare::meta::ProfileId;
 use cimhare::store::Object;
 
@@ -125,6 +126,44 @@ pub unsafe extern "C" fn cimhare_get_all(
         })
     })
 }
+/// Everything the files say about an object: attributes, then associations as written, then what the
+/// profiles do not declare. A property with several values or targets has one entry for each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_object_values(
+    dataset: *const cimhare_dataset,
+    object: u32,
+    out: *mut *const cimhare_part,
+    count: *mut usize,
+) -> cimhare_status {
+    call(|keep| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (d, out, count) = unsafe { (get(dataset)?, result(out)?, result(count)?) };
+        d.with(|ds| {
+            let set = ds.profile_set();
+            let o = ds.object_by_id(object_id(ds, object)?);
+            let mut all = vec![];
+            for said in binding::everything(set, o) {
+                let value = match said.value {
+                    SaidValue::Value(v) => keep.value(set, v)?,
+                    SaidValue::Target(t) => cimhare_value {
+                        value_type: cimhare_type::Object as u32,
+                        object: t.index() as u32,
+                        ..cimhare_value::NONE
+                    },
+                    SaidValue::Undeclared(v) => keep.undeclared(v)?,
+                };
+                all.push(cimhare_part {
+                    name: keep.text(&said.name),
+                    property: said.property.map_or(NO_ID, |p| number(set, p)),
+                    value,
+                });
+            }
+            count.write(all.len());
+            out.write(keep.list(all));
+            Ok(())
+        })
+    })
+}
 /// Every object that refers to this one, and the property it uses: `objects.ptr[i]` refers with
 /// `properties.ptr[i]`.
 #[unsafe(no_mangle)]
@@ -236,6 +275,34 @@ pub struct cimhare_link {
     /// The object referred to.
     pub target: u32,
 }
+fn links(set: &ProfileSet, all: &[cimhare::store::Link]) -> Vec<cimhare_link> {
+    let one = |l: &cimhare::store::Link| cimhare_link {
+        object: l.object.index() as u32,
+        property: number(set, PropertyId::End(l.end)),
+        target: l.target.index() as u32,
+    };
+    all.iter().map(one).collect()
+}
+/// After a deletion was refused with `CIMHARE_STATUS_ERROR_EDIT`: the references that refused it, on
+/// this thread. Empty if the edit was refused for another reason.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_refused_by(
+    dataset: *const cimhare_dataset,
+    out: *mut *const cimhare_link,
+    count: *mut usize,
+) -> cimhare_status {
+    call(|keep| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (d, out, count) = unsafe { (get(dataset)?, result(out)?, result(count)?) };
+        let by = REFUSED.with(|r| r.borrow().clone());
+        d.with(|ds| {
+            let all = links(ds.profile_set(), &by);
+            count.write(all.len());
+            out.write(keep.list(all));
+            Ok(())
+        })
+    })
+}
 /// What a deletion would do. Valid until the next call on this thread.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -270,19 +337,11 @@ pub unsafe extern "C" fn cimhare_deletion(
         };
         d.with(|ds| {
             let plan = ds.deletion(&object_ids(ds, objects)?, mode);
-            let links = |all: &[cimhare::store::Link]| -> Vec<_> {
-                let one = |l: &cimhare::store::Link| cimhare_link {
-                    object: l.object.index() as u32,
-                    property: number(ds.profile_set(), PropertyId::End(l.end)),
-                    target: l.target.index() as u32,
-                };
-                all.iter().map(one).collect()
-            };
             out.write(cimhare_deletion_plan {
                 objects: keep.ids(plan.objects.iter().map(|o| o.index() as u32).collect()),
-                unlinked: keep.list(links(&plan.unlinked)),
+                unlinked: keep.list(links(ds.profile_set(), &plan.unlinked)),
                 unlinked_count: plan.unlinked.len(),
-                needed_by: keep.list(links(&plan.needed_by)),
+                needed_by: keep.list(links(ds.profile_set(), &plan.needed_by)),
                 needed_by_count: plan.needed_by.len(),
             });
             Ok(())
