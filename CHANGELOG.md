@@ -11,6 +11,7 @@ the C ABI and the binary format.
   same, but line ends, spaces and the like can differ.
 - Files with only SHACL constraints are no longer listed as profiles. CGMES 3.0 has ten of them next to the RDFS, with
   the keywords of the profiles, so a keyword such as `EQ` was refused as not unique. The typed packages leave them out.
+- The CGMES 3.0 packages only have the 11 current profile files: no drafts, and one file header profile instead of two.
 - When no single file can take a new object or value, the error names the files to choose from.
 - Java: the API no longer shows internal numbers. This breaks code written for 0.1.0, and typed classes must be
   generated again:

@@ -23,5 +23,12 @@ gen() { # dist package release-dir profiles
     cat "$e/$3/NOTICE.txt"; } > "$here/$1/NOTICE-ENTSOE"
 }
 gen cimhare-cgmes24 cimhare_cgmes24 cgmes-2.4.15 "$e/cgmes-2.4.15/CGMES/Original/RDFS"
-gen cimhare-cgmes3 cimhare_cgmes3 cgmes-3.0 "$e/cgmes-3.0/CGMES/RDFS"
+# the folder also has an older header profile and drafts of the next edition: only the current files, as in the
+# pom.xml of the Java package
+cgmes3=""
+for p in DiagramLayout Dynamics Equipment EquipmentBoundary GeographicalLocation Header Operation ShortCircuit \
+  StateVariables SteadyStateHypothesis Topology; do
+  cgmes3+="${cgmes3:++}$e/cgmes-3.0/CGMES/RDFS/61970-600-2_$p-AP-Voc-RDFS2020.rdf"
+done
+gen cimhare-cgmes3 cimhare_cgmes3 cgmes-3.0 "$cgmes3"
 gen cimhare-nc25 cimhare_nc25 ncp-2.5.0 "$e/ncp-2.5.0/NCP/RDFS+$e/ncp-2.5.0/NCP/PROF"

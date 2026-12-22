@@ -20,17 +20,18 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.NoSuchElementException;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Generated classes for CGMES 3.0 on MicroGrid BE: typed and dynamic access agree. */
 class Cgmes3Test {
-    /** The constraint files of the RDFS folder have the keywords of the profiles, but are none. */
+    /** The RDFS folder also has constraints, drafts and an older header profile. */
     @Test
-    void constraintsAreNotProfiles() {
-        for (Profile p : Cgmes3Dataset.profileSet().profiles())
-            assertFalse(p.title().contains("Constraints"), p.title());
+    void profiles() {
+        assertEquals(List.of("DL", "DY", "EQ", "EQBD", "GL", "FH", "OP", "SC", "SV", "SSH", "TP"),
+                Cgmes3Dataset.profileSet().profiles().stream().map(Profile::keyword).toList());
         assertEquals("http://iec.ch/TC57/ns/CIM/CoreEquipment-EU/3.0", Cgmes3Dataset.profileSet().profile("EQ").iri());
     }
 
