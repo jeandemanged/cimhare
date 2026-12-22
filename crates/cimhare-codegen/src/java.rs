@@ -211,7 +211,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
                     );
                     let _ = writeln!(
                         w,
-                        "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}(double value) {{\n        setDouble({p}, value);\n    }}"
+                        "    /** Sets {{@code {n}}}. */\n    public void set{cap}(double value) {{\n        setDouble({p}, value);\n    }}"
                     );
                 }
                 AttrKind::Integer => {
@@ -226,7 +226,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
                     );
                     let _ = writeln!(
                         w,
-                        "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}(long value) {{\n        set({p}, value);\n    }}"
+                        "    /** Sets {{@code {n}}}. */\n    public void set{cap}(long value) {{\n        set({p}, value);\n    }}"
                     );
                 }
                 AttrKind::Boolean => {
@@ -241,7 +241,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
                     );
                     let _ = writeln!(
                         w,
-                        "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}(boolean value) {{\n        set({p}, value);\n    }}"
+                        "    /** Sets {{@code {n}}}. */\n    public void set{cap}(boolean value) {{\n        set({p}, value);\n    }}"
                     );
                 }
                 AttrKind::Text => {
@@ -256,7 +256,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
                     );
                     let _ = writeln!(
                         w,
-                        "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}(java.lang.String value) {{\n        set({p}, value);\n    }}"
+                        "    /** Sets {{@code {n}}}. */\n    public void set{cap}(java.lang.String value) {{\n        set({p}, value);\n    }}"
                     );
                 }
                 AttrKind::Enum(i) => {
@@ -272,7 +272,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
                     );
                     let _ = writeln!(
                         w,
-                        "    /** Sets {{@code {n}}}: one commit. */\n    public void set{cap}({t} value) {{\n        set({p}, value);\n    }}"
+                        "    /** Sets {{@code {n}}}. */\n    public void set{cap}({t} value) {{\n        set({p}, value);\n    }}"
                     );
                 }
                 AttrKind::Compound => {
@@ -289,7 +289,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
             );
             let _ = writeln!(
                 w,
-                "    /** Removes {{@code {n}}}: one commit. */\n    public void unset{cap}() {{\n        unset({p});\n    }}"
+                "    /** Removes {{@code {n}}}. */\n    public void unset{cap}() {{\n        unset({p});\n    }}"
             );
         }
         for e in &c.ends {
@@ -316,6 +316,14 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
                     w,
                     "    /** Whether {{@code {n}}} has targets. */\n    public boolean has{cap}() {{\n        return has({p});\n    }}"
                 );
+                let _ = writeln!(
+                    w,
+                    "    /** Adds targets to {{@code {n}}}. Where the other end allows one, they leave their old one. */\n    public void add{cap}({t}... targets) {{\n        link({p}, targets);\n    }}"
+                );
+                let _ = writeln!(
+                    w,
+                    "    /** Removes targets of {{@code {n}}}. */\n    public void remove{cap}({t}... targets) {{\n        unlink({p}, targets);\n    }}"
+                );
             } else {
                 let _ = writeln!(
                     w,
@@ -327,12 +335,12 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
                 );
                 let _ = writeln!(
                     w,
-                    "    /** Links {{@code {n}}}; null removes: one commit. */\n    public void set{cap}({t} target) {{\n        set({p}, target);\n    }}"
+                    "    /** Links {{@code {n}}}; null removes. */\n    public void set{cap}({t} target) {{\n        set({p}, target);\n    }}"
                 );
             }
             let _ = writeln!(
                 w,
-                "    /** Removes the links of {{@code {n}}}: one commit. */\n    public void unset{cap}() {{\n        unset({p});\n    }}"
+                "    /** Removes the links of {{@code {n}}}. */\n    public void unset{cap}() {{\n        unset({p});\n    }}"
             );
         }
         w.push_str("}\n");
@@ -384,6 +392,26 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
             w,
             "    /** The {n} with this IRI; null if none. */\n    public {n} {s}(java.lang.String iri) {{\n        return get(iri) instanceof {n} o ? o : null;\n    }}"
         );
+        if let Some(create) = &c.create {
+            let mrid = c.mrid.as_deref().map_or("null".to_owned(), quote);
+            let with_mrid = if c.mrid.is_some() {
+                ", with its mRID"
+            } else {
+                ""
+            };
+            let _ = writeln!(
+                w,
+                "    /** Creates a new {n}{with_mrid}, in the file whose profile defines it. */\n    public {n} {create}() {{\n        return {create}(null, null);\n    }}"
+            );
+            let _ = writeln!(
+                w,
+                "    /** Creates a new {n} with this IRI{with_mrid}, in the file whose profile defines it. */\n    public {n} {create}(java.lang.String iri) {{\n        return {create}(iri, null);\n    }}"
+            );
+            let _ = writeln!(
+                w,
+                "    /** Creates a new {n}{with_mrid}; a null IRI gives a new one, a null file the one whose profile defines it. */\n    public {n} {create}(java.lang.String iri, io.github.jeandemanged.cimhare.Instance file) {{\n        return create({n}.IRI, iri, file, {mrid}, {n}.class, {n}::new);\n    }}"
+            );
+        }
     }
     w.push_str("}\n");
     files.push((format!("{dir}/{dataset}.java",), w));

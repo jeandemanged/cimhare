@@ -452,6 +452,10 @@ class Dataset:
         """The same dataset, for a generated package."""
     def _set_types(self, types: dict[str, type[Object]]) -> None:
         """For generated packages: the class of each class IRI, for every object returned from now on."""
+    def _create(
+        self, class_iri: str, iri: str | None, instance: Instance | None, mrid: str | None
+    ) -> Object:
+        """For generated packages: creates an object, with its mRID if the IRI of that property is given."""
 
     @property
     def profiles(self) -> ProfileSet:
@@ -563,7 +567,8 @@ class Dataset:
         The block is one commit of the journal, with the message.
 
         It applies to changes of this thread. Inside the block, reads still give the old values, and an
-        object created in it raises `UnresolvedError` until the end. Without a block, each change is
+        object created in it raises `UnresolvedError` until the end, except that `add` works on its
+        associations with several targets. Without a block, each change is
         of its own. A change that is refused raises at once, except what the rest of the block can make
         right: a deletion that others refuse, or a mandatory link that is removed. Those raise at the
         end. Blocks of one thread cannot be nested (`RuntimeError`).

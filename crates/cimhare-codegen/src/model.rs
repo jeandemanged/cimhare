@@ -32,6 +32,11 @@ pub struct Class {
     pub plural: String,
     /// Name of its lookup by IRI on the dataset: `ac_line_segment`.
     pub singular: String,
+    /// Name of the method that creates one: `create_ac_line_segment`; `None` if no profile defines objects of
+    /// exactly this class.
+    pub create: Option<String>,
+    /// IRI of its mRID attribute, if a profile that defines the class makes it mandatory.
+    pub mrid: Option<String>,
     /// Positions of its superclasses in [`Model::classes`].
     pub supers: Vec<usize>,
     /// From the RDFS files.
@@ -297,6 +302,39 @@ impl Model {
                     )));
                 }
             }
+            // headers are written by cimhare, not created as objects
+            let header = [
+                "http://iec.ch/TC57/61970-552/ModelDescription/1#",
+                "http://www.w3.org/ns/dcat#",
+            ]
+            .iter()
+            .any(|ns| class.iri().starts_with(ns));
+            let definers: Vec<_> = set
+                .profiles()
+                .filter(|p| !header && p.defines(*c))
+                .collect();
+            let create = (!definers.is_empty()).then(|| match lang {
+                Lang::Python => format!("create_{}", snake(&name)),
+                Lang::Java => format!("create{}", upper_first(&name)),
+            });
+            if let Some(n) = &create
+                && !dataset_names.insert(n.clone())
+            {
+                return Err(Error::Collision(format!(
+                    "{}: the dataset already has {n}",
+                    class.iri()
+                )));
+            }
+            let mrid = class
+                .all_attributes()
+                .find(|a| names::local(a.iri()) == "IdentifiedObject.mRID")
+                .filter(|a| {
+                    let property = PropertyId::Attribute(a.id());
+                    definers
+                        .iter()
+                        .any(|p| p.multiplicity(property).is_some_and(|m| m.min > 0))
+                })
+                .map(|a| a.iri().to_owned());
             let supers = class
                 .superclasses()
                 .filter_map(|s| position.get(&s.id()).copied());
@@ -305,6 +343,8 @@ impl Model {
                 name,
                 plural,
                 singular,
+                create,
+                mrid,
                 supers: supers.collect(),
                 doc: doc(class.documentation()),
                 attrs: attrs.collect(),

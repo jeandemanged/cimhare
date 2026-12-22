@@ -36,6 +36,36 @@ def test_cgmes3() -> None:
         assert len(lines) > 0 and all(line.mrid == line.m_rid for line in lines)
 
 
+def test_create() -> None:
+    import cimhare_cgmes3 as p
+    import cimhare_cgmes24 as p24
+
+    if not BE30.exists():
+        pytest.skip("no test data: run ENTSOE/fetch")
+    ds = p.read(BE30)
+    old = ds.ac_line_segments()[0]
+    with ds.edit("Add line L9"):
+        line = ds.create_ac_line_segment()
+        line.set_name("L9")
+        line.set_r(0.12)
+        one = ds.create_terminal("_t9")
+        one.set_conducting_equipment(line)  # from one end
+        two = ds.create_terminal()
+        line.terminals.add(two)  # and from the other
+    assert (line.name, line.r, line.m_rid, one.m_rid) == ("L9", 0.12, line.mrid, "t9")
+    assert set(line.terminals) == {one, two}
+    assert one.conducting_equipment == line and two.conducting_equipment == line
+    old.terminals.add(two)  # a terminal has one equipment: it leaves the old one
+    assert list(line.terminals) == [one] and two.conducting_equipment == old
+    assert not hasattr(ds, "create_equipment")  # no profile defines objects of an abstract class
+
+    # 2.4.15 does not need the mRID
+    if MICRO24.exists():
+        ds24 = p24.read(MICRO24)
+        file = next(i for i in ds24.instances if any("EquipmentCore" in u for u in i.header.profiles))
+        assert not ds24.create_ac_line_segment(instance=file).has_m_rid()
+
+
 def test_nc25() -> None:
     import cimhare_nc25 as p
 
@@ -62,6 +92,7 @@ def use(ds: cg.Dataset) -> None:
     assert_type(lines[0].r, float | None)
     assert_type(lines[0].terminals, cimhare.Targets[cg.Terminal])
     assert_type(ds.ac_line_segment("_x"), cg.ACLineSegment | None)
+    assert_type(ds.create_ac_line_segment(), cg.ACLineSegment)
     assert_type(cg.ACLineSegment.R, str)
     assert_type(cg.UnitSymbol.IRI, str)
 '''

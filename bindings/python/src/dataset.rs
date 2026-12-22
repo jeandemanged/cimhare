@@ -271,6 +271,41 @@ impl Dataset {
         apply(&self.data, py, changes)?;
         Object::typed(py, &self.data, object)
     }
+    /// For generated packages: creates an object, with its mRID if the IRI of that property is given.
+    #[pyo3(signature = (class_iri, iri, instance, mrid))]
+    fn _create(
+        &self,
+        py: Python<'_>,
+        class_iri: &Bound<'_, PyAny>,
+        iri: Option<&str>,
+        instance: Option<&Bound<'_, Instance>>,
+        mrid: Option<&str>,
+    ) -> PyResult<Object> {
+        let class = class_id(&self.data.meta, class_iri)?;
+        let instance = instance.map(|i| i.get().id_in(&self.data)).transpose()?;
+        let object = self.reserve(py, iri)?;
+        let mut changes = vec![Change::Create {
+            object,
+            class,
+            instance,
+        }];
+        if let Some(name) = mrid {
+            let text = self
+                .data
+                .with(py, |ds, _| ds.object_by_id(object).mrid())?
+                .into_pyobject(py)?;
+            changes.extend(changes_for(
+                &self.data,
+                (object, class),
+                name,
+                Some(text.as_any()),
+                None,
+                errors::key,
+            )?);
+        }
+        apply(&self.data, py, changes)?;
+        Ok(Object::new(self.data.clone(), object))
+    }
     /// Deletes objects, or with dry_run says what that would do.
     #[pyo3(signature = (*objects, cascade=false, dry_run=false))]
     fn delete(

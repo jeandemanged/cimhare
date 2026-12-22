@@ -32,6 +32,8 @@ public class Dataset implements AutoCloseable {
         volatile GeneratedCode.Binding binding, typer;
         /** Names of files by id, kept for the changes that name a removed one. */
         final Map<Integer, String> names = new ConcurrentHashMap<>();
+        /** The open edit of each thread, which its changes join. */
+        final Map<Thread, Edit> edits = new ConcurrentHashMap<>();
 
         Shared(MemorySegment pointer, ProfileSet from) {
             this.handle = Handle.of(this, pointer, Native.dataset_free);
@@ -166,16 +168,54 @@ public class Dataset implements AutoCloseable {
     /** The object with this id, typed if a generated package is in use. */
     CimObject object(int id) {
         var plain = new CimObject(this, id);
+        return shared.typer == null ? plain : object(id, plain.classId());
+    }
+    /** The same, of a class that the dataset may not know yet. */
+    CimObject object(int id, int classId) {
+        var plain = new CimObject(this, id);
         var typer = shared.typer;
-        return typer == null ? plain : typer.type(plain);
+        return typer == null ? plain : typer.type(plain, classId);
     }
 
-    /** A group of changes, committed together by {@link Edit#commit}; rolled back if closed before. */
+    /** A group of changes without a message: see {@link #edit(String)}. */
     public Edit edit() {
         return edit(null);
     }
-    /** A group of changes with a commit message. */
+    /**
+     * A group of changes, committed together by {@link Edit#commit}, or dropped if closed before. Until then every
+     * change that this thread makes to the dataset is part of it, also through setters:
+     *
+     * <pre>{@code try (var e = ds.edit("New impedance")) { line.setR(0.1); line.setX(0.2); e.commit(); }}</pre>
+     *
+     * Reads give the old values until the commit. A thread can have one open edit per dataset.
+     *
+     * @param message the commit message; null for none
+     * @throws IllegalStateException if this thread has one open already
+     */
     public Edit edit(String message) {
+        if (openEdit() != null) throw new IllegalStateException("cimhare: this thread has an open edit of the dataset");
+        var e = newEdit(message);
+        shared.edits.put(Thread.currentThread(), e);
+        return e;
+    }
+    /** The open edit of this thread; null if none. */
+    Edit openEdit() {
+        return shared.edits.get(Thread.currentThread());
+    }
+    void closed(Edit e) {
+        shared.edits.values().remove(e);
+    }
+    /** Makes a change in the open edit of this thread, or as a commit of its own. */
+    <R> R change(Function<Edit, R> change) {
+        var open = openEdit();
+        if (open != null) return change.apply(open);
+        try (var e = newEdit(null)) {
+            var r = change.apply(e);
+            e.commit();
+            return r;
+        }
+    }
+    private Edit newEdit(String message) {
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(ADDRESS);
             Native.invoke(Native.edit_new, pointer(), out);
@@ -183,6 +223,38 @@ public class Dataset implements AutoCloseable {
             if (message != null) Native.invoke(Native.edit_message, e.pointer(), Native.str(arena, message));
             return e;
         }
+    }
+    /** Creates an object with a new {@code urn:uuid:} identifier: see {@link #create(String, String, Instance)}. */
+    public CimObject create(String className) {
+        return create(className, null, null);
+    }
+    /**
+     * Creates an object, in the open edit of this thread or as a commit of its own. Missing mandatory properties are not
+     * checked.
+     *
+     * @param className local name or IRI of the class
+     * @param iri its identifier; null for a new {@code urn:uuid:}
+     * @param file the file that defines it; null for the one whose profile defines the class
+     */
+    public CimObject create(String className, String iri, Instance file) {
+        return change(e -> e.create(className, iri, file));
+    }
+    /** For generated code: creates an object, and gives it its mRID if {@code mrid}, the IRI of the property, is not null. */
+    protected final <T extends CimObject> T create(String className, String iri, Instance file, String mrid, Class<T> type,
+            Function<CimObject, T> make) {
+        return change(e -> {
+            var o = e.create(className, iri, file);
+            if (mrid != null) e.set(o, mrid, o.mrid());
+            return CimObjects.as(o, type, make);
+        });
+    }
+    /** Deletes objects, in the open edit of this thread or as a commit of its own. Refused if anything needs them. */
+    public void delete(CimObject... objects) {
+        delete(List.of(objects), false);
+    }
+    /** Deletes objects; with {@code cascade}, also what needs them. Refused otherwise if anything needs them. */
+    public void delete(List<? extends CimObject> objects, boolean cascade) {
+        change(e -> e.delete(objects, cascade));
     }
     /** What deleting would delete, and what refuses, without changing anything. */
     public Deletion deletion(List<? extends CimObject> objects, boolean cascade) {

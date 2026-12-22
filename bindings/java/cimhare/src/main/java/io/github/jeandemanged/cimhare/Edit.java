@@ -13,7 +13,9 @@ import static java.lang.foreign.ValueLayout.*;
 /**
  * Changes committed together by {@link #commit}. Closing before the commit drops them:
  *
- * <pre>{@code try (var e = ds.edit("Raise r")) { e.set(line, "r", 2.0); e.commit(); }}</pre>
+ * <pre>{@code try (var e = ds.edit("Raise r")) { line.setR(2.0); e.commit(); }}</pre>
+ *
+ * Changes that the thread makes through objects and the dataset meanwhile are part of it.
  */
 public final class Edit implements AutoCloseable {
     private final Dataset dataset;
@@ -28,10 +30,13 @@ public final class Edit implements AutoCloseable {
         return handle.get();
     }
 
+    int classOfCreated(CimObject o) {
+        return created.getOrDefault(o.id(), Native.NONE);
+    }
     /** A property of the object's class, also for objects created in this edit. */
     private PropertyInfo property(CimObject o, String name) {
-        var c = created.get(o.id());
-        return c != null ? dataset.profiles().property(c, name) : o.property(name);
+        int c = classOfCreated(o);
+        return c != Native.NONE ? dataset.profiles().property(c, name) : o.property(name);
     }
 
     /** Sets a value, or links to a {@link CimObject} (added where several targets are allowed); null removes. */
@@ -95,22 +100,25 @@ public final class Edit implements AutoCloseable {
         return unlink(object, property(object, name), target);
     }
 
-    /** Creates an object in the file whose profile defines the class. Usable in this edit. */
+    /** Creates an object in the file whose profile defines the class. It can be used in this edit. */
     public CimObject create(String className, String iri) {
-        return createIn(className, iri, Native.NONE);
+        return create(className, iri, null);
     }
-    /** Creates an object in a file. */
+    /**
+     * Creates an object. It can be used in this edit.
+     *
+     * @param className local name or IRI of the class
+     * @param iri its identifier; null for a new {@code urn:uuid:}
+     * @param file the file that defines it; null for the one whose profile defines the class
+     */
     public CimObject create(String className, String iri, Instance file) {
-        return createIn(className, iri, file.id());
-    }
-    private CimObject createIn(String className, String iri, int file) {
         int c = dataset.profiles().classId(className);
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(JAVA_INT);
-            Native.invoke(Native.edit_create, pointer(), c, Native.str(arena, iri), file, out);
+            Native.invoke(Native.edit_create, pointer(), c, Native.str(arena, iri), file == null ? Native.NONE : file.id(), out);
             int id = out.get(JAVA_INT, 0);
             created.put(id, c);
-            return dataset.object(id);
+            return dataset.object(id, c);
         }
     }
     /** Deletes objects; with {@code cascade}, also what needs them. Refused otherwise if anything needs them. */
@@ -147,12 +155,14 @@ public final class Edit implements AutoCloseable {
 
     /** Applies the changes as one commit. The edit cannot be used after. */
     public void commit() {
+        dataset.closed(this); // before listeners run, as they can edit
         // the C library frees the edit, whether the commit succeeds or not
         Native.invoke(Native.edit_commit, handle.release());
     }
     /** Drops the changes if not committed. */
     @Override
     public void close() {
+        dataset.closed(this);
         handle.close();
     }
 }

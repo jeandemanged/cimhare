@@ -253,7 +253,14 @@ impl Object {
                 }
             })
         };
-        let found = self.with(py, read)?;
+        let mut found = self.with(py, read)?;
+        // created in this block: no targets yet, but `add` works
+        if let Err(Miss::Unresolved(_)) = found
+            && let Some(class) = data.pending_class(self.id)
+            && let Ok(Member::Many(e, target)) = data.meta.member(class, name)
+        {
+            found = Ok(Out::Targets(self.id, e, vec![], target));
+        }
         found
             .map_err(|m: Miss| m.error(or))?
             .into_python(py, &self.data)

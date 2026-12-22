@@ -81,6 +81,10 @@ public class CimObject {
     /** A property of its class by short name ({@code r}), local name or IRI. */
     public final PropertyInfo property(String name) {
         int c = classId();
+        if (c == Native.NONE) {
+            var open = dataset.openEdit();
+            if (open != null) c = open.classOfCreated(this);
+        }
         if (c == Native.NONE) throw new java.util.NoSuchElementException(iri() + " has no class: give a PropertyInfo");
         return dataset.profiles().property(c, name);
     }
@@ -196,31 +200,43 @@ public class CimObject {
         return new CimObjects<>(dataset, targetIds(p), type, make);
     }
 
-    /** Sets a value, or links to a CimObject; null removes. One commit. */
+    /**
+     * Sets a value, or links to a CimObject; null removes. Part of the open {@link Dataset#edit edit} of this thread, or
+     * a commit of its own.
+     */
     public final void set(PropertyInfo p, Object value) {
-        try (var e = dataset.edit()) {
-            e.set(this, p, value);
-            e.commit();
-        }
+        dataset.change(e -> e.set(this, p, value));
     }
-    /** Sets by name. One commit. */
+    /** Sets by name. */
     public final void set(String name, Object value) {
         set(property(name), value);
     }
-    /** Sets a Float attribute. One commit. */
+    /** Sets a Float attribute. */
     public final void setDouble(PropertyInfo p, double value) {
-        try (var e = dataset.edit()) {
-            e.setDouble(this, p, value);
-            e.commit();
-        }
+        dataset.change(e -> e.setDouble(this, p, value));
     }
-    /** Removes the value, or all links. One commit. */
+    /** Removes the value, or all links. */
     public final void unset(PropertyInfo p) {
         set(p, null);
     }
-    /** Removes by name. One commit. */
+    /** Removes by name. */
     public final void unset(String name) {
         set(property(name), null);
+    }
+
+    /** For generated code: adds targets to an association with several. */
+    protected final void link(PropertyInfo p, CimObject... targets) {
+        dataset.change(e -> {
+            for (var t : targets) e.set(this, p, t);
+            return e;
+        });
+    }
+    /** For generated code: removes targets of an association. */
+    protected final void unlink(PropertyInfo p, CimObject... targets) {
+        dataset.change(e -> {
+            for (var t : targets) e.unlink(this, p, t);
+            return e;
+        });
     }
 
     @Override

@@ -283,6 +283,18 @@ has its own module (`cimhare_cgmes3/classes/ac_line_segment.py`), with the enume
 dataset in `dataset.py`, so that editors read and complete them. Collections are typed for type checkers:
 `ds.ac_line_segments()` is an `Objects[ACLineSegment]`.
 
+Objects are created with one method per class, and setters join the `edit` block like any other change:
+
+```python
+with ds.edit("Add line L9"):
+    line = ds.create_ac_line_segment()       # new urn:uuid:, or give iri= and instance=
+    line.set_name("L9")
+    line.set_r(0.12)
+    ds.create_terminal().set_conducting_equipment(line)   # also fills line.terminals
+```
+
+Where the profiles make the mRID mandatory (CGMES 3.0, NC), it is filled in from the identifier.
+
 The typed dataset is a `cimhare.Dataset`: editing, journal and writing are the same. `cgmes3.wrap(ds)` adds typed
 access to a dataset read with the core API, and `cgmes3.check(ds)` verifies its profiles match the package.
 
@@ -314,7 +326,7 @@ try (var profiles = ProfileSet.load(Path.of("CGMES-3.0/RDFS"));
 
     var cp = ds.checkpoint("loaded");
     try (var e = ds.edit("New impedance")) {
-        e.set(ds.get("_L1"), "r", 0.12);
+        ds.get("_L1").set("r", 0.12);
         e.commit();                       // closing without commit drops the edit
     }
     var report = ds.write(Path.of("out"), WriteOptions.defaults().withProfiles("SSH"));
@@ -329,6 +341,21 @@ import io.github.jeandemanged.cimhare.cgmes3.*;
 try (var ds = Cgmes3Dataset.read(Path.of("MicroGrid.zip"))) {
     for (ACLineSegment line : ds.acLineSegments())
         System.out.println(line.name() + " " + line.rOr(0.0));
+}
+```
+
+Every change that a thread makes while it has an open `edit` is part of it, also through setters; without one, each
+change is a commit of its own. Reads give the old values until the commit, and objects created in the edit can be
+read after it:
+
+```java
+try (var e = ds.edit("Add line L9")) {
+    ACLineSegment line = ds.createACLineSegment();   // new urn:uuid:, with its mRID
+    line.setName("L9");
+    line.setR(0.12);
+    Terminal t = ds.createTerminal();
+    t.setConductingEquipment(line);                  // the same as line.addTerminals(t)
+    e.commit();
 }
 ```
 

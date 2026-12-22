@@ -23,6 +23,11 @@ the C ABI and the binary format.
   level. `direct_superclasses` and `direct_subclasses` (`directSuperclasses()`, … in Java) give that. The same in C.
 - Java: descriptions of classes, properties, enumerations and profiles are equal between a profile set and the
   datasets read with it.
+- Typed creation: `ds.createACLineSegment()` in Java, `ds.create_ac_line_segment()` in Python, for each class that a
+  profile defines, with the mRID where the profiles make it mandatory.
+- Java: setters join the open `edit` of their thread, as in Python, and wait for its `commit()`; they were commits of
+  their own. A thread can have one open edit per dataset. `Dataset.create` and `Dataset.delete` are new, and so are
+  `addTerminals(…)` and `removeTerminals(…)` for associations with several targets.
 
 ## 0.1.0 – 2026-12-21
 
