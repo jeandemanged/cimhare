@@ -4,7 +4,7 @@
 
 from pathlib import Path
 
-import cimhare_cgmes3 as cgmes3
+from cimhare_entsoe import cgmes3
 # --8<-- [start:numpy]
 import numpy as np
 import pandas as pd

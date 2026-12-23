@@ -137,8 +137,8 @@ To refuse such files instead, read in strict mode. The first mistake is then an 
 
 ## Read with other profiles
 
-The package `cimhare-cgmes3` comes with the profiles of CGMES 3.0. For other profiles, or without generated classes,
-use the core: load the profiles from their RDFS files, then name classes and properties as text. `rdfs` is a
+The package `cimhare-entsoe` comes with the profiles of CGMES and the Network Codes. For other profiles, or without
+generated classes, use the core: load the profiles from their RDFS files, then name classes and properties as text. `rdfs` is a
 folder with these files:
 
 === "Python"

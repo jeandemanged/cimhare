@@ -59,9 +59,14 @@ public class Dataset implements AutoCloseable {
     /**
      * For generated code: the same dataset, whose objects are of the generated classes from now on, also through other
      * wrappers. Closing either closes both.
+     *
+     * @throws IllegalStateException if the dataset has the classes of another package
      */
     protected Dataset(Dataset other, GeneratedCode code) {
         this.shared = other.shared;
+        var typer = other.shared.typer;
+        if (typer != null && !typer.isOf(code))
+            throw new IllegalStateException("the dataset already has the classes of another typed package");
         this.shared.typer = code.bind(other);
     }
 

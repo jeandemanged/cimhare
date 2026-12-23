@@ -64,33 +64,34 @@ other profile published as RDFS. One engine written in Rust, with Python, Java a
 - **Formats.** CIM/XML, Turtle, N-Triples and TriG; `md:FullModel` and DCAT headers; a binary format of
   cimhare, about ten times faster than CIM/XML, for caching.
 - **Typed classes.** Generated per profile set: `line.r`, `line.has_r()`, `line.set_r(0.1)`, `ds.ac_line_segments()` in Python,
-  `line.r()`, `line.hasR()`, `ds.acLineSegments()` in Java. Ready-made packages for CGMES 2.4.15, CGMES 3.0
-  and NC 2.5.
+  `line.r()`, `line.hasR()`, `ds.acLineSegments()` in Java. One ready-made package for CGMES 2.4.15,
+  CGMES 3.0 and NC 2.5.
 
 ## Install
 
 | Language | Core | Typed classes |
 | --- | --- | --- |
-| Python 3.11+ | `cimhare` | `cimhare-cgmes24`, `cimhare-cgmes3`, `cimhare-nc25` |
-| Java 25+ | `io.github.jeandemanged:cimhare` | `io.github.jeandemanged:cimhare-cgmes24`, `-cgmes3`, `-nc25` |
+| Python 3.11+ | `cimhare` | `cimhare-entsoe` |
+| Java 25+ | `io.github.jeandemanged:cimhare` | `io.github.jeandemanged:cimhare-entsoe` |
 | C, command line | archives of the [GitHub releases](https://github.com/jeandemanged/cimhare/releases) | |
 
 The Python wheels and the Java jar include the compiled library for Linux (x86_64, aarch64), Windows
-(x86_64) and macOS (Apple silicon). A typed package brings the core with it.
+(x86_64) and macOS (Apple silicon). `cimhare-entsoe` has the classes and profiles of CGMES 2.4.15, CGMES 3.0
+and NC 2.5, and brings the core with it.
 
 ### Stable releases
 
 Releases (`X.Y.Z`) are on PyPI and Maven Central, with nothing to configure.
 
 ```sh
-pip install cimhare-cgmes3            # or cimhare alone, for the core
+pip install cimhare-entsoe            # or cimhare alone, for the core
 pip install "cimhare[arrow]"          # with pyarrow, for the Arrow export
 ```
 
 ```xml
 <dependency>
   <groupId>io.github.jeandemanged</groupId>
-  <artifactId>cimhare-cgmes3</artifactId>
+  <artifactId>cimhare-entsoe</artifactId>
   <version>X.Y.Z</version>
 </dependency>
 ```
@@ -105,16 +106,16 @@ They can change or break at any time.
 dependencies too (as `--pre` would):
 
 ```sh
-pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ "cimhare-cgmes3>=0.0.0.dev0"
+pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ "cimhare-entsoe>=0.0.0.dev0"
 ```
 
 With uv:
 
 ```sh
-uv pip install --index https://test.pypi.org/simple/ --index-strategy unsafe-best-match "cimhare-cgmes3>=0.0.0.dev0"
+uv pip install --index https://test.pypi.org/simple/ --index-strategy unsafe-best-match "cimhare-entsoe>=0.0.0.dev0"
 ```
 
-Give a version instead to pin one build: `"cimhare-cgmes3==0.1.0.dev4"`.
+Give a version instead to pin one build: `"cimhare-entsoe==0.1.0.dev4"`.
 
 **Java**, on the Maven Central snapshots, as `X.Y.Z-SNAPSHOT`. Add the repository to the project's
 `pom.xml`, or to a profile of `~/.m2/settings.xml` for every project:
@@ -131,7 +132,7 @@ Give a version instead to pin one build: `"cimhare-cgmes3==0.1.0.dev4"`.
 
 <dependency>
   <groupId>io.github.jeandemanged</groupId>
-  <artifactId>cimhare-cgmes3</artifactId>
+  <artifactId>cimhare-entsoe</artifactId>
   <version>X.Y.Z-SNAPSHOT</version>
 </dependency>
 ```
@@ -142,7 +143,7 @@ Snapshots are kept about 90 days.
 ## Python
 
 ```python
-import cimhare_cgmes3 as cgmes3
+from cimhare_entsoe import cgmes3
 
 ds = cgmes3.read("MicroGrid.zip")          # the CGMES 3.0 profiles come with the package
 for line in ds.ac_line_segments():
@@ -191,5 +192,5 @@ In rough order; nothing here is promised for a date.
 
 ## Licence
 
-Copyright 2026 Damien Jeandemange. Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). The typed packages also contain the ENTSO-E profiles, under the Apache License 2.0,
+Copyright 2026 Damien Jeandemange. Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). `cimhare-entsoe` also contains the ENTSO-E profiles, under the Apache License 2.0,
 © ENTSO-E. The ENTSO-E test data that the tests use is fetched, not part of this repository.

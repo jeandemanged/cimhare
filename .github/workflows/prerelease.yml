@@ -10,7 +10,7 @@ name: Pre-release
 # The version in the files must be a development one (X.Y.Z-dev); release.yml publishes releases.
 # Publishing needs:
 #   - TestPyPI: trusted publishing for this repository and workflow, one environment per project:
-#     testpypi-cimhare, testpypi-cimhare-cgmes24, testpypi-cimhare-cgmes3, testpypi-cimhare-nc25;
+#     testpypi-cimhare and testpypi-cimhare-entsoe;
 #   - Maven Central: the environment `central` (see release.yml), and snapshots enabled for the namespace.
 on:
   workflow_dispatch:
@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [cimhare, cimhare-cgmes24, cimhare-cgmes3, cimhare-nc25]
+        project: [cimhare, cimhare-entsoe]
     runs-on: ubuntu-latest
     environment: testpypi-${{ matrix.project }}
     permissions:

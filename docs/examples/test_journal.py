@@ -5,7 +5,7 @@
 from pathlib import Path
 
 import cimhare
-import cimhare_cgmes3 as cgmes3
+from cimhare_entsoe import cgmes3
 
 
 def test_journal(ds: cgmes3.Dataset) -> None:

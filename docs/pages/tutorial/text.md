@@ -81,7 +81,7 @@ This gives everything that the files say about it, by short name:
 ## Typed classes for a dataset you already have
 
 A dataset read with the core gets typed access with `wrap`. It is the same dataset, not a copy. The profiles must be
-those of the package, or `wrap` fails:
+those of the module, or `wrap` fails. A dataset has the classes of one module only:
 
 === "Python"
 

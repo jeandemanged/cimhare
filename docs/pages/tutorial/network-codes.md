@@ -22,7 +22,7 @@ folder `Instance/Belgovia`.
     --8<-- "NetworkCodesTest.java:read"
     ```
 
-An element of a contingency refers to equipment of the grid. That is in a CGMES file, which this package does not
+An element of a contingency refers to equipment of the grid. That is in a CGMES file, which `nc25` does not
 read.
 
 ## Network Codes and grid together
@@ -45,5 +45,9 @@ profiles, from the
     --8<-- "NetworkCodesTest.java:grid"
     ```
 
-Typed classes for both together do not exist yet, and cannot be generated: many classes have the same name in both.
-Use [names as text](text.md), with the full IRI for a class that both have.
+The Network Codes 2.5 and CGMES are made from different versions of CIM. To cimhare, a line of one is not a line of the
+other, although both are called `ACLineSegment`. This sets limits until ENTSO-E aligns them:
+
+- **Names as text only.** A dataset has the typed classes of one module at most, and classes for both cannot be generated.
+- **A name that both have** needs its full IRI, such as `http://iec.ch/TC57/CIM100#ACLineSegment`.
+- **Links from the Network Codes to the grid** can be read and followed, with a warning for each. New ones are refused.

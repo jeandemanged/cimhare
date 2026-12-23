@@ -3,4 +3,6 @@
 */NOTICE-ENTSOE
 */build/
 */dist/
-*/python/
+*.egg-info/
+# generated
+cimhare-entsoe/python/cimhare_entsoe/*/

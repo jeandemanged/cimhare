@@ -3,7 +3,7 @@
 """Tutorial, chapter 12: docs/pages/tutorial/cgmes24.md."""
 
 # --8<-- [start:imports]
-import cimhare_cgmes24 as cgmes24
+from cimhare_entsoe import cgmes24
 # --8<-- [end:imports]
 from conftest import data
 

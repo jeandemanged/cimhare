@@ -108,16 +108,16 @@ jobs:
 
       - name: Java tests
         # the same arguments as the Rust tests, so nothing is compiled again: the library and the
-        # program they built are the ones the Java build and the typed packages use
+        # program they built are the ones the Java build and the typed package use
         run: |
           cargo build --release --workspace --all-features --exclude cimhare-python --lib --bins --tests
           cd bindings/java && mvn -B -q test
 
-      - name: Typed Python packages
+      - name: Typed Python package
         run: |
           bindings/python/packages/generate
           cd bindings/python
           source .venv/bin/activate 2>/dev/null || source .venv/Scripts/activate
-          for d in packages/cimhare-*/; do uv pip install --no-deps "$d"; done
+          uv pip install --no-deps packages/cimhare-entsoe
           pytest -q -p no:cacheprovider packages/test_packages.py
           pytest -q -p no:cacheprovider ../../docs/examples

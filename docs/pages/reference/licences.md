@@ -5,7 +5,7 @@ cimhare and this documentation are under the
 
 The examples use the test configurations of the CGMES conformity assessment, © ENTSO-E, under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). They are not part of this site or of the
-packages. The typed packages contain the CGMES and Network Codes profiles, © ENTSO-E, under the Apache License
+packages. The package `cimhare-entsoe` contains the CGMES and Network Codes profiles, © ENTSO-E, under the Apache License
 2.0.
 
 cimhare is not made or endorsed by ENTSO-E.

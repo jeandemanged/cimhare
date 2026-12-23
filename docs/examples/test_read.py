@@ -6,7 +6,7 @@ from pathlib import Path
 
 # --8<-- [start:imports]
 import cimhare
-import cimhare_cgmes3 as cgmes3
+from cimhare_entsoe import cgmes3
 # --8<-- [end:imports]
 import pytest
 

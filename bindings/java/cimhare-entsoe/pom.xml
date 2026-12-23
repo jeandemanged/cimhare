@@ -9,9 +9,9 @@
     <artifactId>cimhare-parent</artifactId>
     <version>0.2.0-SNAPSHOT</version>
   </parent>
-  <artifactId>cimhare-cgmes24</artifactId>
-  <name>cimhare CGMES 2.4.15</name>
-  <description>Typed classes of cimhare for CGMES 2.4.15, generated from the ENTSO-E profiles, which come with them</description>
+  <artifactId>cimhare-entsoe</artifactId>
+  <name>cimhare ENTSO-E</name>
+  <description>Typed classes of cimhare for CGMES 2.4.15, CGMES 3.0 and NC 2.5, generated from the ENTSO-E profiles, which come with them</description>
   <licenses>
     <license>
       <name>Apache-2.0</name>
@@ -22,6 +22,9 @@
 
   <properties>
     <codegen.out>${project.build.directory}/codegen</codegen.out>
+    <!-- the folder also has an older header profile and drafts of the next edition: only the current files -->
+    <voc>${entsoe}/profiles/cgmes-3.0/CGMES/RDFS/61970-600-2_</voc>
+    <rdf>-AP-Voc-RDFS2020.rdf</rdf>
   </properties>
 
   <dependencies>
@@ -44,7 +47,7 @@
         <artifactId>exec-maven-plugin</artifactId>
         <executions>
           <execution>
-            <id>codegen</id>
+            <id>codegen-cgmes24</id>
             <phase>generate-sources</phase>
             <goals><goal>exec</goal></goals>
             <configuration>
@@ -59,6 +62,48 @@
                 <argument>java</argument>
                 <argument>--java-package</argument>
                 <argument>io.github.jeandemanged.cimhare.cgmes24</argument>
+                <argument>--out</argument>
+                <argument>${codegen.out}</argument>
+              </arguments>
+            </configuration>
+          </execution>
+          <execution>
+            <id>codegen-cgmes3</id>
+            <phase>generate-sources</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration>
+              <executable>${cimhare.program}</executable>
+              <arguments>
+                <argument>--profiles</argument>
+                <argument>${voc}DiagramLayout${rdf}+${voc}Dynamics${rdf}+${voc}Equipment${rdf}+${voc}EquipmentBoundary${rdf}+${voc}GeographicalLocation${rdf}+${voc}Header${rdf}+${voc}Operation${rdf}+${voc}ShortCircuit${rdf}+${voc}StateVariables${rdf}+${voc}SteadyStateHypothesis${rdf}+${voc}Topology${rdf}</argument>
+                <argument>codegen</argument>
+                <argument>--name</argument>
+                <argument>cgmes3</argument>
+                <argument>--lang</argument>
+                <argument>java</argument>
+                <argument>--java-package</argument>
+                <argument>io.github.jeandemanged.cimhare.cgmes3</argument>
+                <argument>--out</argument>
+                <argument>${codegen.out}</argument>
+              </arguments>
+            </configuration>
+          </execution>
+          <execution>
+            <id>codegen-nc25</id>
+            <phase>generate-sources</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration>
+              <executable>${cimhare.program}</executable>
+              <arguments>
+                <argument>--profiles</argument>
+                <argument>${entsoe}/profiles/ncp-2.5.0/NCP/RDFS+${entsoe}/profiles/ncp-2.5.0/NCP/PROF</argument>
+                <argument>codegen</argument>
+                <argument>--name</argument>
+                <argument>nc25</argument>
+                <argument>--lang</argument>
+                <argument>java</argument>
+                <argument>--java-package</argument>
+                <argument>io.github.jeandemanged.cimhare.nc25</argument>
                 <argument>--out</argument>
                 <argument>${codegen.out}</argument>
               </arguments>
@@ -81,7 +126,8 @@
             <phase>generate-resources</phase>
             <goals><goal>add-resource</goal></goals>
             <configuration>
-              <resources><resource><directory>${codegen.out}/java/src/main/resources</directory></resource><resource><directory>${repo}</directory><targetPath>META-INF</targetPath><includes><include>LICENSE</include><include>NOTICE</include></includes></resource><resource><directory>${entsoe}/profiles/cgmes-2.4.15</directory><targetPath>META-INF/entsoe</targetPath><includes><include>LICENSE.txt</include><include>NOTICE.txt</include></includes></resource></resources>
+              <!-- LICENSE.txt and NOTICE.txt of ENTSO-E are the same for all sets -->
+              <resources><resource><directory>${codegen.out}/java/src/main/resources</directory></resource><resource><directory>${repo}</directory><targetPath>META-INF</targetPath><includes><include>LICENSE</include><include>NOTICE</include></includes></resource><resource><directory>${entsoe}/profiles/ncp-2.5.0</directory><targetPath>META-INF/entsoe</targetPath><includes><include>LICENSE.txt</include><include>NOTICE.txt</include></includes></resource></resources>
             </configuration>
           </execution>
         </executions>

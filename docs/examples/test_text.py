@@ -3,7 +3,7 @@
 """Tutorial, chapter 3: docs/pages/tutorial/text.md."""
 
 import cimhare
-import cimhare_cgmes3 as cgmes3
+from cimhare_entsoe import cgmes3
 import pytest
 
 

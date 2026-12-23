@@ -3,7 +3,7 @@
 """Tutorial, chapter 11: docs/pages/tutorial/profiles.md."""
 
 import cimhare
-import cimhare_cgmes3 as cgmes3
+from cimhare_entsoe import cgmes3
 from conftest import data
 
 

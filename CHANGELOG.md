@@ -6,6 +6,11 @@ the C ABI and the binary format.
 
 ## Unreleased
 
+- One typed package, `cimhare-entsoe`, replaces `cimhare-cgmes24`, `cimhare-cgmes3` and `cimhare-nc25`. In Python,
+  `import cimhare_cgmes3 as cgmes3` becomes `from cimhare_entsoe import cgmes3`. In Java only the dependency changes:
+  `io.github.jeandemanged:cimhare-entsoe`, with the same packages.
+- `wrap` refuses a dataset that already has the classes of another typed package. Before, its objects lost their types in
+  Python, or had the wrong ones in Java.
 - Files by profile: `ds.instance("EQ")` gives the only file with a profile, and `ds.instances_of("EQ")` (Java:
   `instancesOf`) all of them. In C: `cimhare_instance_of`, `cimhare_instances_of`. The typed packages have the
   keywords as constants, such as `Profiles.EQ`.

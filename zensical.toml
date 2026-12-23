@@ -16,9 +16,7 @@ docs_dir = "docs/pages"
 site_dir = "site"
 watch = [
   "docs/examples",
-  "bindings/java/cimhare-cgmes3/src/test/java",
-  "bindings/java/cimhare-cgmes24/src/test/java",
-  "bindings/java/cimhare-nc25/src/test/java",
+  "bindings/java/cimhare-entsoe/src/test/java",
   "bindings/python/python",
 ]
 extra_css = ["assets/extra.css"]
@@ -98,9 +96,9 @@ alternate_style = true
 [project.markdown_extensions.pymdownx.snippets]
 base_path = [
   "docs/examples",
-  "bindings/java/cimhare-cgmes3/src/test/java/io/github/jeandemanged/cimhare/cgmes3/tutorial",
-  "bindings/java/cimhare-cgmes24/src/test/java/io/github/jeandemanged/cimhare/cgmes24/tutorial",
-  "bindings/java/cimhare-nc25/src/test/java/io/github/jeandemanged/cimhare/nc25/tutorial",
+  "bindings/java/cimhare-entsoe/src/test/java/io/github/jeandemanged/cimhare/cgmes3/tutorial",
+  "bindings/java/cimhare-entsoe/src/test/java/io/github/jeandemanged/cimhare/cgmes24/tutorial",
+  "bindings/java/cimhare-entsoe/src/test/java/io/github/jeandemanged/cimhare/nc25/tutorial",
 ]
 check_paths = true # a missing file or section stops the build
 dedent_subsections = true

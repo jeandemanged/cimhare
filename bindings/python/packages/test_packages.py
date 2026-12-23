@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""The typed packages, once built and installed: their profiles come with them. Run with pytest."""
+"""The package cimhare-entsoe, once built and installed: the profiles come with it. Run with pytest."""
 
 from pathlib import Path
 
@@ -17,7 +17,7 @@ CO = ENTSOE / "models/relicapgrid/Instance/Belgovia/NetworkCode/cimxml/Belgovia_
 
 
 def test_cgmes24() -> None:
-    import cimhare_cgmes24 as p
+    from cimhare_entsoe import cgmes24 as p
 
     assert p.ACLineSegment.info().name == "ACLineSegment"
     if MICRO24.exists():
@@ -28,7 +28,7 @@ def test_cgmes24() -> None:
 
 
 def test_cgmes3() -> None:
-    import cimhare_cgmes3 as p
+    from cimhare_entsoe import cgmes3 as p
 
     assert p.ACLineSegment.info().name == "ACLineSegment"
     if BE30.exists():
@@ -38,7 +38,7 @@ def test_cgmes3() -> None:
 
 def test_cgmes3_profiles() -> None:
     """The RDFS folder of CGMES 3.0 also has constraints, drafts and an older header profile."""
-    import cimhare_cgmes3 as p
+    from cimhare_entsoe import cgmes3 as p
 
     keywords = [x.keyword for x in p.profile_set().profiles]
     assert keywords == ["DL", "DY", "EQ", "EQBD", "GL", "FH", "OP", "SC", "SV", "SSH", "TP"]
@@ -46,8 +46,8 @@ def test_cgmes3_profiles() -> None:
 
 
 def test_create() -> None:
-    import cimhare_cgmes3 as p
-    import cimhare_cgmes24 as p24
+    from cimhare_entsoe import cgmes3 as p
+    from cimhare_entsoe import cgmes24 as p24
 
     if not BE30.exists():
         pytest.skip("no test data: run ENTSOE/fetch")
@@ -76,7 +76,7 @@ def test_create() -> None:
 
 
 def test_nc25() -> None:
-    import cimhare_nc25 as p
+    from cimhare_entsoe import nc25 as p
 
     assert p.Contingency.info().name == "Contingency"
     assert p.Profiles.OR == "OR" and p.Profiles.RA == "RA"
@@ -88,7 +88,7 @@ def test_nc25() -> None:
 
 def test_nc25_mrid() -> None:
     """RA gives a PinContingency its mRID; SSI, which defines it too, has no mRID."""
-    import cimhare_nc25 as p
+    from cimhare_entsoe import nc25 as p
 
     ssi = ENTSOE / "models/relicapgrid/Instance/Espheim/NetworkCode/cimxml/Espheim_SSI.xml"
     if not ssi.exists():
@@ -102,13 +102,13 @@ def test_nc25_mrid() -> None:
     assert there.m_rid == there.mrid and there.instances == [ra]
 
 
-PACKAGES = ["cimhare_cgmes24", "cimhare_cgmes3", "cimhare_nc25"]
+MODULES = ["cimhare_entsoe.cgmes24", "cimhare_entsoe.cgmes3", "cimhare_entsoe.nc25"]
 
 USE = '''
 from typing import assert_type
 
 import cimhare
-import cimhare_cgmes3 as cg
+from cimhare_entsoe import cgmes3 as cg
 
 
 def use(ds: cg.Dataset) -> None:
@@ -124,15 +124,35 @@ def use(ds: cg.Dataset) -> None:
 '''
 
 
+def test_one_module_per_dataset() -> None:
+    """A dataset has the classes of one module: a second one is refused, and changes nothing."""
+    import cimhare
+    from cimhare_entsoe import cgmes3, nc25
+
+    grid = ENTSOE / "models/relicapgrid/Instance/Belgovia/Grid/cimxml"
+    if not grid.exists():
+        pytest.skip("no test data: run ENTSOE/fetch")
+    profiles = ENTSOE / "profiles"
+    both = cimhare.load_profiles(
+        profiles / "cgmes-3.0/CGMES/RDFS", profiles / "ncp-2.5.0/NCP/RDFS", profiles / "ncp-2.5.0/NCP/PROF"
+    )
+    ds = cimhare.read(grid, CO, profiles=both)
+    typed = cgmes3.wrap(ds)
+    assert type(cgmes3.wrap(ds).ac_line_segments()[0]) is cgmes3.ACLineSegment  # the same one again
+    with pytest.raises(ValueError, match="another typed package"):
+        nc25.wrap(ds)
+    assert type(typed.ac_line_segments()[0]) is cgmes3.ACLineSegment
+
+
 def test_types(tmp_path: Path) -> None:
-    """The packages pass mypy --strict, and give the types of their classes."""
+    """The modules pass mypy --strict, and give the types of their classes."""
     import subprocess
     import sys
 
     pytest.importorskip("mypy")
     (tmp_path / "use.py").write_text(USE)
     mypy = [sys.executable, "-m", "mypy", "--strict", "--cache-dir", str(tmp_path / "cache")]
-    for args in ([a for p in PACKAGES for a in ("-p", p)], [str(tmp_path / "use.py")]):
+    for args in (["-p", "cimhare_entsoe"], [str(tmp_path / "use.py")]):
         done = subprocess.run([*mypy, *args], capture_output=True, text=True)
         assert done.returncode == 0, done.stdout + done.stderr
 
@@ -141,13 +161,13 @@ def test_profile_constants() -> None:
     """A constant for each keyword, which finds its profile."""
     import importlib
 
-    for name in PACKAGES:
+    for name in MODULES:
         p = importlib.import_module(name)
         given = {n: v for n, v in vars(p.Profiles).items() if not n.startswith("_")}
         profiles = p.profile_set().profiles
         assert set(given.values()) == {x.keyword for x in profiles if x.keyword}
         assert all(p.profile_set().profile(v).keyword == v == n for n, v in given.items())
-    import cimhare_cgmes24 as p24
+    from cimhare_entsoe import cgmes24 as p24
 
     assert p24.Profiles.EQ_BD == "EQ_BD" and not hasattr(p24.Profiles, "FH")
 
@@ -158,11 +178,11 @@ def test_docstrings() -> None:
     import importlib
     import inspect
 
-    for name in PACKAGES:
+    for name in MODULES:
         p = importlib.import_module(name)
         missing = []
         for cname, c in vars(p).items():
-            if not inspect.isclass(c) or c.__module__ != name:
+            if not inspect.isclass(c) or not c.__module__.startswith(name + "."):
                 continue
             if not (c.__doc__ or "").strip():
                 missing.append(cname)

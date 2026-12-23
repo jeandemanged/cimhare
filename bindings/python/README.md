@@ -20,12 +20,11 @@ lines.set("r", t["r"] * 1.1)
 ds.write("out/")
 ```
 
-The profiles (RDFS files) are not part of this package; ENTSO-E publishes them. The packages
-`cimhare-cgmes24`, `cimhare-cgmes3` and `cimhare-nc25` carry the CGMES 2.4.15, CGMES 3.0 and NC 2.5 profiles,
-with typed classes:
+The profiles (RDFS files) are not part of this package; ENTSO-E publishes them. The package `cimhare-entsoe`
+carries the CGMES 2.4.15, CGMES 3.0 and NC 2.5 profiles, with typed classes:
 
 ```python
-import cimhare_cgmes3 as cgmes3
+from cimhare_entsoe import cgmes3
 
 ds = cgmes3.read("MicroGrid.zip")
 for line in ds.ac_line_segments():

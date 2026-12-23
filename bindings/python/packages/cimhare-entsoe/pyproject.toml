@@ -6,9 +6,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cimhare-cgmes3"
+name = "cimhare-entsoe"
 version = "0.2.0.dev0"
-description = "Typed classes of cimhare for CGMES 3.0, generated from the ENTSO-E profiles, which come with them"
+description = "Typed classes of cimhare for CGMES 2.4.15, CGMES 3.0 and NC 2.5, generated from the ENTSO-E profiles, which come with them"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
