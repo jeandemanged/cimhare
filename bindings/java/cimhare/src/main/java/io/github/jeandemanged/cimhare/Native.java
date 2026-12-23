@@ -122,6 +122,8 @@ final class Native {
     static final MethodHandle edit_header = status("cimhare_edit_header", ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG);
     static final MethodHandle instance_count = fn("cimhare_instance_count", JAVA_INT, ADDRESS);
     static final MethodHandle instance_name = status("cimhare_instance_name", ADDRESS, JAVA_INT, ADDRESS);
+    static final MethodHandle instance_of = status("cimhare_instance_of", ADDRESS, STR, ADDRESS);
+    static final MethodHandle instances_of = status("cimhare_instances_of", ADDRESS, STR, ADDRESS);
     static final MethodHandle object_find = status("cimhare_object_find", ADDRESS, STR, ADDRESS);
     static final MethodHandle object_describe = status("cimhare_object_describe", ADDRESS, JAVA_INT, ADDRESS);
     static final MethodHandle objects = status("cimhare_objects", ADDRESS, JAVA_INT, ADDRESS);

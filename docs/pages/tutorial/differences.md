@@ -1,4 +1,4 @@
-# Apply difference models
+# 9. Difference models
 
 A difference model says what to remove from a model and what to add to it. cimhare reads both kinds:
 `dm:DifferenceModel` of CGMES, and `dcatcim:DifferenceSet` of the Network Codes, in CIM/XML.
@@ -10,15 +10,13 @@ Give the differences to `read` with the other files, in any order:
 === "Python"
 
     ```python
-    --8<-- "test_howto.py:diff-read"
+    --8<-- "test_differences.py:read"
     ```
 
 === "Java"
 
     ```java
-    --8<-- "HowtoTest.java:diff-read"
-        …
-    }
+    --8<-- "DifferencesTest.java:read"
     ```
 
 cimhare reads the complete models first, then applies the differences. Each one comes after those that it supersedes
@@ -35,13 +33,13 @@ listeners work as usual:
 === "Python"
 
     ```python
-    --8<-- "test_howto.py:diff-apply"
+    --8<-- "test_differences.py:apply"
     ```
 
 === "Java"
 
     ```java
-    --8<-- "HowtoTest.java:diff-apply"
+    --8<-- "DifferencesTest.java:apply"
     ```
 
 - **Which file changes:** the one whose model id the difference supersedes, or had before another difference. If a
@@ -61,13 +59,13 @@ the error lists every conflict:
 === "Python"
 
     ```python
-    --8<-- "test_howto.py:diff-conflict"
+    --8<-- "test_differences.py:conflict"
     ```
 
 === "Java"
 
     ```java
-    --8<-- "HowtoTest.java:diff-conflict"
+    --8<-- "DifferencesTest.java:conflict"
     ```
 
 | Kind | The difference |
@@ -82,13 +80,13 @@ file to change, by its name or model id, which helps when the header of a differ
 === "Python"
 
     ```python
-    --8<-- "test_howto.py:diff-ignore"
+    --8<-- "test_differences.py:ignore"
     ```
 
 === "Java"
 
     ```java
-    --8<-- "HowtoTest.java:diff-ignore"
+    --8<-- "DifferencesTest.java:ignore"
     ```
 
 `read` has the same options. It lists the conflicts it ignored in `ds.warnings`, as `DifferenceConflict`.

@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tutorial, chapter 6: docs/pages/tutorial/journal.md."""
 
+from pathlib import Path
+
 import cimhare
 import cimhare_cgmes3 as cgmes3
 
@@ -61,3 +63,16 @@ def test_listener(ds: cgmes3.Dataset) -> None:
 
     assert messages == ["New impedance"]
     # --8<-- [end:listener]
+
+
+def test_record(folder: Path) -> None:
+    ds = cgmes3.read(folder / "MicroGrid-BE-MAS")
+    # --8<-- [start:record]
+    before = ds.checkpoint("before the boundary")
+    ds.add(folder / "MicroGrid-BD-MAS", record=True)
+    assert len(ds.instances) == 8
+
+    ds.undo()
+    assert len(ds.instances) == 7
+    # --8<-- [end:record]
+    before.release()

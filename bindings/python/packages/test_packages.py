@@ -79,6 +79,7 @@ def test_nc25() -> None:
     import cimhare_nc25 as p
 
     assert p.Contingency.info().name == "Contingency"
+    assert p.Profiles.OR == "OR" and p.Profiles.RA == "RA"
     if CO.exists():
         assert len(p.read(CO).contingencies()) > 0
     else:
@@ -134,6 +135,21 @@ def test_types(tmp_path: Path) -> None:
     for args in ([a for p in PACKAGES for a in ("-p", p)], [str(tmp_path / "use.py")]):
         done = subprocess.run([*mypy, *args], capture_output=True, text=True)
         assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_profile_constants() -> None:
+    """A constant for each keyword, which finds its profile."""
+    import importlib
+
+    for name in PACKAGES:
+        p = importlib.import_module(name)
+        given = {n: v for n, v in vars(p.Profiles).items() if not n.startswith("_")}
+        profiles = p.profile_set().profiles
+        assert set(given.values()) == {x.keyword for x in profiles if x.keyword}
+        assert all(p.profile_set().profile(v).keyword == v == n for n, v in given.items())
+    import cimhare_cgmes24 as p24
+
+    assert p24.Profiles.EQ_BD == "EQ_BD" and not hasattr(p24.Profiles, "FH")
 
 
 def test_docstrings() -> None:

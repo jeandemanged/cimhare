@@ -140,8 +140,16 @@ class SmallTest {
             assertEquals(1, ds.instances().size());
             var file = ds.instances().get(0);
             assertTrue(file.name().endsWith("forms.xml"), file.name());
-            assertEquals(file, ds.instance(file.name()));
+            assertEquals(file, ds.named(file.name()));
+            assertThrows(NoSuchElementException.class, () -> ds.named("nope"));
+            assertEquals(file, ds.instance("EQ"));
+            assertEquals(List.of(file), ds.instancesOf("EQ"));
             assertThrows(NoSuchElementException.class, () -> ds.instance("nope"));
+            assertThrows(NoSuchElementException.class, () -> ds.instancesOf("nope"));
+            var more = ds.newFile("EQ");
+            assertEquals(List.of(file, more), ds.instancesOf("EQ"));
+            var several = assertThrows(IllegalArgumentException.class, () -> ds.instance("EQ"));
+            assertTrue(several.getMessage().contains(more.name()), several.getMessage());
             assertFalse(ds.warnings().isEmpty());
         }
     }

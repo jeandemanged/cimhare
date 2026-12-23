@@ -1,7 +1,7 @@
-# 13. Generate your own classes
+# 14. Generate your own classes
 
-The typed packages are made by the program `cimhare`. It does the same for any profiles: your extensions, a set of
-CGMES and NC together, or another version.
+The typed packages are made by the program `cimhare`. It does the same for other profiles, such as your extensions or
+another version. CGMES and the Network Codes together are not possible yet.
 
 The program is not in the packages. Build it from the [sources](https://github.com/jeandemanged/cimhare), with Rust, by
 `cargo build --release -p cimhare-cli`. It is then `target/release/cimhare`:
@@ -29,7 +29,7 @@ The profiles are copied into the package, so it reads models without other files
 
 ## Names
 
-- Names follow the style of the language: `ac_line_segments()` in Python, `acLineSegments()` in Java.
+- Names follow the style of the language.
 - A name that is reserved in the language, or already taken, gets an underscore at its end.
 - Enumeration values keep their case, as `s` and `S` can be different units.
 

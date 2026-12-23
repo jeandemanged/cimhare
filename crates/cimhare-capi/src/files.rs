@@ -76,6 +76,39 @@ pub unsafe extern "C" fn cimhare_instance_describe(
         })
     })
 }
+/// The only file that has a profile, given by URI or keyword (`EQ`). An error if there is none, or several.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_instance_of(
+    dataset: *const cimhare_dataset,
+    profile: cimhare_str,
+    out: *mut u32,
+) -> cimhare_status {
+    call(|_| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (d, name, out) = unsafe { (get(dataset)?, text(profile)?, result(out)?) };
+        d.with(|ds| {
+            out.write(names::instance(ds, name)?.index() as u32);
+            Ok(())
+        })
+    })
+}
+/// The files that have a profile, given by URI or keyword (`EQ`), in load order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_instances_of(
+    dataset: *const cimhare_dataset,
+    profile: cimhare_str,
+    out: *mut cimhare_ids,
+) -> cimhare_status {
+    call(|keep| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (d, name, out) = unsafe { (get(dataset)?, text(profile)?, result(out)?) };
+        d.with(|ds| {
+            let all = names::instances(ds, name)?;
+            out.write(keep.ids(all.iter().map(|i| i.index() as u32).collect()));
+            Ok(())
+        })
+    })
+}
 /// The files that describe an object, in load order.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_object_instances(

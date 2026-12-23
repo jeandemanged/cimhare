@@ -10,7 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Tutorial, chapter 10: docs/pages/tutorial/profiles.md. */
+/** Tutorial, chapter 11: docs/pages/tutorial/profiles.md. */
 class ProfilesTest extends MicroGrid {
     @Test
     void classes() {
@@ -23,6 +23,9 @@ class ProfilesTest extends MicroGrid {
         // --8<-- [end:class]
 
         // --8<-- [start:property]
+        assertTrue(line.properties().stream().anyMatch(p -> p.name().equals("name")));
+        assertTrue(line.ownProperties().stream().noneMatch(p -> p.name().equals("name"))); // inherited
+
         ProfileSet profiles = Cgmes3Dataset.profileSet();
         PropertyInfo voltage = profiles.classInfo("BaseVoltage").property("nominalVoltage");
 

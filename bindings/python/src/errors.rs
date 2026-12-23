@@ -69,7 +69,7 @@ pub(crate) fn export(e: cimhare::arrow::ExportError) -> PyErr {
 /// For names in calls and in `[]`.
 pub(crate) fn key(e: NameError) -> PyErr {
     match e {
-        NameError::Unknown { .. } => PyKeyError::new_err(e.to_string()),
+        NameError::Unknown { .. } | NameError::NoFile { .. } => PyKeyError::new_err(e.to_string()),
         _ => PyValueError::new_err(e.to_string()),
     }
 }

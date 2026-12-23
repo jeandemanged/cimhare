@@ -42,10 +42,29 @@ def test_files(folder: Path) -> None:
     keywords = [[p.keyword for p in file.profiles] for file in ds.instances]
     assert keywords == [["DL"], ["EQ", "SC"], ["GL"], ["SSH"], ["SV"], ["TP"], ["DY"]]
 
-    eq, ssh = ds.instances[1], ds.instances[3]
+    # --8<-- [end:files]
+
+    # --8<-- [start:by-profile]
+    eq = ds.instance(cgmes3.Profiles.EQ)
+    ssh = ds.instance(cgmes3.Profiles.SSH)
+
     assert ssh.header.scenario_time == "2021-03-25T15:30:00Z"
     assert ssh.header.dependent_on == [eq.header.id]
-    # --8<-- [end:files]
+    # --8<-- [end:by-profile]
+
+
+def test_several(folder: Path) -> None:
+    # --8<-- [start:several]
+    ds = cgmes3.read(folder / "MicroGrid-BE-MAS", folder / "MicroGrid-NL-MAS")
+
+    authorities = [
+        eq.header.modeling_authority_set for eq in ds.instances_of(cgmes3.Profiles.EQ) if eq.header
+    ]
+    assert authorities == ["http://elia.be/CGMES", "http://tennet.nl/CGMES"]
+
+    with pytest.raises(ValueError):
+        ds.instance(cgmes3.Profiles.EQ)  # which one?
+    # --8<-- [end:several]
 
 
 def test_mistakes(folder: Path) -> None:
@@ -72,3 +91,14 @@ def test_core(folder: Path, rdfs: Path) -> None:
     r = {line["name"]: line["r"] for line in ds.objects("ACLineSegment")}
     assert r["BE-Line_1"] == 2.2
     # --8<-- [end:core]
+
+
+def test_alias(folder: Path) -> None:
+    good = (folder / "MicroGrid-BE-MAS/20210325T1530Z_1D_BE_EQ_001.xml").read_bytes()
+    other = good.replace(b"http://iec.ch/TC57/CIM100#", b"http://example.org/CIM#")
+    # --8<-- [start:alias]
+    aliases = {"http://example.org/CIM#": "http://iec.ch/TC57/CIM100#"}
+    ds = cimhare.read(other, profiles=cgmes3.profile_set(), namespace_aliases=aliases)
+
+    assert len(ds.objects("ACLineSegment")) == 7
+    # --8<-- [end:alias]

@@ -55,8 +55,6 @@ describes: they are **unresolved**. Files can be added at any time, and the link
     --8<-- "ReadTest.java:add"
     ```
 
-In Python, see [`add`][cimhare.Dataset.add] and [`unresolved`][cimhare.Dataset.unresolved].
-
 ## Look at the files
 
 A dataset remembers which file says what. Each file is an **instance**, with its profiles and its header:
@@ -75,6 +73,36 @@ A dataset remembers which file says what. Each file is an **instance**, with its
 
 The first file is the diagram layout (DL), as a folder is read in the order of the file names. The EQ file
 declares two profiles: it also has short-circuit data (SC).
+
+Do not count on this order: ask for a file by its profile. The package has a constant for each profile, in
+`Profiles`. It is plain text, so `"EQ"` does the same:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_read.py:by-profile"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "ReadTest.java:by-profile"
+    ```
+
+`instance` gives an error if no file has the profile, or if several have it. With several countries, ask for all of
+them:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_read.py:several"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "ReadTest.java:several"
+    ```
 
 ## Files with mistakes
 
@@ -128,5 +156,17 @@ folder with these files:
 You can give several profile sets. The headers of the files then decide which one the dataset uses. All its files must
 fit the same set.
 
-If files use another namespace for the same classes, `namespace_aliases` in Python and `withNamespaceAliases` in Java
-read it as the one of the profiles. They are written back with their own namespace.
+Some files use another namespace for the same classes. An alias reads it as the one of the profiles. The files are
+written back with their own namespace:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_read.py:alias"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "ReadTest.java:alias"
+    ```

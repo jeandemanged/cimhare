@@ -93,7 +93,7 @@ public record WriteOptions(boolean canonical, Headers headers, Check check, List
         s.set(JAVA_INT, 4, headers.ordinal());
         s.set(JAVA_INT, 8, check.ordinal());
         if (files != null) {
-            var ids = files.stream().mapToInt(f -> ds.instance(f).id()).toArray();
+            var ids = files.stream().mapToInt(f -> ds.named(f).id()).toArray();
             s.set(ADDRESS, 16, Native.ints(arena, ids));
             s.set(JAVA_LONG, 24, ids.length);
         }

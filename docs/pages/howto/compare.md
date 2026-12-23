@@ -15,6 +15,7 @@ compares the resistance of the lines:
     --8<-- "HowtoTest.java:compare"
     ```
 
-- For all properties, compare `to_dict()` in Python or `toMap()` in Java.
+- For all properties, compare [everything that the files say](../tutorial/text.md#ask-an-object-what-it-is) about an
+  object.
 - To know what your own program changed, use [a checkpoint](../tutorial/journal.md#what-changed-since-a-checkpoint).
 - To compare files as text, write both in [canonical form](../tutorial/write.md#compare-files-as-text).

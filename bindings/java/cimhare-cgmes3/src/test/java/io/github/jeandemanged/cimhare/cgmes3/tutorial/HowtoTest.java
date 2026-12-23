@@ -77,49 +77,4 @@ class HowtoTest extends MicroGrid {
         }
         // --8<-- [end:check]
     }
-
-    @Test
-    void differences() {
-        int changed;
-        // --8<-- [start:diff-read]
-        try (var ds = Cgmes3Dataset.read(folder.resolve("MicroGrid-NL-MAS"),
-                folder.resolve("MicroGrid-NL-MAS-EQ_diff"), folder.resolve("MicroGrid-BD-MAS"))) {
-            // --8<-- [end:diff-read]
-            changed = ds.objects().size();
-        }
-        // --8<-- [start:diff-apply]
-        try (var ds = Cgmes3Dataset.read(folder.resolve("MicroGrid-NL-MAS"), folder.resolve("MicroGrid-BD-MAS"));
-                var before = ds.checkpoint("before")) {
-            var options = ReadOptions.defaults().withMessage("New Dutch grid");
-            Applied applied = ds.apply(options, folder.resolve("MicroGrid-NL-MAS-EQ_diff"));
-
-            for (Instance file : applied.instances())
-                System.out.println(file.name() + " is now " + file.header().id());
-            Changes changes = before.changes();
-            System.out.println(changes.created().size() + " objects created, " + changes.deleted().size() + " deleted");
-
-            ds.undo(); // as any other change
-            // --8<-- [end:diff-apply]
-            assertEquals(1, applied.instances().size());
-            assertTrue(changes.size() > 0);
-            ds.redo();
-            assertEquals(changed, ds.objects().size());
-
-            // --8<-- [start:diff-conflict]
-            try {
-                ds.apply(folder.resolve("MicroGrid-NL-MAS-EQ_diff")); // a second time
-            } catch (DifferenceException e) {
-                for (DifferenceConflict c : e.conflicts())
-                    System.out.println(c.kind() + " " + c.object() + " " + c.property() + " " + c.value() + " " + c.found());
-            }
-            // --8<-- [end:diff-conflict]
-            assertThrows(DifferenceException.class, () -> ds.apply(folder.resolve("MicroGrid-NL-MAS-EQ_diff")));
-
-            String eq = applied.instances().get(0).name();
-            // --8<-- [start:diff-ignore]
-            ds.apply(ReadOptions.defaults().withTo(eq).withIgnoreConflicts(true),
-                    folder.resolve("MicroGrid-NL-MAS-EQ_diff"));
-            // --8<-- [end:diff-ignore]
-        }
-    }
 }

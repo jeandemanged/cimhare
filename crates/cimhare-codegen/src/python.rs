@@ -59,7 +59,10 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
         w,
         "from ._api import check as check, read as read, wrap as wrap"
     );
-    let _ = writeln!(w, "from ._profiles import profile_set as profile_set");
+    let _ = writeln!(
+        w,
+        "from ._profiles import Profiles as Profiles, profile_set as profile_set"
+    );
     let _ = writeln!(w, "from .dataset import Dataset as Dataset");
     for e in &model.enums {
         let _ = writeln!(w, "from .enums import {0} as {0}", e.name);
@@ -67,7 +70,14 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
     for c in &model.classes {
         let _ = writeln!(w, "from .classes.{} import {1} as {1}", module(c), c.name);
     }
-    let mut all: Vec<&str> = vec!["Dataset", "check", "profile_set", "read", "wrap"];
+    let mut all: Vec<&str> = vec![
+        "Dataset",
+        "Profiles",
+        "check",
+        "profile_set",
+        "read",
+        "wrap",
+    ];
     all.extend(model.enums.iter().map(|e| e.name.as_str()));
     all.extend(model.classes.iter().map(|c| c.name.as_str()));
     let _ = writeln!(w, "\n__all__ = [");
@@ -79,10 +89,13 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
     files.push((format!("{dir}/py.typed"), String::new()));
 
     // the profiles that come with the package
-    files.push((
-        format!("{dir}/_profiles.py"),
-        PROFILES.replace("{SET_NAME}", &quote(&options.set_name)),
-    ));
+    let mut s = PROFILES.replace("{SET_NAME}", &quote(&options.set_name));
+    let w = &mut s;
+    for p in &model.profiles {
+        let _ = writeln!(w, "    {}: Final = {}", p.name, quote(&p.keyword));
+        doc(w, "    ", Some(&p.doc), None);
+    }
+    files.push((format!("{dir}/_profiles.py"), s));
 
     // enumerations
     let mut s = String::from(ENUMS);
@@ -419,6 +432,7 @@ const PROFILES: &str = r#""""The profiles that come with the package."""
 from __future__ import annotations
 
 import pathlib
+from typing import Final
 
 import cimhare
 
@@ -434,6 +448,11 @@ def profile_set() -> cimhare.ProfileSet:
             raise cimhare.ProfileError("the package was generated without its profiles: give profiles= to read")
         _PROFILES.append(cimhare.load_profiles(*sorted(_HERE.iterdir()), name=_SET_NAME))
     return _PROFILES[0]
+
+
+class Profiles:
+    """Keywords of the profiles, for example for `ds.instance(Profiles.EQ)`. They are plain text."""
+
 "#;
 
 const DATASET: &str = r#""""The dataset, with a collection and a lookup per class."""

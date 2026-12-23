@@ -242,6 +242,16 @@ int main(int argc, char **argv) {
   cimhare_warning w;
   FAILS(cimhare_warning_get(ds, warnings, &w), ARGUMENT);
   CHECK(cimhare_instance_count(ds) == 1 && cimhare_instance_count(NULL) == 0);
+  {
+    uint32_t only = 9;
+    cimhare_ids all;
+    FAILS(cimhare_instance_of(ds, str("nope"), &only), NOT_FOUND);
+    FAILS(cimhare_instances_of(ds, str("nope"), &all), NOT_FOUND);
+    OK(cimhare_instances_of(ds, str("EQ"), &all));
+    CHECK(all.len == 1 && all.ptr[0] == 0);
+    OK(cimhare_instance_of(ds, str("EQ"), &only));
+    CHECK(only == 0);
+  }
   cimhare_str s;
   OK(cimhare_instance_name(ds, 0, &s));
   CHECK(has(s, "forms.xml"));

@@ -1,12 +1,16 @@
 # 4. Columns
 
 To calculate with many objects, read columns instead of objects. One call reads a value for each object, without
-making an object for each row. In Python, `np`, `pd` and `pa` are NumPy, pandas and pyarrow.
+making an object for each row.
 
 === "Python"
 
     ```python
+    --8<-- "test_columns.py:numpy"
+
     --8<-- "test_columns.py:columns"
+
+    --8<-- "test_columns.py:pandas"
     ```
 
 === "Java"
@@ -39,20 +43,10 @@ making an object for each row. In Python, `np`, `pd` and `pa` are NumPy, pandas 
     | Text, enumeration | `strings(path)` | `null` |
     | Link | `objects(path)` | `null` |
 
-## pandas
-
-A table goes into a data frame as it is:
-
-=== "Python"
-
-    ```python
-    --8<-- "test_columns.py:pandas"
-    ```
-
 ## Links to several objects
 
-`follow_pairs` in Python and `followPairs` in Java keep track of where each target comes from. The first part gives the
-position of the source, the second the target:
+A link can be followed in pairs, to know where each target comes from. The first part gives the position of the source,
+the second the target:
 
 === "Python"
 
@@ -75,20 +69,14 @@ writes a file for each class, with all its values and links:
 
     ```python
     --8<-- "test_columns.py:arrow-files"
+
+    --8<-- "test_columns.py:arrow"
     ```
 
 === "Java"
 
     ```java
     --8<-- "ColumnsTest.java:arrow-files"
-    ```
-
-In Python, one table can also stay in memory. It needs `pip install "cimhare[arrow]"`:
-
-=== "Python"
-
-    ```python
-    --8<-- "test_columns.py:arrow"
     ```
 
 A table has the columns `iri` and `class`, then the attributes and single links of the class. Absent values are nulls.

@@ -209,6 +209,16 @@ impl Dataset {
             .with(py, |ds, _| ds.instances().map(|i| i.id()).collect())?;
         Ok(Instance::list(&self.data, ids))
     }
+    /// The only file with a profile, by keyword (`EQ`) or URI. An error if there is none, or several.
+    fn instance(&self, py: Python<'_>, profile: &str) -> PyResult<Instance> {
+        let id = self.data.with(py, |ds, _| names::instance(ds, profile))?;
+        Ok(Instance::new(&self.data, id.map_err(errors::key)?))
+    }
+    /// The files with a profile, by keyword (`EQ`) or URI, in load order.
+    fn instances_of(&self, py: Python<'_>, profile: &str) -> PyResult<Vec<Instance>> {
+        let ids = self.data.with(py, |ds, _| names::instances(ds, profile))?;
+        Ok(Instance::list(&self.data, ids.map_err(errors::key)?))
+    }
     /// Reads more files, and applies difference models. If it fails, the dataset is unchanged.
     #[pyo3(signature = (*inputs, strict=false, threads=0, record=false, to=None, on_conflict="error", message=None))]
     #[allow(clippy::too_many_arguments)]

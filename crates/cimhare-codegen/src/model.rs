@@ -16,8 +16,22 @@ pub struct Model {
     pub classes: Vec<Class>,
     /// Enumerations.
     pub enums: Vec<Enum>,
+    /// Profiles that have a keyword of their own.
+    pub profiles: Vec<Keyword>,
     /// The language the names are for.
     pub lang: Lang,
+}
+
+/// The keyword of a profile.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Keyword {
+    /// As in the files: `EQ`.
+    pub keyword: String,
+    /// Name in the language.
+    pub name: String,
+    /// Title of the profile, and the URI that headers use.
+    pub doc: String,
 }
 
 /// A class.
@@ -351,9 +365,31 @@ impl Model {
                 ends: ends.collect(),
             });
         }
+        let mut profiles: Vec<Keyword> = vec![];
+        for p in set.profiles() {
+            // others cannot be found by keyword either
+            let Some(keyword) = p.keyword() else { continue };
+            if set.profiles_by_keyword(keyword).count() > 1 {
+                continue;
+            }
+            let name = safe(keyword, &literal_words);
+            if profiles.iter().any(|other| other.name == name) {
+                return Err(Error::Collision(format!(
+                    "two profile keywords give {name}"
+                )));
+            }
+            let uri = p.uris().next().map(|u| format!(", {u}"));
+            profiles.push(Keyword {
+                keyword: keyword.to_owned(),
+                name,
+                doc: format!("{}{}.", p.title(), uri.unwrap_or_default()),
+            });
+        }
+        profiles.sort_by(|a, b| a.name.cmp(&b.name));
         let model = Model {
             classes,
             enums,
+            profiles,
             lang,
         };
         model.check_members()?;

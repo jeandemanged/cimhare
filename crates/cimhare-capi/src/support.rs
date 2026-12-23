@@ -145,7 +145,7 @@ impl From<cimhare::arrow::ExportError> for Failure {
 impl From<NameError> for Failure {
     fn from(e: NameError) -> Self {
         let status = match e {
-            NameError::Unknown { .. } => cimhare_status::ErrorNotFound,
+            NameError::Unknown { .. } | NameError::NoFile { .. } => cimhare_status::ErrorNotFound,
             _ => cimhare_status::ErrorArgument,
         };
         Failure {

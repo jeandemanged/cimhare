@@ -1,4 +1,4 @@
-# 12. Network Codes
+# 13. Network Codes
 
 The Network Codes profiles (NC) describe contingencies, remedial actions, security analysis and more. They add to a
 CGMES grid model.
@@ -10,23 +10,15 @@ folder `Instance/Belgovia`.
 
     ```python
     --8<-- "test_network_codes.py:imports"
-    ```
 
-=== "Java"
-
-    ```java
-    --8<-- "NetworkCodesTest.java:imports"
-    ```
-
-=== "Python"
-
-    ```python
     --8<-- "test_network_codes.py:read"
     ```
 
 === "Java"
 
     ```java
+    --8<-- "NetworkCodesTest.java:imports"
+
     --8<-- "NetworkCodesTest.java:read"
     ```
 
@@ -48,12 +40,10 @@ profiles, from the
 === "Java"
 
     ```java
+    --8<-- "NetworkCodesTest.java:core"
+
     --8<-- "NetworkCodesTest.java:grid"
     ```
 
-For typed classes of such a set, [generate your own](codegen.md).
-
-!!! note "Java: two classes named `Dataset`"
-
-    The Network Codes have a class `Dataset`. If you import both packages with `*`, also import the one you mean:
-    `import io.github.jeandemanged.cimhare.Dataset;`.
+Typed classes for both together do not exist yet, and cannot be generated: many classes have the same name in both.
+Use [names as text](text.md), with the full IRI for a class that both have.

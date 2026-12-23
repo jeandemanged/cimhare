@@ -24,6 +24,8 @@ class ObjectsTest extends MicroGrid {
             assertEquals("BE-Line_1", line.name());
             assertEquals("urn:uuid:17086487-56ba-4979-b8de-064025a6b4da", line.iri());
             assertEquals("17086487-56ba-4979-b8de-064025a6b4da", line.mrid());
+
+            assertNull(ds.acLineSegment("unknown")); // no file mentions it
             // --8<-- [end:find]
 
             // --8<-- [start:files]
@@ -48,7 +50,7 @@ class ObjectsTest extends MicroGrid {
 
             assertTrue(load.hasName());
             assertFalse(load.hasP()); // the power of a load is in the SSH file
-            assertEquals(0, load.pOr(0));
+            assertEquals(0, load.pOr(0)); // with a default, as p() throws: a double cannot be null
         }
         // --8<-- [end:values]
     }
@@ -105,5 +107,15 @@ class ObjectsTest extends MicroGrid {
             assertEquals(6, levels.size());
             // --8<-- [end:follow]
         }
+    }
+
+    @Test
+    void unresolved() {
+        // --8<-- [start:unresolved]
+        try (var belgium = Cgmes3Dataset.read(folder.resolve("MicroGrid-BE-MAS"))) { // without the boundary
+            CimObject missing = belgium.unresolved().get(0);
+            assertFalse(missing.isResolved());
+        }
+        // --8<-- [end:unresolved]
     }
 }

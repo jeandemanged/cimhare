@@ -37,8 +37,20 @@ time it was made, the next version, and the identifier that it replaces (`Supers
     --8<-- "WriteTest.java:headers"
     ```
 
-Files that did not change keep their header. `DependentOn` follows the new identifiers of files written together. To
-renew all headers, or none, use `headers="new"` or `"keep"` in Python, and `withHeaders` in Java.
+Files that did not change keep their header. `DependentOn` follows the new identifiers of files written together. You can
+also renew all headers, or none:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_write.py:keep"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "WriteTest.java:keep"
+    ```
 
 Here the TP file was not written, and still depends on the old SSH. The report calls it **stale**. Write it too, to keep
 the files consistent:

@@ -9,6 +9,7 @@
 //! Each call goes through the class or the set. Keep the id to read many objects.
 
 use crate::meta::{Class, ClassId, Datatype, EndId, Enumeration, Profile, ProfileSet, PropertyId};
+use crate::store::{Dataset, InstanceId};
 
 /// A name that cannot be used.
 #[derive(Clone, PartialEq, Eq, Debug, thiserror::Error)]
@@ -31,6 +32,20 @@ pub enum NameError {
         name: String,
         /// Their IRIs.
         candidates: Vec<String>,
+    },
+    /// No file of the dataset has the profile.
+    #[error("no file has the profile {name:?}")]
+    NoFile {
+        /// The profile as given.
+        name: String,
+    },
+    /// One file is needed, but several have the profile.
+    #[error("{} files have the profile {name:?}: {}", .files.len(), .files.join(", "))]
+    ManyFiles {
+        /// The profile as given.
+        name: String,
+        /// Names of the files.
+        files: Vec<String>,
     },
     /// One target is needed, but the profiles allow several.
     #[error("{name:?} can have several targets")]
@@ -155,6 +170,28 @@ pub fn profile<'m>(set: &'m ProfileSet, name: &str) -> Result<Profile<'m>, NameE
                 .filter_map(|p| p.uris().next().map(str::to_owned))
                 .collect(),
         }),
+    }
+}
+
+/// The files that have a profile, in load order. It is named as in [`profile`].
+pub fn instances(ds: &Dataset, name: &str) -> Result<Vec<InstanceId>, NameError> {
+    let wanted = profile(ds.profile_set(), name)?.id();
+    let all = ds.instances();
+    let found = all.filter(|i| i.profiles().any(|p| p.id() == wanted));
+    Ok(found.map(|i| i.id()).collect())
+}
+
+/// The only file that has a profile. It is named as in [`profile`].
+pub fn instance(ds: &Dataset, name: &str) -> Result<InstanceId, NameError> {
+    let name = name.to_owned();
+    match instances(ds, &name)?[..] {
+        [one] => Ok(one),
+        [] => Err(NameError::NoFile { name }),
+        ref all => {
+            let files = all.iter().map(|i| ds.instance(*i).info().name.clone());
+            let files = files.collect();
+            Err(NameError::ManyFiles { name, files })
+        }
     }
 }
 

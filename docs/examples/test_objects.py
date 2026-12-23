@@ -14,6 +14,8 @@ def test_find(ds: cgmes3.Dataset) -> None:
     assert line.name == "BE-Line_1"
     assert line.iri == "urn:uuid:17086487-56ba-4979-b8de-064025a6b4da"
     assert line.mrid == "17086487-56ba-4979-b8de-064025a6b4da"
+
+    assert ds.ac_line_segment("unknown") is None  # no file mentions it
     # --8<-- [end:find]
 
     # --8<-- [start:files]
@@ -34,7 +36,7 @@ def test_values(folder: Path) -> None:
 
     assert load.has_name()
     assert not load.has_p()  # the power of a load is in the SSH file
-    assert load.p is None
+    assert load.p is None  # an absent value
     # --8<-- [end:values]
 
 
@@ -74,3 +76,12 @@ def test_follow(ds: cgmes3.Dataset) -> None:
     levels = ds.substations().follow("VoltageLevels")
     assert len(levels) == 6
     # --8<-- [end:follow]
+
+
+def test_unresolved(folder: Path) -> None:
+    # --8<-- [start:unresolved]
+    belgium = cgmes3.read(folder / "MicroGrid-BE-MAS")  # without the boundary
+
+    missing = belgium.unresolved[0]
+    assert not missing.is_resolved
+    # --8<-- [end:unresolved]

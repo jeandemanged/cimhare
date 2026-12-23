@@ -22,7 +22,7 @@ def test_changed(ds: cgmes3.Dataset, out: Path) -> None:
     # --8<-- [start:headers]
     ds.conform_loads()[0].set_p(5)
 
-    report = ds.write(out, profiles=["SSH"])
+    report = ds.write(out, profiles=[cgmes3.Profiles.SSH])
 
     file = report.files[0]
     assert file.new_header
@@ -34,10 +34,15 @@ def test_changed(ds: cgmes3.Dataset, out: Path) -> None:
     assert [p.keyword for p in stale.profiles] == ["TP"]
     # --8<-- [end:stale]
 
+    # --8<-- [start:keep]
+    report = ds.write(out / "same", headers="keep")  # or "new", for all files
+    assert not any(file.new_header for file in report.files)
+    # --8<-- [end:keep]
+
 
 def test_missing(ds: cgmes3.Dataset, out: Path) -> None:
     # --8<-- [start:missing]
-    eq = ds.instances[1]
+    eq = ds.instance(cgmes3.Profiles.EQ)
     eq.header.dependent_on = []  # forgets the boundary
 
     report = ds.write(out / "eq", instances=[eq])

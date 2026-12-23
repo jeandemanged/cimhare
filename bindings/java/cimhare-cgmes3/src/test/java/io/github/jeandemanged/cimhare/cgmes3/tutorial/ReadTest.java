@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -60,12 +61,29 @@ class ReadTest extends MicroGrid {
                     .map(file -> file.profiles().stream().map(Profile::keyword).toList()).toList();
             assertEquals(List.of(List.of("DL"), List.of("EQ", "SC"), List.of("GL"), List.of("SSH"), List.of("SV"),
                     List.of("TP"), List.of("DY")), keywords);
+            // --8<-- [end:files]
 
-            Instance eq = ds.instances().get(1), ssh = ds.instances().get(3);
+            // --8<-- [start:by-profile]
+            Instance eq = ds.instance(Profiles.EQ);
+            Instance ssh = ds.instance(Profiles.SSH);
+
             assertEquals("2021-03-25T15:30:00Z", ssh.header().scenarioTime());
             assertEquals(List.of(eq.header().id()), ssh.header().dependentOn());
-            // --8<-- [end:files]
+            // --8<-- [end:by-profile]
         }
+    }
+
+    @Test
+    void several() {
+        // --8<-- [start:several]
+        try (var ds = Cgmes3Dataset.read(folder.resolve("MicroGrid-BE-MAS"), folder.resolve("MicroGrid-NL-MAS"))) {
+            var authorities = ds.instancesOf(Profiles.EQ).stream()
+                    .map(eq -> eq.header().modelingAuthoritySet()).toList();
+            assertEquals(List.of("http://elia.be/CGMES", "http://tennet.nl/CGMES"), authorities);
+
+            assertThrows(IllegalArgumentException.class, () -> ds.instance(Profiles.EQ)); // which one?
+        }
+        // --8<-- [end:several]
     }
 
     @Test
@@ -100,5 +118,20 @@ class ReadTest extends MicroGrid {
             assertEquals(2.2, r.get("BE-Line_1"));
         }
         // --8<-- [end:core]
+    }
+
+    @Test
+    void alias() throws IOException {
+        String good = Files.readString(folder.resolve("MicroGrid-BE-MAS/20210325T1530Z_1D_BE_EQ_001.xml"));
+        String text = good.replace("http://iec.ch/TC57/CIM100#", "http://example.org/CIM#");
+        var other = Input.of("EQ.xml", text.getBytes(StandardCharsets.UTF_8));
+        // --8<-- [start:alias]
+        var aliases = Map.of("http://example.org/CIM#", "http://iec.ch/TC57/CIM100#");
+        var options = ReadOptions.defaults().withNamespaceAliases(aliases);
+
+        try (var ds = Cgmes3Dataset.read(options, List.of(other))) {
+            assertEquals(7, ds.acLineSegments().size());
+        }
+        // --8<-- [end:alias]
     }
 }

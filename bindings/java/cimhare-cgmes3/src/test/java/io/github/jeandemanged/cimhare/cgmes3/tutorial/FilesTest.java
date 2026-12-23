@@ -16,7 +16,7 @@ class FilesTest extends MicroGrid {
     void headers() {
         try (var ds = belgium()) {
             // --8<-- [start:header]
-            Instance eq = ds.instances().get(1);
+            Instance eq = ds.instance(Profiles.EQ);
             Header header = eq.header();
 
             assertEquals("urn:uuid:095c6b30-255d-40d5-85fe-2c9fe6c9846d", header.id());
@@ -34,11 +34,11 @@ class FilesTest extends MicroGrid {
         // --8<-- [start:new]
         var belgium = folder.resolve("MicroGrid-BE-MAS/20210325T1530Z_1D_BE_EQ_001.xml");
         try (var ds = Cgmes3Dataset.read(belgium, folder.resolve("MicroGrid-BD-MAS"))) {
-            Instance eq = ds.instances().get(0);
+            Instance eq = ds.instance(Profiles.EQ);
 
-            Instance ssh = ds.newFile(NewFile.of("SSH")
+            Instance ssh = ds.newFile(NewFile.of(Profiles.SSH)
                     .withName("BE_SSH.xml")
-                    .withDependentOn(eq.header().id())
+                    .withDependentOn(eq.header().id()) // the models that this one needs
                     .withScenarioTime("2021-03-26T15:30:00Z"));
             try (var edit = ds.edit("Loads of the next day")) {
                 for (ConformLoad load : ds.conformLoads()) {
@@ -57,7 +57,7 @@ class FilesTest extends MicroGrid {
     void alone() {
         // --8<-- [start:describe]
         try (var ds = Cgmes3Dataset.read(folder.resolve("MicroGrid-BD-MAS"))) { // without Belgium
-            Instance ssh = ds.newFile(NewFile.of("SSH")
+            Instance ssh = ds.newFile(NewFile.of(Profiles.SSH)
                     .withDependentOn("urn:uuid:095c6b30-255d-40d5-85fe-2c9fe6c9846d"));
             CimObject load = ssh.describe("cb459405-cc14-4215-a45c-416789205904", "ConformLoad");
             load.set("p", 100);
@@ -72,8 +72,8 @@ class FilesTest extends MicroGrid {
         try (var ds = belgium()) {
             // --8<-- [start:set-in]
             ConformLoad load = ds.conformLoads().get(0);
-            Instance today = ds.instances().get(3);
-            Instance tomorrow = ds.newFile(NewFile.of("SSH").withName("tomorrow.xml"));
+            Instance today = ds.instance(Profiles.SSH);
+            Instance tomorrow = ds.newFile(NewFile.of(Profiles.SSH).withName("tomorrow.xml"));
 
             load.set("p", 99, tomorrow);
 

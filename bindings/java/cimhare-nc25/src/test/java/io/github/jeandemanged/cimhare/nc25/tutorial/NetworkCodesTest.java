@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.jeandemanged.cimhare.nc25.tutorial;
 
+// --8<-- [start:core]
 import io.github.jeandemanged.cimhare.*;
 import io.github.jeandemanged.cimhare.Dataset; // not the class Dataset of the Network Codes
+// --8<-- [end:core]
 // --8<-- [start:imports]
 import io.github.jeandemanged.cimhare.nc25.*;
 // --8<-- [end:imports]
@@ -18,7 +20,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** Tutorial, chapter 12: docs/pages/tutorial/network-codes.md. */
+/** Tutorial, chapter 13: docs/pages/tutorial/network-codes.md. */
 class NetworkCodesTest {
     static final Path ENTSOE = Path.of(System.getProperty("entsoe"));
     static final Path belgovia = ENTSOE.resolve("models/relicapgrid/Instance/Belgovia");

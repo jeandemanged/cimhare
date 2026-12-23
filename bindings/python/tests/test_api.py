@@ -904,3 +904,24 @@ def test_differences(ds, profiles):
     read = cimhare.read(A, second, profiles=profiles, on_conflict="ignore")
     assert read["_1"].r == 3.5
     assert [w.kind for w in read.warnings][-1] == "DifferenceConflict"
+
+
+def test_instances_by_profile(ds: cimhare.Dataset) -> None:
+    keyword = ds.instances[0].profiles[0].keyword
+    assert keyword is not None
+    have = [i for i in ds.instances if any(p.keyword == keyword for p in i.profiles)]
+    assert ds.instances_of(keyword) == have
+    uri = ds.instances[0].profiles[0].uris[0]
+    assert ds.instances_of(uri) == have
+    if len(have) == 1:
+        assert ds.instance(keyword) == have[0]
+    first = ds.new_file(keyword, name="more-1.xml")
+    second = ds.new_file(keyword, name="more-2.xml")
+    assert ds.instances_of(keyword) == [*have, first, second]
+    with pytest.raises(ValueError, match="more-1.xml, more-2.xml"):
+        ds.instance(keyword)
+    with pytest.raises(KeyError, match="has no 'nope'|has no \"nope\""):
+        ds.instance("nope")
+    empty = next(p.keyword for p in ds.profiles.profiles if p.keyword and not ds.instances_of(p.keyword))
+    with pytest.raises(KeyError, match="no file has the profile"):
+        ds.instance(empty)

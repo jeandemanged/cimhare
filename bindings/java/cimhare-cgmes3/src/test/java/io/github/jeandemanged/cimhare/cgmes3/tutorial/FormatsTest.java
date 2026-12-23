@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Tutorial, chapter 9: docs/pages/tutorial/formats.md. */
+/** Tutorial, chapter 10: docs/pages/tutorial/formats.md. */
 class FormatsTest extends MicroGrid {
     @Test
     void trig() {

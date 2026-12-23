@@ -1,4 +1,4 @@
-# 10. Profiles
+# 11. Profiles
 
 cimhare has no CIM class built in. All it knows comes from the profiles, and you can ask them too.
 
@@ -16,8 +16,7 @@ cimhare has no CIM class built in. All it knows comes from the profiles, and you
     --8<-- "ProfilesTest.java:class"
     ```
 
-`properties` lists the attributes and links of a class with the inherited ones, `own_properties` in Python and
-`ownProperties` in Java only those it declares itself.
+A class has attributes and links, its own and inherited ones:
 
 === "Python"
 

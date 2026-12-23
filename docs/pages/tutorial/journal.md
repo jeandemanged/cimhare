@@ -17,8 +17,19 @@ their messages and changes:
     --8<-- "JournalTest.java:checkpoint"
     ```
 
-Files that you add later are only recorded if you ask for it, with `record=True` in Python and `withRecord` in Java. Undo
-then removes them.
+Files that you add later are only recorded if you ask for it, and hold a checkpoint. Undo then removes them:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_journal.py:record"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "JournalTest.java:record"
+    ```
 
 You can hold several checkpoints. The oldest one decides how far back the history goes.
 
