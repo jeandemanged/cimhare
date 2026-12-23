@@ -167,7 +167,24 @@ public class Dataset implements AutoCloseable {
         for (int i = 0; i < n; i++) out.add(instance(i));
         return List.copyOf(out);
     }
-    Instance instance(String name) {
+    /**
+     * The only file with a profile, by keyword ({@code EQ}) or URI.
+     *
+     * @throws java.util.NoSuchElementException if no file has it
+     * @throws IllegalArgumentException if several have it, with their names; use {@link #instancesOf} then
+     */
+    public Instance instance(String profile) {
+        return instance(Native.lookup(Native.instance_of, pointer(), profile));
+    }
+    /** The files with a profile, by keyword ({@code EQ}) or URI, in load order. A file can have several profiles. */
+    public List<Instance> instancesOf(String profile) {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(Native.IDS);
+            Native.invoke(Native.instances_of, pointer(), Native.str(arena, profile), out);
+            return Arrays.stream(Native.ids(out)).mapToObj(this::instance).toList();
+        }
+    }
+    Instance named(String name) {
         for (var i : instances()) if (i.name().equals(name)) return i;
         throw new java.util.NoSuchElementException("no file " + name);
     }

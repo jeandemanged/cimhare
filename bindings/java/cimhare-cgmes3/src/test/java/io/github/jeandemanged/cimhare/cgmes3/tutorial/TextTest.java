@@ -32,6 +32,7 @@ class TextTest extends MicroGrid {
     void constants() {
         try (var ds = belgium()) {
             // --8<-- [start:constants]
+            // no lookup for each object, and numbers are not boxed
             PropertyInfo r = ds.profiles().property("ACLineSegment", "r");
             CimObject line = ds.objects("ACLineSegment").get(1);
 

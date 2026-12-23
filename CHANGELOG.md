@@ -6,6 +6,9 @@ the C ABI and the binary format.
 
 ## Unreleased
 
+- Files by profile: `ds.instance("EQ")` gives the only file with a profile, and `ds.instances_of("EQ")` (Java:
+  `instancesOf`) all of them. In C: `cimhare_instance_of`, `cimhare_instances_of`. The typed packages have the
+  keywords as constants, such as `Profiles.EQ`.
 - Difference models (`dm:DifferenceModel`, and `dcatcim:DifferenceSet` of the Network Codes) can be read. `ds.apply(…)`
   applies them to a dataset as one commit, and `read` and `add` take them among the other files, in any order: they are
   put in the order of what they supersede and depend on. One that does not fit the model is refused with all conflicts

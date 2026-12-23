@@ -81,7 +81,7 @@ class EditTest extends MicroGrid {
         try (var ds = belgium()) {
             // --8<-- [start:create]
             ACLineSegment old = ds.acLineSegment("17086487-56ba-4979-b8de-064025a6b4da");
-            Instance eq = old.instances().get(0); // the EQ file of Belgium
+            Instance eq = ds.instance(Profiles.EQ); // the EQ file of Belgium
 
             ACLineSegment line;
             try (var edit = ds.edit("Add BE-Line_8, parallel to BE-Line_1")) {

@@ -122,6 +122,7 @@ const JAVA_DATASET: &[&str] = &[
     "warnings",
     "instances",
     "instance",
+    "instancesOf",
     "get",
     "objects",
     "object",
@@ -203,7 +204,7 @@ impl Style {
             // `java` and `org` would hide the packages that generated code names in full
             Lang::Java => JAVA_KEYWORDS
                 .iter()
-                .chain(&["java", "javax", "org"])
+                .chain(&["java", "javax", "org", "Profiles"])
                 .copied()
                 .collect(),
         }
@@ -313,6 +314,7 @@ pub(crate) fn reserved(lang: Lang) -> &'static [&'static str] {
             // what the generated module defines
             "IRI",
             "Dataset",
+            "Profiles",
             "read",
             "wrap",
             "check",
@@ -329,6 +331,8 @@ pub(crate) fn reserved(lang: Lang) -> &'static [&'static str] {
 pub(crate) const PYTHON_DATASET: &[&str] = &[
     "profiles",
     "instances",
+    "instance",
+    "instances_of",
     "add",
     "objects",
     "get",

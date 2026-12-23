@@ -471,6 +471,11 @@ class Dataset:
     @property
     def instances(self) -> list[Instance]:
         """The files, in load order."""
+    def instance(self, profile: str) -> Instance:
+        """The only file with a profile, by keyword (`EQ`) or URI. `KeyError` if there is none, `ValueError` with
+        their names if there are several: use `instances_of` then."""
+    def instances_of(self, profile: str) -> list[Instance]:
+        """The files with a profile, by keyword (`EQ`) or URI, in load order. A file can have several profiles."""
 
     def add(
         self,

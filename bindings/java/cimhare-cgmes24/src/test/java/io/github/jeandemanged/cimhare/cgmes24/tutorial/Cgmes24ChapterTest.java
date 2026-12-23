@@ -13,7 +13,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** Tutorial, chapter 11: docs/pages/tutorial/cgmes24.md. */
+/** Tutorial, chapter 12: docs/pages/tutorial/cgmes24.md. */
 class Cgmes24ChapterTest {
     static final Path folder =
             Path.of(System.getProperty("entsoe"), "conformity/2.4.15/casv2/MicroGrid/BaseCase_BC");

@@ -9,7 +9,7 @@ import cimhare_cgmes3 as cgmes3
 
 def test_headers(ds: cgmes3.Dataset) -> None:
     # --8<-- [start:header]
-    eq = ds.instances[1]
+    eq = ds.instance(cgmes3.Profiles.EQ)
     header = eq.header
 
     assert header.id == "urn:uuid:095c6b30-255d-40d5-85fe-2c9fe6c9846d"
@@ -25,12 +25,12 @@ def test_new_file(folder: Path) -> None:
     # --8<-- [start:new]
     belgium = folder / "MicroGrid-BE-MAS/20210325T1530Z_1D_BE_EQ_001.xml"
     ds = cgmes3.read(belgium, folder / "MicroGrid-BD-MAS")
-    eq = ds.instances[0]
+    eq = ds.instance(cgmes3.Profiles.EQ)
 
     ssh = ds.new_file(
-        "SSH",
+        cgmes3.Profiles.SSH,
         name="BE_SSH.xml",
-        depends_on=[eq.header.id],
+        depends_on=[eq.header.id],  # the models that this one needs
         scenario_time="2021-03-26T15:30:00Z",
     )
     with ds.edit("Loads of the next day"):
@@ -46,7 +46,9 @@ def test_alone(folder: Path) -> None:
     # --8<-- [start:describe]
     ds = cgmes3.read(folder / "MicroGrid-BD-MAS")  # without Belgium
 
-    ssh = ds.new_file("SSH", depends_on=["urn:uuid:095c6b30-255d-40d5-85fe-2c9fe6c9846d"])
+    ssh = ds.new_file(
+        cgmes3.Profiles.SSH, depends_on=["urn:uuid:095c6b30-255d-40d5-85fe-2c9fe6c9846d"]
+    )
     load = ssh.describe("cb459405-cc14-4215-a45c-416789205904", "ConformLoad")
     load["p"] = 100
 
@@ -57,8 +59,8 @@ def test_alone(folder: Path) -> None:
 def test_several_files(ds: cgmes3.Dataset) -> None:
     # --8<-- [start:set-in]
     load = ds.conform_loads()[0]
-    today = ds.instances[3]
-    tomorrow = ds.new_file("SSH", name="tomorrow.xml")
+    today = ds.instance(cgmes3.Profiles.SSH)
+    tomorrow = ds.new_file(cgmes3.Profiles.SSH, name="tomorrow.xml")
 
     load.set_in(tomorrow, "p", 99)
 

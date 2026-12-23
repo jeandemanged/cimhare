@@ -1731,6 +1731,20 @@ enum cimhare_status cimhare_instance_describe(const struct cimhare_dataset *data
                                               struct cimhare_instance_info *out);
 
 /**
+ * The only file that has a profile, given by URI or keyword (`EQ`). An error if there is none, or several.
+ */
+enum cimhare_status cimhare_instance_of(const struct cimhare_dataset *dataset,
+                                        struct cimhare_str profile,
+                                        uint32_t *out);
+
+/**
+ * The files that have a profile, given by URI or keyword (`EQ`), in load order.
+ */
+enum cimhare_status cimhare_instances_of(const struct cimhare_dataset *dataset,
+                                         struct cimhare_str profile,
+                                         struct cimhare_ids *out);
+
+/**
  * The files that describe an object, in load order.
  */
 enum cimhare_status cimhare_object_instances(const struct cimhare_dataset *dataset,

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
-"""Tutorial, chapter 10: docs/pages/tutorial/profiles.md."""
+"""Tutorial, chapter 11: docs/pages/tutorial/profiles.md."""
 
 import cimhare
 import cimhare_cgmes3 as cgmes3
@@ -22,6 +22,9 @@ def test_classes() -> None:
     # --8<-- [end:class]
 
     # --8<-- [start:property]
+    assert "name" in [p.name for p in line.properties]
+    assert "name" not in [p.name for p in line.own_properties]  # inherited from IdentifiedObject
+
     profiles = cgmes3.profile_set()
     voltage = profiles.class_info("BaseVoltage").property("nominalVoltage")
 

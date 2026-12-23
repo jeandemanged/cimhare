@@ -14,6 +14,7 @@ def test_text(ds: cgmes3.Dataset) -> None:
 
     assert line["r"] == 2.2
     assert line["ACLineSegment.r"] == 2.2  # the full name, the same value
+    assert line.r == 2.2  # as an attribute, also without a typed package
     assert line["BaseVoltage"]["nominalVoltage"] == 220
     assert len(line["Terminals"]) == 2
     # --8<-- [end:text]
@@ -21,7 +22,7 @@ def test_text(ds: cgmes3.Dataset) -> None:
 
 def test_constants(ds: cgmes3.Dataset) -> None:
     # --8<-- [start:constants]
-    C = ds.profiles.classes
+    C = ds.profiles.classes  # a constant for each name, which editors complete
     line = ds.objects(C.ACLineSegment)[1]
 
     assert line[C.ACLineSegment.r] == 2.2

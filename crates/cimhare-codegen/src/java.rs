@@ -420,6 +420,24 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
     w.push_str("}\n");
     files.push((format!("{dir}/{dataset}.java",), w));
 
+    // the keywords of the profiles
+    let mut w = header.clone();
+    let _ = writeln!(
+        w,
+        "package {pkg};\n\n/** Keywords of the profiles, for example for {{@code ds.instance(Profiles.EQ)}}. */\npublic final class Profiles {{\n    private Profiles() {{}}\n"
+    );
+    for p in &model.profiles {
+        doc(&mut w, "    ", Some(&p.doc), None);
+        let _ = writeln!(
+            w,
+            "    public static final java.lang.String {} = {};",
+            p.name,
+            quote(&p.keyword)
+        );
+    }
+    w.push_str("}\n");
+    files.push((format!("{dir}/Profiles.java"), w));
+
     // the link to the core
     let mut w = header.clone();
     let _ = writeln!(w, "package {pkg};\n");

@@ -86,4 +86,19 @@ class JournalTest extends MicroGrid {
             // --8<-- [end:listener]
         }
     }
+
+    @Test
+    void record() {
+        try (var ds = Cgmes3Dataset.read(folder.resolve("MicroGrid-BE-MAS"))) {
+            // --8<-- [start:record]
+            Checkpoint before = ds.checkpoint("before the boundary");
+            ds.add(ReadOptions.defaults().withRecord(true), folder.resolve("MicroGrid-BD-MAS"));
+            assertEquals(8, ds.instances().size());
+
+            ds.undo();
+            assertEquals(7, ds.instances().size());
+            // --8<-- [end:record]
+            before.close();
+        }
+    }
 }

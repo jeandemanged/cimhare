@@ -1,4 +1,4 @@
-# 13. Generate your own classes
+# 14. Generate your own classes
 
 The typed packages are made by the program `cimhare`. It does the same for any profiles: your extensions, a set of
 CGMES and NC together, or another version.
@@ -29,7 +29,7 @@ The profiles are copied into the package, so it reads models without other files
 
 ## Names
 
-- Names follow the style of the language: `ac_line_segments()` in Python, `acLineSegments()` in Java.
+- Names follow the style of the language.
 - A name that is reserved in the language, or already taken, gets an underscore at its end.
 - Enumeration values keep their case, as `s` and `S` can be different units.
 

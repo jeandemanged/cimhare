@@ -18,12 +18,11 @@ work with any profile, uses names as text. Every dataset has this access, with o
     ```
 
 A property name is its short name (`r`), its full name (`ACLineSegment.r`) or its IRI. Upper and lower case count, as in
-the profiles. In Python, `line.r` works too, also without a typed package.
+the profiles.
 
 ## Look a name up once
 
-Text is checked each time it is used. In Python, `classes` has a constant for each name, which editors complete. In
-Java, a `PropertyInfo` avoids the lookup, and reads numbers without boxing them:
+Text is checked each time it is used. For many objects, look the name up once:
 
 === "Python"
 

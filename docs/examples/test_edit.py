@@ -55,7 +55,7 @@ def test_many(ds: cgmes3.Dataset) -> None:
 def test_create(ds: cgmes3.Dataset) -> None:
     # --8<-- [start:create]
     old = ds.ac_line_segment("17086487-56ba-4979-b8de-064025a6b4da")
-    eq = old.instances[0]  # the EQ file of Belgium
+    eq = ds.instance(cgmes3.Profiles.EQ)  # the EQ file of Belgium
 
     with ds.edit("Add BE-Line_8, parallel to BE-Line_1"):
         line = ds.create_ac_line_segment()

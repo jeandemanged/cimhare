@@ -1,4 +1,4 @@
-# 11. CGMES 2.4.15
+# 12. CGMES 2.4.15
 
 Everything in this tutorial works in the same way with CGMES 2.4.15. Only the package is another one:
 
@@ -49,7 +49,7 @@ versions, so use it instead of the attribute:
 
 ## Other differences
 
-- Profiles have other names: the boundary has the keywords `EQ_BD` and `TP_BD` instead of `EQBD`.
+- Profiles have other keywords: the boundary is `Profiles.EQ_BD` and `Profiles.TP_BD` instead of `Profiles.EQBD`.
 - Some classes and properties do not exist in both versions. A program for both can use
   [names as text](text.md).
 - cimhare does not convert from one version to the other.

@@ -34,8 +34,6 @@ A new file starts empty, with its header. The values you then set go to it, beca
     --8<-- "FilesTest.java:new"
     ```
 
-`depends_on` in Python and `withDependentOn` in Java name the models that this one needs.
-
 ## Make an SSH file without the EQ
 
 The EQ does not have to be loaded. `describe` adds an object to a file without defining it, as SSH does:

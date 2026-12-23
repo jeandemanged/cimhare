@@ -32,7 +32,7 @@ class WriteTest extends MicroGrid {
             // --8<-- [start:headers]
             ds.conformLoads().get(0).setP(5);
 
-            WriteReport report = ds.write(out, WriteOptions.defaults().withProfiles("SSH"));
+            WriteReport report = ds.write(out, WriteOptions.defaults().withProfiles(Profiles.SSH));
 
             WriteReport.Written file = report.files().get(0);
             assertTrue(file.newHeader());
@@ -43,6 +43,12 @@ class WriteTest extends MicroGrid {
             Instance stale = report.stale().get(0);
             assertEquals(List.of("TP"), stale.profiles().stream().map(Profile::keyword).toList());
             // --8<-- [end:stale]
+
+            // --8<-- [start:keep]
+            var keep = WriteOptions.defaults().withHeaders(WriteOptions.Headers.KEEP); // or NEW, for all files
+            report = ds.write(out.resolve("same"), keep);
+            assertTrue(report.files().stream().noneMatch(WriteReport.Written::newHeader));
+            // --8<-- [end:keep]
         }
     }
 
@@ -50,7 +56,7 @@ class WriteTest extends MicroGrid {
     void missing() {
         try (var ds = belgium()) {
             // --8<-- [start:missing]
-            Instance eq = ds.instances().get(1);
+            Instance eq = ds.instance(Profiles.EQ);
             eq.header().setDependentOn(List.of()); // forgets the boundary
             var options = WriteOptions.defaults().withFiles(eq);
 

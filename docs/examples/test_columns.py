@@ -5,8 +5,10 @@
 from pathlib import Path
 
 import cimhare_cgmes3 as cgmes3
+# --8<-- [start:numpy]
 import numpy as np
 import pandas as pd
+# --8<-- [end:numpy]
 import pyarrow as pa
 
 
@@ -21,6 +23,7 @@ def test_columns(ds: cgmes3.Dataset) -> None:
     # --8<-- [end:columns]
 
     # --8<-- [start:pandas]
+    # a table goes into a pandas data frame as it is
     frame = pd.DataFrame(dict(table), index=table.iris)
 
     highest = frame.groupby("BaseVoltage/nominalVoltage")["r"].max()
@@ -40,6 +43,7 @@ def test_pairs(ds: cgmes3.Dataset) -> None:
 
 def test_arrow(ds: cgmes3.Dataset, out: Path) -> None:
     # --8<-- [start:arrow]
+    # one table in memory: needs pyarrow, from pip install "cimhare[arrow]"
     table = ds.ac_line_segments().to_arrow()  # a pyarrow.Table
 
     assert table.num_rows == 7
