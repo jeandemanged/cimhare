@@ -17,8 +17,6 @@ Give the differences to `read` with the other files, in any order:
 
     ```java
     --8<-- "DifferencesTest.java:read"
-        …
-    }
     ```
 
 cimhare reads the complete models first, then applies the differences. Each one comes after those that it supersedes

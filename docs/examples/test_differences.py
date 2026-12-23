@@ -16,37 +16,42 @@ def test_differences(folder: Path) -> None:
         folder / "MicroGrid-NL-MAS-EQ_diff",
         folder / "MicroGrid-BD-MAS",
     )
+
+    assert len(ds.breakers()) == 11  # 0 without the difference
     # --8<-- [end:read]
-    changed = len(ds.objects())
 
     # --8<-- [start:apply]
     ds = cgmes3.read(folder / "MicroGrid-NL-MAS", folder / "MicroGrid-BD-MAS")
     before = ds.checkpoint()
+    eq = ds.instance(cgmes3.Profiles.EQ)
+    assert eq.header.id == "urn:uuid:87da6373-3b6c-47a2-9493-1918a8d9df61"
 
     applied = ds.apply(folder / "MicroGrid-NL-MAS-EQ_diff", message="New Dutch grid")
 
-    for file in applied.instances:
-        print(file.name, "is now", file.header.id if file.header else None)
-    changes = ds.changes(before)
-    print(len(changes.created), "objects created,", len(changes.deleted), "deleted")
+    assert applied.instances == [eq]  # the file that changed, with the id of the difference
+    assert eq.header.id == "urn:uuid:9adc1c2c-deb0-4e3b-ac80-1d131f9cb8b8"
+    created = ds.changes(before).created
+    assert sum(obj.class_name == "Breaker" for obj in created) == 11
 
     ds.undo()  # as any other change
+    assert eq.header.id == "urn:uuid:87da6373-3b6c-47a2-9493-1918a8d9df61"
     # --8<-- [end:apply]
-    assert len(applied.instances) == 1 and len(changes) > 0
     ds.redo()
-    assert len(ds.objects()) == changed
 
     # --8<-- [start:conflict]
-    try:
+    with pytest.raises(cimhare.DifferenceError) as error:
         ds.apply(folder / "MicroGrid-NL-MAS-EQ_diff")  # a second time
-    except cimhare.DifferenceError as error:
-        for conflict in error.conflicts:
-            print(conflict.kind, conflict.object, conflict.name, conflict.value, conflict.found)
-    # --8<-- [end:conflict]
-    with pytest.raises(cimhare.DifferenceError):
-        ds.apply(folder / "MicroGrid-NL-MAS-EQ_diff")
 
-    eq = applied.instances[0].name
+    conflicts = error.value.conflicts
+    assert len(conflicts) == 387
+    assert conflicts[0].kind == "missing"
+    assert conflicts[0].name == "TapChangerTablePoint.x"
+    assert conflicts[0].value == "5.68125"  # what the difference removes
+    assert conflicts[0].found == "5.650056"  # what the model has
+    # --8<-- [end:conflict]
+
     # --8<-- [start:ignore]
-    ds.apply(folder / "MicroGrid-NL-MAS-EQ_diff", to=eq, on_conflict="ignore")
+    applied = ds.apply(folder / "MicroGrid-NL-MAS-EQ_diff", to=eq.name, on_conflict="ignore")
+
+    assert len(applied.conflicts) == 387  # applied in spite of these
     # --8<-- [end:ignore]
