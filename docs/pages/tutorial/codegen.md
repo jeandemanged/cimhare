@@ -1,7 +1,7 @@
 # 14. Generate your own classes
 
-The typed packages are made by the program `cimhare`. It does the same for any profiles: your extensions, a set of
-CGMES and NC together, or another version.
+The typed packages are made by the program `cimhare`. It does the same for other profiles, such as your extensions or
+another version. CGMES and the Network Codes together are not possible yet.
 
 The program is not in the packages. Build it from the [sources](https://github.com/jeandemanged/cimhare), with Rust, by
 `cargo build --release -p cimhare-cli`. It is then `target/release/cimhare`:

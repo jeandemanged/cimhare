@@ -45,4 +45,5 @@ profiles, from the
     --8<-- "NetworkCodesTest.java:grid"
     ```
 
-For typed classes of such a set, [generate your own](codegen.md).
+Typed classes for both together do not exist yet, and cannot be generated: many classes have the same name in both.
+Use [names as text](text.md), with the full IRI for a class that both have.
