@@ -131,7 +131,8 @@ pub fn read(
             options,
         )?,
     };
-    let steps = plan(vec![], &sources, &heads, &differences, set, options)?;
+    let first = InstanceId::from_index(0);
+    let steps = plan(vec![], first, &sources, &heads, &differences, set, options)?;
     let differences = difference::read(&sources, differences, set, options)?;
     let (parts, warnings) = fill_all(&sources, heads, set, options)?;
     let mut loaded = finish(Loader::new(Arc::clone(set)), parts, warnings);
@@ -139,17 +140,21 @@ pub fn read(
     Ok(loaded)
 }
 
-/// Plans the differences read with models, which come after those already `loaded`.
+/// Plans the differences read with models, which come after those already `loaded` and get ids from `first`.
 fn plan(
     mut loaded: Vec<difference::Model>,
+    first: InstanceId,
     sources: &[Source<'_>],
     heads: &[(usize, Head)],
     differences: &[(usize, Head)],
     set: &ProfileSet,
     options: &ReadOptions,
 ) -> Result<Vec<difference::Step>, ReadError> {
-    let new = |(i, h): &(usize, Head)| difference::Model::new(&sources[*i], h, set);
-    loaded.extend(heads.iter().map(new));
+    let new = |(at, (i, h)): (usize, &(usize, Head))| {
+        let id = InstanceId::from_index((first.index() + at) as u32);
+        difference::Model::new(id, &sources[*i], h, set)
+    };
+    loaded.extend(heads.iter().enumerate().map(new));
     difference::plan(loaded, sources, differences, set, options)
 }
 
@@ -195,12 +200,14 @@ fn more(
     sources: &[Source<'_>],
     options: &ReadOptions,
 ) -> Result<Loaded, Box<(Dataset, ReadError)>> {
+    let first = dataset.next_instance();
     let parts = || {
         let (heads, differences) = difference::split(heads(sources, options)?);
         let set = dataset.profile_set();
         let loaded = dataset.instances().map(|i| difference::Model::loaded(&i));
         let steps = plan(
             loaded.collect(),
+            first,
             sources,
             &heads,
             &differences,
@@ -211,7 +218,6 @@ fn more(
         let (parts, warnings) = fill_all(sources, heads, set, options)?;
         Ok((parts, warnings, differences, steps))
     };
-    let first = InstanceId::from_index(dataset.instances().len() as u32);
     let ids = dataset.id_count();
     match parts() {
         Ok((parts, warnings, differences, steps)) => {

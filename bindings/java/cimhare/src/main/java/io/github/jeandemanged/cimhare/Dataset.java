@@ -167,10 +167,11 @@ public class Dataset implements AutoCloseable {
     }
     /** The files, in load order. */
     public List<Instance> instances() {
-        int n = (int) Native.raw(Native.instance_count, pointer());
-        var out = new ArrayList<Instance>(n);
-        for (int i = 0; i < n; i++) out.add(instance(i));
-        return List.copyOf(out);
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(Native.IDS);
+            Native.invoke(Native.instances, pointer(), out);
+            return Arrays.stream(Native.ids(out)).mapToObj(this::instance).toList();
+        }
     }
     /**
      * The only file with a profile, by keyword ({@code EQ}) or URI.
@@ -196,12 +197,10 @@ public class Dataset implements AutoCloseable {
     /** A file by id, also one that an undo removed; null for {@link Native#NONE}. */
     Instance instance(int id) {
         if (id == Native.NONE) return null;
-        if (id < (int) Native.raw(Native.instance_count, pointer())) {
-            try (var arena = Arena.ofConfined()) {
-                var s = arena.allocate(Native.STR);
-                Native.invoke(Native.instance_name, pointer(), id, s);
-                shared.names.put(id, Native.text(s));
-            }
+        try (var arena = Arena.ofConfined()) {
+            var s = arena.allocate(Native.STR);
+            // it fails for a file whose addition was undone: the name is then the one it had
+            if (Native.call(Native.instance_name, pointer(), id, s) == 0) shared.names.put(id, Native.text(s));
         }
         return new Instance(this, id, shared.names.getOrDefault(id, "?"));
     }
@@ -353,6 +352,16 @@ public class Dataset implements AutoCloseable {
     /** Deletes objects; with {@code cascade}, also what needs them. Refused otherwise if anything needs them. */
     public void delete(List<? extends CimObject> objects, boolean cascade) {
         change(e -> e.delete(objects, cascade));
+    }
+    /**
+     * Removes a file from the dataset with all that it says, for example to replace the SSH of one hour by the next. The
+     * file on disk is not touched. In the open edit of this thread, or as a commit of its own.
+     *
+     * <p>Objects that only this file describes are gone. The others keep what the other files say. Links to objects that
+     * are gone stay, and those are {@link #unresolved} until another file describes them.
+     */
+    public void remove(Instance file) {
+        change(e -> e.remove(file));
     }
     /** What deleting would delete, and what refuses, without changing anything. */
     public Deletion deletion(List<? extends CimObject> objects, boolean cascade) {

@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Changes of a dataset that can be undone.
 
-use crate::core::{Cell, RowCells, Stmt, Tab};
-use crate::dataset::{FileState, InstanceData};
+use crate::core::{Cell, RowCells, Stmt, StmtValue, Tab};
+use crate::dataset::{FileState, InstanceData, each_reference};
 use crate::journal::{Op, Values};
 use crate::{Dataset, InstanceId, InstanceInfo, ObjectId, Spelling};
 use cimhare_meta::{ClassId, EndId, PropertyId};
+use hashbrown::HashSet;
 use std::collections::BTreeMap;
 
 /// What is needed to undo one change. Each kind has an opposite, so that undoing gives what redoes.
@@ -54,6 +55,8 @@ pub(crate) enum Undo {
     },
     /// Rows are to be taken out again: the opposite of `Removed`.
     Inserted { table: u32, rows: Vec<u32> },
+    /// The tables of an instance before it was removed, or the empty ones that replace them.
+    Tables(Vec<(u32, Tab)>),
     /// The state of an instance before.
     State { instance: u32, old: FileState },
     /// The model id and header of an instance before.
@@ -375,11 +378,7 @@ impl Dataset {
         if self.journal.collecting() {
             let tab = &self.core.tables[table as usize];
             let instance = InstanceId(tab.instance);
-            let defines = tab.spelling[row as usize] == Spelling::Id
-                || tab.class.is_some_and(|c| {
-                    let mut p = self.instance(instance).profiles();
-                    p.any(|p| p.defines(c))
-                });
+            let defines = self.defines((table, row));
             let object = tab.objects[row as usize];
             log.ops.push(Op::Delete {
                 object,
@@ -462,6 +461,10 @@ impl Dataset {
                 Undo::Undeclared { table, row, old } => {
                     let old = self.replace_undeclared(table, row, old);
                     Undo::Undeclared { table, row, old }
+                }
+                Undo::Tables(mut tables) => {
+                    self.swap_tables(&mut tables);
+                    Undo::Tables(tables)
                 }
                 Undo::State { instance, old } => {
                     let state = &mut self.instances[instance as usize].state;
@@ -578,6 +581,7 @@ impl Dataset {
         let state = FileState {
             changed: true,
             published: false,
+            removed: false,
         };
         self.instances.push(InstanceData {
             info,
@@ -590,6 +594,99 @@ impl Dataset {
             log.ops.push(Op::AddInstance { instance });
         }
         instance
+    }
+    /// Removes an instance with all it says. It keeps its number, name and header, so that what refers to
+    /// it stays right.
+    pub(crate) fn remove_instance(&mut self, log: &mut Log, instance: InstanceId) {
+        self.remove_dead(log);
+        let own = |t: &Tab| t.instance == instance.0 && t.rows > 0;
+        let tables: Vec<u32> = (0..)
+            .zip(&self.core.tables)
+            .filter(|(_, t)| own(t))
+            .map(|(at, _)| at)
+            .collect();
+        if self.journal.collecting() {
+            self.note_removal(log, instance, &tables);
+        }
+        for t in &tables {
+            self.forgotten
+                .extend(&self.core.tables[*t as usize].objects);
+        }
+        each_reference(&self.core.tables, |t, _, _, to| {
+            if t.instance == instance.0 {
+                self.forgotten.insert(to);
+            }
+        });
+        let empty = |t: u32| {
+            let old = &self.core.tables[t as usize];
+            let mut new = Tab::new(old.class, old.class_iri);
+            new.instance = instance.0;
+            (t, new)
+        };
+        let mut tables: Vec<_> = tables.into_iter().map(empty).collect();
+        self.swap_tables(&mut tables);
+        log.undo.push(Undo::Tables(tables));
+        let state = self.instances[instance.index()].state;
+        let removed = true;
+        self.set_state(log, instance.0, FileState { removed, ..state });
+        if self.journal.collecting() {
+            log.ops.push(Op::RemoveInstance { instance });
+        }
+    }
+    /// Exchanges whole tables, which is faster than going through their rows.
+    fn swap_tables(&mut self, tables: &mut [(u32, Tab)]) {
+        for (at, tab) in tables.iter_mut() {
+            std::mem::swap(&mut self.core.tables[*at as usize], tab);
+        }
+        self.index();
+        // undeclared properties are no referrers, so others that name the same object must be looked for
+        let mut before = HashSet::new();
+        tables.iter().for_each(|t| stated(&t.1, &mut before));
+        let mut now = HashSet::new();
+        if !before.is_empty() {
+            self.core.tables.iter().for_each(|t| stated(t, &mut now));
+        } else {
+            let back = tables.iter().map(|t| &self.core.tables[t.0 as usize]);
+            back.for_each(|t| stated(t, &mut now));
+        }
+        self.forgotten.extend(before.difference(&now));
+        self.forgotten.retain(|o| !now.contains(o));
+    }
+    /// Records the removal of the rows of these tables of an instance.
+    fn note_removal(&self, log: &mut Log, instance: InstanceId, tables: &[u32]) {
+        for &table in tables {
+            let tab = &self.core.tables[table as usize];
+            for row in 0..tab.rows {
+                for c in &tab.cols {
+                    let old = c.row(row);
+                    if old.iter().next().is_some() {
+                        let new = RowCells::default();
+                        self.note_write(log, (table, row), c.property, &old, new);
+                    }
+                }
+                let object = tab.objects[row as usize];
+                // the rows are taken in order, so earlier ones of this instance are gone
+                let mut others = self.fragments_of(object).iter();
+                let stays = |f: &(u32, u32)| {
+                    let t = &self.core.tables[f.0 as usize];
+                    t.instance != instance.0 || *f > (table, row)
+                };
+                log.ops.push(Op::Delete {
+                    object,
+                    class: tab.class,
+                    instance,
+                    defines: self.defines((table, row)),
+                    alone: !others.any(stays),
+                });
+            }
+        }
+    }
+    /// Whether a row defines its object.
+    fn defines(&self, (table, row): (u32, u32)) -> bool {
+        let tab = &self.core.tables[table as usize];
+        let mut profiles = self.instance(InstanceId(tab.instance)).profiles();
+        tab.spelling[row as usize] == Spelling::Id
+            || tab.class.is_some_and(|c| profiles.any(|p| p.defines(c)))
     }
     /// Keeps the changes. The log can still undo them.
     pub(crate) fn keep(&mut self, log: &mut Log) {
@@ -611,22 +708,34 @@ impl Log {
     }
     /// Runs `f` on every number of a table.
     pub(crate) fn each_table(&mut self, mut f: impl FnMut(&mut u32)) {
-        let in_undo = self.undo.iter_mut().map(|u| match u {
-            Undo::Instance | Undo::Popped(_) | Undo::State { .. } | Undo::Header { .. } => None,
-            Undo::Cells { table, .. }
-            | Undo::Undeclared { table, .. }
-            | Undo::Added { table }
-            | Undo::Pushed { table, .. }
-            | Undo::Dead { table, .. }
-            | Undo::Killed { table, .. }
-            | Undo::Removed { table, .. }
-            | Undo::Inserted { table, .. } => Some(table),
-        });
-        for t in in_undo
-            .flatten()
-            .chain(self.dead.iter_mut().map(|d| &mut d.0))
-        {
-            f(t);
+        for u in &mut self.undo {
+            match u {
+                Undo::Instance | Undo::Popped(_) | Undo::State { .. } | Undo::Header { .. } => {}
+                Undo::Tables(all) => all.iter_mut().for_each(|t| f(&mut t.0)),
+                Undo::Cells { table, .. }
+                | Undo::Undeclared { table, .. }
+                | Undo::Added { table }
+                | Undo::Pushed { table, .. }
+                | Undo::Dead { table, .. }
+                | Undo::Killed { table, .. }
+                | Undo::Removed { table, .. }
+                | Undo::Inserted { table, .. } => f(table),
+            }
+        }
+        self.dead.iter_mut().for_each(|d| f(&mut d.0));
+    }
+}
+
+/// Adds the objects that undeclared properties of a table refer to.
+fn stated(tab: &Tab, found: &mut HashSet<ObjectId>) {
+    fn add(s: &Stmt, found: &mut HashSet<ObjectId>) {
+        match &s.value {
+            StmtValue::Object(o) => {
+                found.insert(*o);
+            }
+            StmtValue::Nested(all) => all.iter().for_each(|s| add(s, found)),
+            StmtValue::Iri(_) | StmtValue::Text(..) => {}
         }
     }
+    tab.undeclared.iter().for_each(|(_, s)| add(s, found));
 }

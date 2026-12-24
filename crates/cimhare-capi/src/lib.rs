@@ -907,7 +907,7 @@ pub unsafe extern "C" fn cimhare_edit_header(
         Ok(())
     })
 }
-/// Number of instances (files). Their ids are `0` to the number minus 1, in load order.
+/// Number of instances (files). `cimhare_instances` gives their ids.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_instance_count(dataset: *const cimhare_dataset) -> u32 {
     // SAFETY: the caller follows the rules at the top of the header
@@ -1486,6 +1486,20 @@ pub unsafe extern "C" fn cimhare_edit_delete(
         let (e, objects) = unsafe { (get(edit)?, slice(objects, count)?) };
         let objects = e.with(|ds| object_ids(ds, objects))?;
         e.push(vec![Change::Delete { objects, cascade }])
+    })
+}
+/// Removes a file from the dataset with all that it says; the file on disk is not touched. Objects that
+/// only it describes are gone, and references to them from other files stay, unresolved.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_edit_remove(
+    edit: *mut cimhare_edit,
+    instance: u32,
+) -> cimhare_status {
+    call(|_| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let e = unsafe { get(edit)? };
+        let instance = e.with(|ds| instance_id(ds, instance))?;
+        e.push(vec![Change::Remove { instance }])
     })
 }
 /// Applies all changes, or none if it fails, and frees the edit in both cases.

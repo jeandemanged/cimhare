@@ -384,6 +384,9 @@ pub fn set_header_field(
 ) -> Result<(), EditError> {
     let ds = t.dataset();
     let inst = ds.instance(instance);
+    if ds.is_removed(instance) {
+        return Err(EditError::Removed(inst.info().name.clone()));
+    }
     let Some(model) = inst.info().model.clone() else {
         return Err(EditError::Header(format!(
             "{} has no header",

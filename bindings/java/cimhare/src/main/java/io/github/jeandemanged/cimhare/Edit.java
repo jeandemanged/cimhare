@@ -212,6 +212,11 @@ public final class Edit implements AutoCloseable {
         }
         return this;
     }
+    /** Removes a file with all that it says: see {@link Dataset#remove}. */
+    public Edit remove(Instance file) {
+        Native.invoke(Native.edit_remove, pointer(), id(Objects.requireNonNull(file, "file")));
+        return this;
+    }
     /** Fields of a file header. */
     public enum HeaderField {
         /** {@code Model.description}. */

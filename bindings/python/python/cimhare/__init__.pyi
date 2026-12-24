@@ -576,6 +576,18 @@ class Dataset:
         `dry_run=True` changes nothing and says what would happen. In a block, objects that need each
         other can be deleted in any order; the result then describes the dataset before the block.
         """
+    def remove(self, instance: Instance) -> None:
+        """Removes a file from the dataset with all that it says, for example to replace the SSH of one
+        hour by the next. The file on disk is not touched.
+
+            ds.remove(ds.instance("SSH"))
+            ds.add("next_hour_SSH.xml")
+
+        Objects that only this file describes are gone. The others keep what the other files say. Links
+        to objects that are gone stay, and those are in `unresolved` until another file describes them.
+
+        It is a change like any other: one commit, or part of the `edit` block.
+        """
     def new_file(
         self,
         profiles: str | Sequence[str],
@@ -757,6 +769,10 @@ class Instance:
     @property
     def name(self) -> str:
         """Path of the file, for a file in a zip `grid.zip/EQ.xml`."""
+    @property
+    def is_removed(self) -> bool:
+        """Whether the file is no longer in the dataset, after `Dataset.remove`. It keeps its name and
+        header, but changing or writing it is an error."""
     @property
     def profiles(self) -> list[Profile]:
         """The profiles of the file, from its header, or chosen by its content."""

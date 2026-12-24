@@ -315,7 +315,8 @@ pub(crate) fn object_ids(ds: &Dataset, objects: &[u32]) -> Result<Vec<ObjectId>,
     objects.iter().map(|o| object_id(ds, *o)).collect()
 }
 pub(crate) fn instance_id(ds: &Dataset, instance: u32) -> Result<InstanceId, Failure> {
-    match (instance as usize) < ds.instances().len() {
+    // also one that was removed: it still has a name and a header
+    match (instance as usize) < ds.next_instance().index() {
         true => Ok(InstanceId::from_index(instance)),
         false => Err(argument("there is no instance with this id")),
     }

@@ -444,6 +444,127 @@ fn a_new_instance_describes_what_no_loaded_one_defines() {
 }
 
 #[test]
+fn remove_an_instance() {
+    let n = Names::new();
+    let mut ds = n.plant();
+    let [eq, ssh, sv] = [0, 1, 2].map(InstanceId::from_index);
+    let names = |ds: &Dataset| -> Vec<String> {
+        let all = ds.instances().map(|i| i.info().name.clone());
+        all.collect()
+    };
+    let before = dump(&ds);
+    let (m, p1) = (id(&ds, "_m"), id(&ds, "_p1"));
+    let p = n.attr("Machine.p");
+
+    // dropped: nothing happened
+    let mut t = ds.edit();
+    t.remove_instance(eq).unwrap();
+    assert!(t.dataset().is_removed(eq));
+    drop(t);
+    assert_eq!(dump(&ds), before);
+
+    let start = ds.checkpoint(None);
+    let mut t = ds.edit();
+    t.remove_instance(ssh).unwrap();
+    // it can no longer be used
+    let removed = |r: Result<(), EditError>| matches!(r, Err(EditError::Removed(x)) if x == "SSH");
+    assert!(removed(t.remove_instance(ssh)));
+    assert!(removed(t.set_in(ssh, m, p, Value::Float(1.0))));
+    let machine = n.class("Machine");
+    assert!(removed(t.describe_in(ssh, "_m", machine).map(|_| ())));
+    assert!(removed(t.create_in(ssh, machine, None).map(|_| ())));
+    assert!(removed(t.link_in(ssh, m, n.end("Machine.Pins"), p1)));
+    // and no instance takes the value now
+    assert!(t.set(m, p, Value::Float(1.0)).is_err());
+    t.commit().unwrap();
+    assert_eq!(names(&ds), ["EQ", "SV"]);
+    assert_eq!(ds.next_instance().index(), 3);
+    assert!(ds.object_by_id(m).get(p).is_none());
+    assert_eq!(ds.instance(ssh).info().name, "SSH");
+    assert_eq!(ds.instance(ssh).fragments().count(), 0);
+    let ops = ds.journal().commits().last().unwrap().ops.to_vec();
+    let sets =
+        |o: &Op| matches!(o, Op::Set { object, attribute, .. } if (*object, *attribute) == (m, p));
+    assert!(ops.iter().any(sets));
+    let gone = |o: &Op| matches!(o, Op::Delete { alone, defines, .. } if !alone && !defines);
+    assert!(ops.iter().any(gone));
+    assert!(matches!(ops.last(), Some(Op::RemoveInstance { instance }) if instance == &ssh));
+    let without_ssh = dump(&ds);
+
+    // what others say stays, also a mandatory link to what is gone
+    let mut t = ds.edit();
+    t.remove_instance(eq).unwrap();
+    t.commit().unwrap();
+    assert_eq!(names(&ds), ["SV"]);
+    assert_eq!(iris(ds.unresolved()), ["_p1"]);
+    assert_eq!(iris(ds.objects()), ["_f"]);
+    let last = dump(&ds);
+
+    assert!(ds.undo().unwrap().is_some());
+    assert_eq!(dump(&ds), without_ssh);
+    assert!(ds.undo().unwrap().is_some());
+    assert_eq!(dump(&ds), before);
+    assert_eq!(names(&ds), ["EQ", "SSH", "SV"]);
+    ds.redo().unwrap();
+    ds.redo().unwrap();
+    assert_eq!(dump(&ds), last);
+    ds.undo().unwrap();
+    ds.undo().unwrap();
+
+    // in one transaction with other changes
+    let mut t = ds.edit();
+    t.set(m, p, Value::Float(9.0)).unwrap();
+    let p2 = id(t.dataset(), "_p2");
+    // a mandatory link, but the pin goes too
+    t.unlink(p2, n.end("Pin.Machine"), m).unwrap();
+    t.remove_instance(eq).unwrap();
+    t.remove_instance(sv).unwrap();
+    t.commit().unwrap();
+    assert_eq!(iris(ds.objects()), ["_m"]);
+    assert_eq!(iris(ds.unresolved()), Vec::<String>::new());
+    ds.undo().unwrap();
+    assert_eq!(dump(&ds), before);
+
+    // a new instance does not take the number, and adding then removing gives nothing
+    let mut t = ds.edit();
+    t.remove_instance(sv).unwrap();
+    t.commit().unwrap();
+    let mut t = ds.edit();
+    let info = InstanceInfo {
+        name: "new".into(),
+        profiles: n.0.profiles_by_keyword("SSH").map(|p| p.id()).collect(),
+        ..InstanceInfo::default()
+    };
+    let new = t.add_instance(info, &[]).unwrap();
+    assert_eq!(new.index(), 3);
+    t.set_in(new, m, p, Value::Float(3.0)).unwrap();
+    t.set_header(new, Some("urn:uuid:new"), &[]);
+    t.commit().unwrap();
+    let mut t = ds.edit();
+    t.remove_instance(new).unwrap();
+    t.commit().unwrap();
+    let net = ds.changes_since(start).unwrap();
+    let about = |o: &Op| matches!(o, Op::AddInstance { .. } | Op::Header { .. });
+    assert!(!net.iter().any(about));
+    let of = |o: &&Op| matches!(o, Op::RemoveInstance { .. });
+    assert_eq!(net.iter().filter(of).count(), 1);
+    assert!(matches!(net.last(), Some(Op::RemoveInstance { instance }) if instance == &sv));
+    while ds.undo().unwrap().is_some() {}
+    assert_eq!(dump(&ds), before);
+
+    // files read later get the next numbers
+    let mut t = ds.edit();
+    t.remove_instance(ssh).unwrap();
+    t.commit().unwrap();
+    let mut l = Loader::extend(ds);
+    l.add(n.builder("SSH"));
+    let ds = l.finish().0;
+    let ids: Vec<_> = ds.instances().map(|i| i.id().index()).collect();
+    assert_eq!(ids, [0, 2, 3]);
+    rebuilt(ds);
+}
+
+#[test]
 fn journal() {
     let n = Names::new();
     let mut ds = n.plant();

@@ -4,6 +4,7 @@ package io.github.jeandemanged.cimhare;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
@@ -29,6 +30,17 @@ public final class Instance {
     /** Path of the file; for a file in a zip, {@code grid.zip/EQ.xml}. */
     public String name() {
         return name;
+    }
+    /**
+     * Whether the file is no longer in the dataset, after {@link Dataset#remove}. It keeps its name and header, but
+     * changing or writing it is an error.
+     */
+    public boolean isRemoved() {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(ValueLayout.JAVA_BOOLEAN);
+            Native.invoke(Native.instance_is_removed, dataset.pointer(), id, out);
+            return out.get(ValueLayout.JAVA_BOOLEAN, 0);
+        }
     }
     <R> R describe(Function<MemorySegment, R> read) {
         try (var arena = Arena.ofConfined()) {

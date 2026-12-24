@@ -75,12 +75,15 @@ pub(crate) struct InstanceData {
 pub(crate) struct FileState {
     pub changed: bool,
     pub published: bool,
+    /// Whether it was removed from the dataset. Its number is not used again.
+    pub removed: bool,
 }
 impl FileState {
     /// As read from a file.
     pub const READ: FileState = FileState {
         changed: false,
         published: true,
+        removed: false,
     };
 }
 
@@ -88,7 +91,7 @@ impl fmt::Debug for Dataset {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Dataset")
             .field("profile_set", &self.profiles.name())
-            .field("instances", &self.instances.len())
+            .field("instances", &self.instances().len())
             .field("objects", &self.object_count())
             .finish_non_exhaustive()
     }
@@ -145,6 +148,14 @@ impl Dataset {
         };
         ds.core.ids.shrink();
         ds.core.strings.shrink();
+        if !ds.journal.has_logs() {
+            // nothing can bring back what removed instances had
+            let kept = |t: &Tab| {
+                let of = ds.instances.get(t.instance as usize);
+                t.rows > 0 || of.is_some_and(|i| !i.state.removed)
+            };
+            ds.core.tables.retain(kept);
+        }
         let strings = &ds.core.strings;
         let key = |t: &Tab| (t.instance, t.class.is_none(), t.class, t.class_iri);
         let mut tables: Vec<_> = (0..).zip(std::mem::take(&mut ds.core.tables)).collect();
@@ -381,14 +392,24 @@ impl Dataset {
 
     // --- instances
 
-    /// Instances in load order.
+    /// Instances in load order, without those removed.
     pub fn instances(&self) -> impl ExactSizeIterator<Item = Instance<'_>> {
-        (0..self.instances.len()).map(|i| Instance {
-            ds: self,
-            id: InstanceId(i as u32),
-        })
+        let all = (0..self.instances.len() as u32).map(InstanceId);
+        let ids: Vec<_> = all.filter(|i| !self.is_removed(*i)).collect();
+        ids.into_iter().map(|id| Instance { ds: self, id })
     }
-    /// The instance with this id.
+    /// The id that the next instance will have. Ids are not used again after
+    /// [`Transaction::remove_instance`], so this can be more than the number of instances.
+    pub fn next_instance(&self) -> InstanceId {
+        InstanceId(self.instances.len() as u32)
+    }
+    /// Whether the instance is no longer in the dataset: it was removed, or its addition was undone.
+    pub fn is_removed(&self, id: InstanceId) -> bool {
+        let data = self.instances.get(id.index());
+        data.is_none_or(|i| i.state.removed)
+    }
+    /// The instance with this id. One that was [removed](Transaction::remove_instance) still has its name
+    /// and header, but describes nothing.
     ///
     /// # Panics
     /// If the id comes from another dataset and is out of range.
