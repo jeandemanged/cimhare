@@ -60,3 +60,5 @@ This is a beta: the API can still change between 0.x versions.
 - [Changelog](https://github.com/jeandemanged/cimhare/blob/main/CHANGELOG.md)
 
 Copyright 2026 Damien Jeandemange. Apache License 2.0.
+
+cimhare is not made or endorsed by ENTSO-E.

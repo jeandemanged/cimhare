@@ -48,4 +48,6 @@ This is a beta: the API can still change between 0.x versions.
 - [Changelog](https://github.com/jeandemanged/cimhare/blob/main/CHANGELOG.md)
 
 Copyright 2026 Damien Jeandemange. Apache License 2.0. The profiles are © ENTSO-E, also under the Apache License 2.0
-(see NOTICE-ENTSOE). This is not a product of ENTSO-E.
+(see NOTICE-ENTSOE).
+
+cimhare is not made or endorsed by ENTSO-E.

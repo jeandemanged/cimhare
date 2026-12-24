@@ -209,5 +209,8 @@ In rough order; nothing here is promised for a date.
 
 ## Licence
 
-Copyright 2026 Damien Jeandemange. Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). `cimhare-entsoe` also contains the ENTSO-E profiles, under the Apache License 2.0,
-© ENTSO-E. The ENTSO-E test data that the tests use is fetched, not part of this repository.
+Copyright 2026 Damien Jeandemange. Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
+`cimhare-entsoe` also contains the ENTSO-E profiles, under the Apache License 2.0, © ENTSO-E. The ENTSO-E test data
+that the tests use is fetched, not part of this repository.
+
+cimhare is not made or endorsed by ENTSO-E.
