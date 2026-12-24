@@ -582,6 +582,76 @@ impl Dataset {
         headers: &str,
         check: &str,
     ) -> PyResult<WriteReport> {
+        let options = io::WriteOptions {
+            format: match format {
+                "cimxml" => io::Format::CimXml,
+                "turtle" => io::Format::Turtle,
+                "trig" => io::Format::TriG,
+                "binary" => io::Format::Binary,
+                _ => {
+                    return Err(PyValueError::new_err(
+                        "format is cimxml, turtle, trig or binary",
+                    ));
+                }
+            },
+            headers: match headers {
+                "auto" => io::Headers::Auto,
+                "new" => io::Headers::New,
+                "keep" => io::Headers::Keep,
+                _ => return Err(PyValueError::new_err("headers is auto, new or keep")),
+            },
+            ..self.options(canonical, instances, profiles, check)?
+        };
+        let done = py.detach(|| self.data.model.write(&path, &options));
+        self.report(py, done)
+    }
+    /// Writes a CIM/XML difference model for each file that changed since a checkpoint, or that is not the
+    /// same as in another dataset.
+    #[pyo3(signature = (path, *, since=None, base=None, canonical=false, instances=None, profiles=None, check="warn"))]
+    #[allow(clippy::too_many_arguments)]
+    fn write_differences(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        since: Option<&Bound<'_, Checkpoint>>,
+        base: Option<&Bound<'_, Dataset>>,
+        canonical: bool,
+        instances: Option<Vec<Py<Instance>>>,
+        profiles: Option<Vec<String>>,
+        check: &str,
+    ) -> PyResult<WriteReport> {
+        let options = self.options(canonical, instances, profiles, check)?;
+        let model = &self.data.model;
+        let done = match (since, base) {
+            (Some(c), None) => {
+                let cp = c.get().id_in(&self.data)?;
+                py.detach(|| model.write_differences_since(cp, &path, &options))
+            }
+            (None, Some(b)) => {
+                let old = &b.get().data.model;
+                py.detach(|| model.write_differences_from(old, &path, &options))
+            }
+            _ => return Err(PyTypeError::new_err("give either since or base")),
+        };
+        self.report(py, done)
+    }
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let (objects, files) = self
+            .data
+            .with(py, |ds, _| (ds.objects().count(), ds.instances().len()))?;
+        Ok(format!("<Dataset: {objects} objects from {files} files>"))
+    }
+}
+
+impl Dataset {
+    /// The options that all writers have.
+    fn options(
+        &self,
+        canonical: bool,
+        instances: Option<Vec<Py<Instance>>>,
+        profiles: Option<Vec<String>>,
+        check: &str,
+    ) -> PyResult<io::WriteOptions> {
         let ids = instances.map(|all| {
             let ids = all.iter().map(|i| i.get().id_in(&self.data));
             ids.collect::<PyResult<Vec<_>>>()
@@ -602,38 +672,28 @@ impl Dataset {
                 .collect::<PyResult<Vec<_>>>()
                 .map(|v| v.concat())
         });
-        let options = io::WriteOptions {
-            format: match format {
-                "cimxml" => io::Format::CimXml,
-                "turtle" => io::Format::Turtle,
-                "trig" => io::Format::TriG,
-                "binary" => io::Format::Binary,
-                _ => {
-                    return Err(PyValueError::new_err(
-                        "format is cimxml, turtle, trig or binary",
-                    ));
-                }
-            },
+        Ok(io::WriteOptions {
             style: match canonical {
                 true => io::Style::Canonical,
                 false => io::Style::Source,
             },
             instances: ids.transpose()?,
             profiles: profiles.transpose()?,
-            headers: match headers {
-                "auto" => io::Headers::Auto,
-                "new" => io::Headers::New,
-                "keep" => io::Headers::Keep,
-                _ => return Err(PyValueError::new_err("headers is auto, new or keep")),
-            },
             check: match check {
                 "warn" => io::Check::Warn,
                 "error" => io::Check::Fail,
                 "off" => io::Check::Off,
                 _ => return Err(PyValueError::new_err("check is warn, error or off")),
             },
-        };
-        match py.detach(|| self.data.model.write(&path, &options)) {
+            ..io::WriteOptions::default()
+        })
+    }
+    fn report(
+        &self,
+        py: Python<'_>,
+        done: Result<io::WriteReport, cimhare::binding::ModelError>,
+    ) -> PyResult<WriteReport> {
+        match done {
             Ok(r) => WriteReport::new(py, &self.data, r),
             Err(cimhare::binding::ModelError::Write(io::WriteError::Missing(m))) => {
                 let missing = missing(py, &self.data, &m)?;
@@ -646,12 +706,6 @@ impl Dataset {
             }
             Err(e) => Err(errors::model(e)),
         }
-    }
-    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
-        let (objects, files) = self
-            .data
-            .with(py, |ds, _| (ds.objects().count(), ds.instances().len()))?;
-        Ok(format!("<Dataset: {objects} objects from {files} files>"))
     }
 }
 

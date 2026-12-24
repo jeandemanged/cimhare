@@ -3,6 +3,7 @@
 package io.github.jeandemanged.cimhare;
 
 import java.lang.foreign.Arena;
+import java.lang.ref.Reference;
 import java.util.List;
 
 /** Description of an enumeration. Made by its {@link ProfileSet}, once. */
@@ -22,6 +23,8 @@ public final class EnumInfo {
             name = Native.textAt(out, 16);
             documentation = Native.textAt(out, 32);
             literals = Native.idsAt(out, 48);
+        } finally {
+            Reference.reachabilityFence(set); // the texts are in its memory
         }
     }
 

@@ -5,8 +5,8 @@ package io.github.jeandemanged.cimhare;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandles;
-import java.lang.ref.WeakReference;
 import java.lang.invoke.MethodType;
+import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.function.Function;
@@ -40,7 +40,7 @@ public class Dataset implements AutoCloseable {
         final Map<Long, WeakReference<Checkpoint>> checkpoints = new ConcurrentHashMap<>();
 
         Shared(MemorySegment pointer, List<ProfileSet> from) {
-            this.handle = Handle.of(this, pointer, Native.dataset_free);
+            this.handle = new Handle(pointer, Native.dataset_free);
             try (var arena = Arena.ofConfined()) {
                 var out = arena.allocate(ADDRESS);
                 Native.invoke(Native.dataset_profiles, pointer, out);
@@ -438,10 +438,16 @@ public class Dataset implements AutoCloseable {
      * one file in the binary format of cimhare, for caching; read it back with {@link #read}.
      */
     public WriteReport write(Path path, WriteOptions options) {
+        return write((arena, report) -> Native.call(Native.write_files, pointer(), Native.str(arena, path.toString()),
+                options.segment(arena, this), report));
+    }
+    private interface Writer {
+        int write(Arena arena, MemorySegment report);
+    }
+    private WriteReport write(Writer writer) {
         try (var arena = Arena.ofConfined()) {
             var report = arena.allocate(Native.WRITE_REPORT);
-            int status = Native.call(Native.write_files, pointer(), Native.str(arena, path.toString()),
-                    options.segment(arena, this), report);
+            int status = writer.write(arena, report);
             // copy everything before the next call frees it
             record File(int file, String name, String id, String supersedes, boolean isNew) {}
             var rows = Native.structsAt(report, 8, Native.MISSING, m -> m.toArray(JAVA_INT));
@@ -467,6 +473,57 @@ public class Dataset implements AutoCloseable {
      */
     public WriteReport write(Path path) {
         return write(path, WriteOptions.defaults());
+    }
+
+    /**
+     * Writes a CIM/XML difference model for each file that changed since the checkpoint: {@code dm:DifferenceModel}, or
+     * {@code dcatcim:DifferenceSet} for the Network Codes. {@code EQ.xml} gives {@code EQ_diff.xml}, in a directory, or
+     * in a zip if the path ends in {@code .zip}. Files whose data is the same are left out.
+     *
+     * <pre>{@code
+     * var before = ds.checkpoint("before");
+     * line.setR(0.5);
+     * ds.writeDifferences(Path.of("out"), before);
+     * }</pre>
+     *
+     * <p>Each difference supersedes the model that it starts from, which must be as it was read or written: a file that
+     * was already changed at the checkpoint is refused. A changed file gets a new header, as with {@link #write}, and the
+     * difference has the same id, so the next one can start from it. That is a change like any other: after
+     * {@link #undoTo}, it drops the undone changes and the checkpoints among them, also {@code since}.
+     * <p>A file added or removed since is refused, unless {@link WriteOptions#withProfiles} or
+     * {@link WriteOptions#withFiles(Instance...)} leave it out. The format and headers of the options keep their defaults.
+     */
+    public WriteReport writeDifferences(Path path, Checkpoint since, WriteOptions options) {
+        return write((arena, report) -> Native.call(Native.write_differences, pointer(),
+                Native.str(arena, path.toString()), since.pointer(), MemorySegment.NULL,
+                options.segment(arena, this), report));
+    }
+    /** The same with default options. */
+    public WriteReport writeDifferences(Path path, Checkpoint since) {
+        return writeDifferences(path, since, WriteOptions.defaults());
+    }
+    /**
+     * Writes a difference model for each file that is not the same as in {@code base}, another dataset with the same
+     * profiles. Applied to the file of {@code base}, it gives the one of this dataset, with its id.
+     *
+     * <pre>{@code
+     * try (var old = Cgmes3Dataset.read(Path.of("SSH_0830.xml")); var ds = Cgmes3Dataset.read(Path.of("SSH_0930.xml"))) {
+     *     ds.writeDifferences(Path.of("out"), old);
+     * }
+     * }</pre>
+     *
+     * <p>Files are paired by their profiles and modeling authority set; for files chosen with
+     * {@link WriteOptions#withFiles(Instance...)} the profiles are enough if only one file of {@code base} has them.
+     * Objects are the same if their identifiers are, numbers if their values are. {@code base} is never changed.
+     */
+    public WriteReport writeDifferences(Path path, Dataset base, WriteOptions options) {
+        return write((arena, report) -> Native.call(Native.write_differences, pointer(),
+                Native.str(arena, path.toString()), MemorySegment.NULL, base.pointer(),
+                options.segment(arena, this), report));
+    }
+    /** The same with default options. */
+    public WriteReport writeDifferences(Path path, Dataset base) {
+        return writeDifferences(path, base, WriteOptions.defaults());
     }
 
     /**

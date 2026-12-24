@@ -3,12 +3,13 @@
 //! Writes CIM/XML.
 
 use crate::fill::{RDF, TYPE};
-use crate::header::{MD, Vocabulary};
+use crate::header::{DCATCIM, DM, MD, Vocabulary};
+use crate::write::OwnedValue;
 use crate::{Style, WriteError};
 use cimhare_meta::{AttrId, ClassId, Datatype, EndId, Primitive, PropertyId};
 use cimhare_store::{
-    Dataset, Entry, Fragment, Instance, InstanceId, ObjectId, Spelling, Statement, StatementValue,
-    Value,
+    Dataset, Difference, Entry, Fragment, Instance, InstanceId, ObjectId, Part, Spelling,
+    Statement, StatementValue, Value,
 };
 use hashbrown::HashMap;
 use std::fmt::Write as _;
@@ -61,42 +62,8 @@ pub(crate) fn write(
     let instance = ds.instance(instance);
     let info = instance.info();
     let canonical = style == Style::Canonical;
-    let prefixes = prefixes(ds, if canonical { &[] } else { &info.prefixes });
-    let rdf = prefixes.iter().find(|p| p.1 == RDF && !p.0.is_empty());
-    let mut x = Xml {
-        ds,
-        instance,
-        canonical,
-        urn: info.urn_references && !canonical,
-        out: String::with_capacity(PIECE * 2),
-        rdf: rdf.map_or_else(String::new, |p| p.0.clone()),
-        free: unused(&prefixes, "ns"),
-        prefixes,
-        aliases: if canonical {
-            vec![]
-        } else {
-            info.aliases
-                .iter()
-                .map(|(a, b)| (b.clone(), a.clone()))
-                .collect()
-        },
-        attributes: HashMap::new(),
-        ends: HashMap::new(),
-        others: HashMap::new(),
-        defines: HashMap::new(),
-    };
-    let mut flush = |text: &mut String, limit: usize| {
-        if text.len() < limit {
-            return Ok(());
-        }
-        let r = out.write_all(text.as_bytes());
-        text.clear();
-        r.map_err(|source| WriteError::Io {
-            path: info.name.clone(),
-            source,
-        })
-    };
-    let bad = |object: String| |Bad(message): Bad| WriteError::NotRepresentable { object, message };
+    let mut x = Xml::new(instance, ds, canonical, None);
+    let mut flush = |text: &mut String, limit: usize| flush(out, &info.name, text, limit);
     let model = || info.model.clone().unwrap_or_else(|| info.name.clone());
     x.root().map_err(bad(model()))?;
     x.header().map_err(bad(model()))?;
@@ -119,6 +86,94 @@ pub(crate) fn write(
     }
     let _ = writeln!(x.out, "</{}:RDF>", x.rdf);
     flush(&mut x.out, 0)
+}
+
+fn bad(object: String) -> impl FnOnce(Bad) -> WriteError {
+    |Bad(message)| WriteError::NotRepresentable { object, message }
+}
+/// Hands on the text if there is enough.
+fn flush(
+    out: &mut dyn Write,
+    name: &str,
+    text: &mut String,
+    limit: usize,
+) -> Result<(), WriteError> {
+    if text.len() < limit {
+        return Ok(());
+    }
+    let r = out.write_all(text.as_bytes());
+    text.clear();
+    r.map_err(|source| WriteError::Io {
+        path: name.to_owned(),
+        source,
+    })
+}
+
+/// A difference model to write.
+pub(crate) struct Document<'d> {
+    /// The instance that it leads to: it gives the prefixes and spellings.
+    pub instance: Instance<'d>,
+    /// Model id.
+    pub id: &'d str,
+    pub header: &'d [(String, OwnedValue)],
+    pub difference: &'d Difference<'d>,
+}
+
+/// Writes a `dm:DifferenceModel`, or a `dcatcim:DifferenceSet` if the header is of DCAT.
+pub(crate) fn write_difference(
+    d: &Document<'_>,
+    out: &mut dyn Write,
+    style: Style,
+) -> Result<(), WriteError> {
+    let info = d.instance.info();
+    let canonical = style == Style::Canonical;
+    let predicates = d.header.iter().map(|s| s.0.as_str());
+    // the Network Codes have their own names: those of the vocabulary, not of the ENTSO-E example
+    let (prefix, namespace, class, plural) = match Vocabulary::of(predicates) {
+        Vocabulary::FullModel => ("dm", DM, "DifferenceModel", "s"),
+        Vocabulary::Dcat => ("dcatcim", DCATCIM, "DifferenceSet", ""),
+    };
+    let new = d.difference.new;
+    let mut x = Xml::new(d.instance, new, canonical, Some((prefix, namespace)));
+    let model = || bad(d.id.to_owned());
+    x.root().map_err(model())?;
+    let name = x.element(&format!("{namespace}{class}")).map_err(model())?;
+    x.open(1, &name);
+    x.rdf_attribute("about", d.id).map_err(model())?;
+    x.out.push_str(">\n");
+    let header = d.header.iter().map(|(p, v)| {
+        Entry::Undeclared(Statement {
+            predicate: p,
+            value: v.get(),
+        })
+    });
+    x.properties(2, header).map_err(model())?;
+    for (word, ds, parts) in [
+        ("reverse", d.difference.old, &d.difference.removed),
+        ("forward", new, &d.difference.added),
+    ] {
+        x.ds = ds;
+        let section = format!("{namespace}{word}Difference{plural}");
+        let section = x.element(&section).map_err(model())?;
+        x.open(2, &section);
+        x.rdf_attribute("parseType", "Statements")
+            .map_err(model())?;
+        x.out.push_str(">\n");
+        let mut all: Vec<_> = parts.iter().map(|p| (p.class, p.object.iri(), p)).collect();
+        if canonical {
+            all.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        }
+        for (_, iri, p) in all {
+            x.part(p, &iri).map_err(bad(iri))?;
+            flush(out, &info.name, &mut x.out, PIECE)?;
+        }
+        x.indent(2);
+        x.close(&section);
+    }
+    x.indent(1);
+    x.close(&name);
+    let _ = writeln!(x.out, "</{}:RDF>", x.rdf);
+    flush(out, &info.name, &mut x.out, 0)
 }
 
 // --- names
@@ -184,6 +239,45 @@ fn prefixes(ds: &Dataset, source: &[(String, String)]) -> Vec<(String, String)> 
 }
 
 impl<'d> Xml<'d> {
+    /// For an instance. `more` is a prefix and namespace that the root needs as well.
+    fn new(
+        instance: Instance<'d>,
+        ds: &'d Dataset,
+        canonical: bool,
+        more: Option<(&str, &str)>,
+    ) -> Self {
+        let info = instance.info();
+        let mut prefixes = prefixes(ds, if canonical { &[] } else { &info.prefixes });
+        if let Some((prefix, ns)) = more
+            && prefixes.iter().all(|p| p.1 != ns)
+        {
+            let prefix = unused(&prefixes, prefix);
+            prefixes.push((prefix, ns.to_owned()));
+        }
+        let rdf = prefixes.iter().find(|p| p.1 == RDF && !p.0.is_empty());
+        Xml {
+            ds,
+            instance,
+            canonical,
+            urn: info.urn_references && !canonical,
+            out: String::with_capacity(PIECE * 2),
+            rdf: rdf.map_or_else(String::new, |p| p.0.clone()),
+            free: unused(&prefixes, "ns"),
+            prefixes,
+            aliases: if canonical {
+                vec![]
+            } else {
+                info.aliases
+                    .iter()
+                    .map(|(a, b)| (b.clone(), a.clone()))
+                    .collect()
+            },
+            attributes: HashMap::new(),
+            ends: HashMap::new(),
+            others: HashMap::new(),
+            defines: HashMap::new(),
+        }
+    }
     /// `None` if the IRI does not end in an XML name.
     fn make_name(&self, iri: &str) -> Option<Name> {
         let mut best: Option<(&str, &str)> = None;
@@ -383,7 +477,11 @@ impl<'d> Xml<'d> {
             _ => {}
         }
         let local = format!("#{iri}");
-        let same = |s: &str| self.ds.object(s).is_some_and(|x| x.id() == o);
+        let same = |s: &str| match self.ds.object(s) {
+            Some(x) => x.id() == o,
+            // gone, as it can be in a difference
+            None => self.ds.object(iri).is_none_or(|x| x.id() != o),
+        };
         // `#http://…` would be read as the same object, but is no valid IRI
         if !iri.contains([':', '#']) && same(&local) {
             local
@@ -477,6 +575,34 @@ impl<'d> Xml<'d> {
         self.identifier(f, iri)?;
         self.children(1, &name, f.entries())
     }
+    /// What a difference takes from an object, or gives to it.
+    fn part(&mut self, p: &Part<'d>, iri: &str) -> Done {
+        const DEPTH: usize = 3;
+        let named = p.class.and_then(|c| self.name(c));
+        let name = match &named {
+            Some(n) => Rc::clone(n),
+            None => self.element(&format!("{RDF}Description"))?,
+        };
+        self.open(DEPTH, &name);
+        let id = match iri.strip_prefix("urn:uuid:") {
+            Some(uuid) => format!("_{uuid}"),
+            None => iri.to_owned(),
+        };
+        if p.class.is_some() && p.defines && !self.urn && is_name(&id) {
+            self.rdf_attribute("ID", &id)?;
+        } else {
+            let about = self.object_iri(p.object.id(), iri, self.urn);
+            self.rdf_attribute("about", &about)?;
+        }
+        let class = p.class.filter(|_| named.is_none()).map(|c| {
+            Entry::Undeclared(Statement {
+                predicate: TYPE,
+                value: StatementValue::Iri(c),
+            })
+        });
+        let entries = class.into_iter().chain(p.entries.iter().cloned());
+        self.children(DEPTH, &name, entries)
+    }
     fn element(&mut self, iri: &str) -> Result<Rc<Name>, Bad> {
         self.name(iri).ok_or_else(|| no_name(iri))
     }
@@ -491,19 +617,7 @@ impl<'d> Xml<'d> {
         let tag = self.out.len();
         self.out.push_str(">\n");
         let start = self.out.len();
-        if self.canonical {
-            let mut all = vec![];
-            for e in entries {
-                let iri = self.entry(depth + 1, e)?;
-                all.push((iri, self.out.split_off(start)));
-            }
-            all.sort_by(|a, b| (&a.0.iri, &a.1).cmp(&(&b.0.iri, &b.1)));
-            all.iter().for_each(|a| self.out.push_str(&a.1));
-        } else {
-            for e in entries {
-                self.entry(depth + 1, e)?;
-            }
-        }
+        self.properties(depth + 1, entries)?;
         if self.out.len() == start {
             self.out.truncate(tag);
             self.out.push_str("/>\n");
@@ -514,6 +628,24 @@ impl<'d> Xml<'d> {
         Ok(())
     }
 
+    /// Writes properties, in canonical style by their IRI.
+    fn properties(&mut self, depth: usize, entries: impl Iterator<Item = Entry<'d>>) -> Done {
+        if !self.canonical {
+            for e in entries {
+                self.entry(depth, e)?;
+            }
+            return Ok(());
+        }
+        let start = self.out.len();
+        let mut all = vec![];
+        for e in entries {
+            let iri = self.entry(depth, e)?;
+            all.push((iri, self.out.split_off(start)));
+        }
+        all.sort_by(|a, b| (&a.0.iri, &a.1).cmp(&(&b.0.iri, &b.1)));
+        all.iter().for_each(|a| self.out.push_str(&a.1));
+        Ok(())
+    }
     fn entry(&mut self, depth: usize, e: Entry<'d>) -> Result<Rc<Name>, Bad> {
         let name = match &e {
             Entry::Attribute { attribute, .. } => {

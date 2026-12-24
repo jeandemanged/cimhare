@@ -1527,6 +1527,24 @@ enum cimhare_status cimhare_write_files(const struct cimhare_dataset *dataset,
                                         struct cimhare_write_report *report);
 
 /**
+ * Writes a CIM/XML difference model for each file that changed: since a checkpoint of `dataset`, or from
+ * the files of the dataset `base`. The other one of the two is NULL. The path is that of a new zip if it
+ * ends in `.zip`, otherwise of a directory. `EQ.xml` gives `EQ_diff.xml`.
+ *
+ * Each difference supersedes the model that it starts from, which must be as read or written. It has the
+ * model id and header of the file, renewed first if the file changed since it was read or written.
+ * Files of `base` are paired by their profiles and modeling authority set. A file without counterpart is
+ * an error, unless `instances` or `profiles` of the options leave it out. `headers` and `format` of the
+ * options must be 0. In the report, `supersedes` is the model that the difference starts from.
+ */
+enum cimhare_status cimhare_write_differences(const struct cimhare_dataset *dataset,
+                                              struct cimhare_str path,
+                                              const struct cimhare_checkpoint *checkpoint,
+                                              const struct cimhare_dataset *base,
+                                              const struct cimhare_write_options *options,
+                                              struct cimhare_write_report *report);
+
+/**
  * Replaces a field of the header of a file; no value removes it. A text field takes at most one. The
  * file then counts as changed, and gets a new header when written.
  */

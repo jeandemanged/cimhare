@@ -18,7 +18,7 @@ public final class Checkpoint implements AutoCloseable {
 
     Checkpoint(Dataset dataset, MemorySegment pointer, String label) {
         this.dataset = dataset;
-        this.handle = Handle.of(this, pointer, Native.checkpoint_free);
+        this.handle = new Handle(pointer, Native.checkpoint_free);
         this.label = label;
         this.number = (long) Native.raw(Native.checkpoint_number, pointer);
     }

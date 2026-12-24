@@ -708,6 +708,44 @@ class Dataset:
         with the same profiles. It is a copy, not a new model: headers stay as they are, the other
         options do not apply, and the report lists no files. The journal is not saved.
         """
+    def write_differences(
+        self,
+        path: Path,
+        *,
+        since: Checkpoint | None = None,
+        base: Dataset | None = None,
+        canonical: bool = False,
+        instances: Sequence[Instance] | None = None,
+        profiles: Sequence[str] | None = None,
+        check: Literal["warn", "error", "off"] = "warn",
+    ) -> WriteReport:
+        """Writes a CIM/XML difference model for each file that changed since a checkpoint, or that is not
+        the same as in another dataset with the same profiles:
+
+            before = ds.checkpoint()
+            line.r = 0.5
+            ds.write_differences("out/", since=before)
+
+            old, new = cgmes3.read("SSH_0830.xml"), cgmes3.read("SSH_0930.xml")
+            new.write_differences("out/", base=old)
+
+        They are of the kind `dm:DifferenceModel`, or `dcatcim:DifferenceSet` for the Network Codes. `EQ.xml`
+        gives `EQ_diff.xml`, in a directory, or in a zip if `path` ends in `.zip`. Files whose data is the
+        same are left out. `apply` and `read` take the files.
+
+        Each difference supersedes the model that it starts from, which must be as it was read or written.
+        It has the id and header of the file, so that applying it gives exactly that model. A file that
+        changed since it was read or written gets a new header first, as with `write`. That is a change
+        like any other: after `undo_to`, it drops the undone changes and the checkpoints among them, also
+        `since`.
+
+        A file added or removed since the checkpoint, or that only one dataset has, raises `WriteError`,
+        unless `instances` or `profiles` leave it out. With `base`, files are paired by their profiles and
+        modeling authority set; for `instances` the profiles are enough if only one file of `base` has them.
+        `base` is never changed.
+
+        `canonical` and `check` are as for `write`; `check` is about the whole files.
+        """
 
 @final
 class WriteReport:

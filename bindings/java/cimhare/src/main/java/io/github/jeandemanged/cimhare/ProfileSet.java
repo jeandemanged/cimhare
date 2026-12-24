@@ -4,6 +4,7 @@ package io.github.jeandemanged.cimhare;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.ref.Reference;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -35,7 +36,7 @@ public final class ProfileSet implements AutoCloseable {
 
     ProfileSet(MemorySegment pointer, ProfileSet same) {
         this.identity = same == null ? new Object() : same.identity;
-        this.handle = Handle.of(this, pointer, Native.profiles_free);
+        this.handle = new Handle(pointer, Native.profiles_free);
         if (same != null) {
             this.diagnostics = same.diagnostics; // the C library only tells the set that was loaded
         } else {
@@ -63,6 +64,8 @@ public final class ProfileSet implements AutoCloseable {
     public String name() {
         try (var arena = Arena.ofConfined()) {
             return Native.textAt(describe(arena), 0);
+        } finally {
+            Reference.reachabilityFence(this); // the text is in its memory
         }
     }
     /** Quirks of the RDFS files that were repaired. */

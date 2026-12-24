@@ -3,6 +3,7 @@
 package io.github.jeandemanged.cimhare;
 
 import java.lang.foreign.Arena;
+import java.lang.ref.Reference;
 import java.util.List;
 
 import static java.lang.foreign.ValueLayout.JAVA_BOOLEAN;
@@ -41,6 +42,8 @@ public final class PropertyInfo {
             unit = Native.textAt(out, 96);
             profiles = Native.idsAt(out, 112);
             stereotypes = Native.textsAt(out, 128);
+        } finally {
+            Reference.reachabilityFence(set); // the texts are in its memory
         }
     }
 

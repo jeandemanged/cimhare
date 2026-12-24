@@ -117,6 +117,7 @@ final class Native {
     static final MethodHandle dataset_profiles = status("cimhare_dataset_profiles", ADDRESS, ADDRESS);
     static final MethodHandle warning_count = fn("cimhare_warning_count", JAVA_LONG, ADDRESS);
     static final MethodHandle warning_get = status("cimhare_warning_get", ADDRESS, JAVA_LONG, ADDRESS);
+    static final MethodHandle write_differences = status("cimhare_write_differences", ADDRESS, STR, ADDRESS, ADDRESS, ADDRESS, ADDRESS);
     static final MethodHandle write_files = status("cimhare_write_files", ADDRESS, STR, ADDRESS, ADDRESS);
     static final MethodHandle write_arrow = status("cimhare_write_arrow", ADDRESS, STR, ADDRESS);
     static final MethodHandle edit_header = status("cimhare_edit_header", ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG);

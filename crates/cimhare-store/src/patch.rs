@@ -4,6 +4,7 @@
 
 use crate::core::{Cell, RowCells, Stmt, StmtValue, Tab};
 use crate::edit::{Place, Transaction};
+use crate::value::same_in_any_order;
 use crate::{InstanceBuilder, InstanceId, ObjectId, Spelling, StatementValue, Value};
 use cimhare_meta::{ClassId, ClassUsage, PropertyId};
 use std::collections::{HashMap, HashSet};
@@ -745,14 +746,14 @@ impl Transaction<'_> {
     }
 }
 
-/// Whether two undeclared statements say the same. Text is interned, so numbers are enough.
+/// Whether two undeclared statements say the same, in any order inside a nested element. Text is interned, so numbers are enough.
 impl PartialEq for Stmt {
     fn eq(&self, other: &Self) -> bool {
         let same = match (&self.value, &other.value) {
             (StmtValue::Object(a), StmtValue::Object(b)) => a == b,
             (StmtValue::Iri(a), StmtValue::Iri(b)) => a == b,
             (StmtValue::Text(a, b, c), StmtValue::Text(x, y, z)) => (a, b, c) == (x, y, z),
-            (StmtValue::Nested(a), StmtValue::Nested(b)) => a == b,
+            (StmtValue::Nested(a), StmtValue::Nested(b)) => same_in_any_order(a, b, |x, y| x == y),
             _ => false,
         };
         self.predicate == other.predicate && same

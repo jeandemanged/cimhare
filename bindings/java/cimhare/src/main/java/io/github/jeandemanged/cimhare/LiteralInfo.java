@@ -3,6 +3,7 @@
 package io.github.jeandemanged.cimhare;
 
 import java.lang.foreign.Arena;
+import java.lang.ref.Reference;
 
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 
@@ -25,6 +26,8 @@ public final class LiteralInfo {
             name = Native.textAt(out, 16);
             documentation = Native.textAt(out, 32);
             enumeration = out.get(JAVA_INT, 48);
+        } finally {
+            Reference.reachabilityFence(set); // the texts are in its memory
         }
     }
 

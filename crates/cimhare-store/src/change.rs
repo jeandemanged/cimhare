@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Changes of a dataset that can be undone.
 
-use crate::core::{Cell, RowCells, Stmt, StmtValue, Tab};
+use crate::core::{Cell, RowCells, Stmt, StmtValue, Tab, of_row};
 use crate::dataset::{FileState, InstanceData, each_reference};
 use crate::journal::{Op, Values};
 use crate::{Dataset, InstanceId, InstanceInfo, ObjectId, Spelling};
@@ -69,6 +69,25 @@ pub(crate) enum Undo {
     },
 }
 
+/// A change that is not among those that callers see, but that a difference model needs.
+#[derive(Debug)]
+pub(crate) struct Other {
+    pub object: ObjectId,
+    pub instance: InstanceId,
+    pub what: Unseen,
+}
+#[derive(Debug)]
+pub(crate) enum Unseen {
+    /// The undeclared statements of a row, before and after.
+    Statements(Vec<Stmt>, Vec<Stmt>),
+    /// The object got, or lost, a class that the profile set does not have: the number of its IRI.
+    Class {
+        iri: u32,
+        added: bool,
+        defines: bool,
+    },
+}
+
 /// The changes since a point in time.
 #[derive(Default)]
 pub(crate) struct Log {
@@ -77,6 +96,7 @@ pub(crate) struct Log {
     dead: Vec<(u32, u32)>,
     /// The changes as callers see them, if the dataset collects them.
     pub ops: Vec<Op>,
+    pub others: Vec<Other>,
 }
 
 impl std::fmt::Debug for Log {
@@ -119,9 +139,21 @@ impl Dataset {
         (table, row): (u32, u32),
         new: Vec<Stmt>,
     ) {
+        let copy = self.journal.collecting().then(|| new.clone());
         let old = self.replace_undeclared(table, row, new);
+        if let Some(new) = copy {
+            self.note_other(log, (table, row), Unseen::Statements(old.clone(), new));
+        }
         log.undo.push(Undo::Undeclared { table, row, old });
         self.touch(log, self.core.tables[table as usize].instance);
+    }
+    fn note_other(&self, log: &mut Log, (table, row): (u32, u32), what: Unseen) {
+        let tab = &self.core.tables[table as usize];
+        log.others.push(Other {
+            object: tab.objects[row as usize],
+            instance: InstanceId(tab.instance),
+            what,
+        });
     }
     fn replace_undeclared(&mut self, table: u32, row: u32, new: Vec<Stmt>) -> Vec<Stmt> {
         let tab = &mut self.core.tables[table as usize];
@@ -358,6 +390,14 @@ impl Dataset {
                 defines,
                 alone,
             });
+            if class.is_none() {
+                let what = Unseen::Class {
+                    iri: class_iri,
+                    added: true,
+                    defines,
+                };
+                self.note_other(log, (table, row), what);
+            }
         }
         (table, row)
     }
@@ -387,6 +427,19 @@ impl Dataset {
                 defines,
                 alone: self.fragments_of(object).len() == 1,
             });
+            if tab.class.is_none() {
+                let what = Unseen::Class {
+                    iri: tab.class_iri,
+                    added: false,
+                    defines,
+                };
+                self.note_other(log, (table, row), what);
+            }
+            let said = of_row(&tab.undeclared, row).iter();
+            let said: Vec<Stmt> = said.map(|(_, s)| s.clone()).collect();
+            if !said.is_empty() {
+                self.note_other(log, (table, row), Unseen::Statements(said, vec![]));
+            }
         }
         let instance = self.core.tables[table as usize].instance;
         self.touch(log, instance);

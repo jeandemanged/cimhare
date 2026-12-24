@@ -12,8 +12,8 @@ use std::time::UNIX_EPOCH;
 
 /// A position in the journal of a dataset. Commits are recorded from the oldest checkpoint held on.
 pub struct cimhare_checkpoint {
-    model: Arc<Model>,
-    id: Checkpoint,
+    pub(crate) model: Arc<Model>,
+    pub(crate) id: Checkpoint,
 }
 impl Drop for cimhare_checkpoint {
     fn drop(&mut self) {

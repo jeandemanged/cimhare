@@ -420,6 +420,65 @@ impl Model {
         Ok(report)
     }
 
+    /// Writes difference models since a checkpoint: see [`write_differences`](io::write_differences).
+    pub fn write_differences_since(
+        &self,
+        checkpoint: Checkpoint,
+        path: &Path,
+        options: &WriteOptions,
+    ) -> Result<WriteReport, ModelError> {
+        let mut state = self.state.write().map_err(|_| ModelError::Broken)?;
+        let base = io::Base::Since(checkpoint);
+        let (report, events) = self.write_differences(&mut state, base, path, options)?;
+        drop(state);
+        self.deliver(events);
+        Ok(report)
+    }
+    /// The same from the files of another model.
+    pub fn write_differences_from(
+        &self,
+        base: &Model,
+        path: &Path,
+        options: &WriteOptions,
+    ) -> Result<WriteReport, ModelError> {
+        if std::ptr::eq(self, base) {
+            let message =
+                "the base is the dataset itself: read it a second time, or use a checkpoint";
+            return Err(WriteError::Unsuitable(message.into()).into());
+        }
+        // always in the same order: another thread can do the opposite
+        let first = std::ptr::from_ref(self) < std::ptr::from_ref(base);
+        let own = || self.state.write().map_err(|_| ModelError::Broken);
+        let other = || base.state.read().map_err(|_| ModelError::Broken);
+        let (mut state, old) = if first {
+            let state = own()?;
+            (state, other()?)
+        } else {
+            let old = other()?;
+            (own()?, old)
+        };
+        let from = old.dataset.as_ref().ok_or(ModelError::Broken)?;
+        let base = io::Base::Dataset(from);
+        let (report, events) = self.write_differences(&mut state, base, path, options)?;
+        // listeners can use both
+        drop(state);
+        drop(old);
+        self.deliver(events);
+        Ok(report)
+    }
+    fn write_differences(
+        &self,
+        state: &mut State,
+        base: io::Base<'_>,
+        path: &Path,
+        options: &WriteOptions,
+    ) -> Result<(WriteReport, Vec<Event>), ModelError> {
+        let ds = state.dataset.as_mut().ok_or(ModelError::Broken)?;
+        let before = ds.journal().next_number();
+        let report = io::write_differences(ds, base, path, options)?;
+        Ok((report, self.committed(ds, before)))
+    }
+
     /// Says whether [`apply`](Self::apply) would accept the changes. Deletions and removed mandatory
     /// links are only checked by `apply`, as later changes can make them right.
     pub fn check(&self, changes: &[Change]) -> Result<(), ModelError> {

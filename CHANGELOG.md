@@ -23,6 +23,9 @@ the C ABI and the binary format.
   put in the order of what they supersede and depend on. One that does not fit the model is refused with all conflicts
   (`DifferenceError`, `DifferenceException`), or applied as far as possible with `on_conflict="ignore"`. In C:
   `cimhare_apply`, `cimhare_difference_conflicts`, and new fields of `cimhare_read_options`.
+- Difference models can be written: `ds.write_differences(path, since=checkpoint)` (Java: `writeDifferences`) for what
+  changed since a checkpoint, also backwards after `undo_to`, and `new.write_differences(path, base=old)` for the way
+  from one dataset to another, such as from one hour to the next. In C: `cimhare_write_differences`.
 - The binary format also keeps the model ids that a file had before. Write `.chb` files of 0.1.0 again.
 - A documentation site, <https://cimhare.readthedocs.io>, whose Python and Java examples are tests.
 - The README and the guide said that an unchanged file is written back byte for byte. It is not: its content is the

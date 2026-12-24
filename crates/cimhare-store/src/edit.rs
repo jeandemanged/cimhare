@@ -96,7 +96,7 @@ fn is_mandatory(ds: &Dataset, instance: u32, property: PropertyId) -> bool {
     })
 }
 /// Whether all profiles that have the property allow only one value.
-fn is_single(ds: &Dataset, property: PropertyId) -> bool {
+pub(crate) fn is_single(ds: &Dataset, property: PropertyId) -> bool {
     let profiles = ds.profiles.profiles();
     let mut all = profiles.filter_map(|p| p.multiplicity(property));
     let first = all.next();
@@ -988,6 +988,6 @@ pub enum EditError {
     #[error("the checkpoint {} is no longer valid: a change after an undo dropped what it needs", .0.as_deref().unwrap_or(""))]
     InvalidCheckpoint(Option<String>),
     /// Undo or redo is not possible.
-    #[error("cannot undo or redo: {0}")]
+    #[error("cannot undo, redo or compare: {0}")]
     CannotUndo(String),
 }

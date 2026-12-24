@@ -247,7 +247,7 @@ fn zip_files(
     })
 }
 
-fn io_error(path: &Path) -> impl Fn(io::Error) -> WriteError + '_ {
+pub(crate) fn io_error(path: &Path) -> impl Fn(io::Error) -> WriteError + '_ {
     |source| WriteError::Io {
         path: path.display().to_string(),
         source,
@@ -255,7 +255,7 @@ fn io_error(path: &Path) -> impl Fn(io::Error) -> WriteError + '_ {
 }
 
 /// Writes a new file. If that fails, no file is left.
-fn create(
+pub(crate) fn create(
     path: &Path,
     write: impl FnOnce(&mut dyn Write) -> Result<(), WriteError>,
 ) -> Result<(), WriteError> {
@@ -273,7 +273,7 @@ fn create(
 }
 
 /// The instances to write and their file names.
-fn names(
+pub(crate) fn names(
     dataset: &Dataset,
     options: &WriteOptions,
 ) -> Result<Vec<(InstanceId, String)>, WriteError> {
@@ -332,14 +332,14 @@ pub fn plan(dataset: &Dataset, options: &WriteOptions) -> Result<WriteReport, Wr
 }
 
 /// Header statements that do not borrow the dataset.
-type Statements = Vec<(String, OwnedValue)>;
+pub(crate) type Statements = Vec<(String, OwnedValue)>;
 
 /// The files to write, their new headers and the report.
-struct Plan {
-    files: Vec<(InstanceId, String)>,
+pub(crate) struct Plan {
+    pub files: Vec<(InstanceId, String)>,
     /// New headers: instance, model id, statements.
-    headers: Vec<(InstanceId, Option<String>, Statements)>,
-    report: WriteReport,
+    pub headers: Vec<(InstanceId, Option<String>, Statements)>,
+    pub report: WriteReport,
 }
 
 /// A header value that does not borrow the dataset.
@@ -394,28 +394,51 @@ impl OwnedValue {
     }
 }
 
+/// What a file gets when it is written.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Renew {
+    Nothing,
+    /// A new header with the same model id.
+    Header,
+    /// A new header with a new model id.
+    Model,
+}
+
 impl Plan {
     fn new(ds: &Dataset, options: &WriteOptions) -> Result<Plan, WriteError> {
         if options.format.is_whole_dataset() {
             return Err(WriteError::WholeDataset);
         }
         let files = names(ds, options)?;
-        let written: HashSet<InstanceId> = files.iter().map(|f| f.0).collect();
         let renew = |i: InstanceId| {
             let inst = ds.instance(i);
-            inst.info().model.is_some()
-                && match options.headers {
-                    Headers::Auto => inst.is_changed() || !inst.is_published(),
-                    Headers::New => true,
-                    Headers::Keep => false,
-                }
+            match options.headers {
+                Headers::Auto if !inst.is_changed() && inst.is_published() => Renew::Nothing,
+                Headers::Keep => Renew::Nothing,
+                // a model id that nobody has yet stays
+                _ if !inst.is_published() => Renew::Header,
+                _ => Renew::Model,
+            }
+        };
+        Plan::of(ds, files, options.check, &renew)
+    }
+    /// For these files. `renew` tells what each one gets, if it has a model id.
+    pub fn of(
+        ds: &Dataset,
+        files: Vec<(InstanceId, String)>,
+        checked: Check,
+        renew: &dyn Fn(InstanceId) -> Renew,
+    ) -> Result<Plan, WriteError> {
+        let written: HashSet<InstanceId> = files.iter().map(|f| f.0).collect();
+        let renew = |i: InstanceId| match ds.instance(i).info().model {
+            Some(_) if written.contains(&i) => renew(i),
+            _ => Renew::Nothing,
         };
         // the model id of each instance after the write; new ids first, as dependencies refer to them
         let mut after: HashMap<InstanceId, String> = HashMap::new();
         for inst in ds.instances() {
             if let Some(m) = &inst.info().model {
-                let new = written.contains(&inst.id()) && renew(inst.id()) && inst.is_published();
-                let id = match new {
+                let id = match renew(inst.id()) == Renew::Model {
                     true => {
                         cimhare_store::new_uuid().map_err(|e| WriteError::Edit(e.to_string()))?
                     }
@@ -429,7 +452,7 @@ impl Plan {
         let mut report = WriteReport::default();
         for (i, name) in &files {
             let inst = ds.instance(*i);
-            let new_header = renew(*i);
+            let new_header = renew(*i) != Renew::Nothing;
             let id = after.get(i).cloned();
             let supersedes = match (new_header && inst.is_published(), &inst.info().model) {
                 (true, Some(old)) => Some(old.clone()),
@@ -457,7 +480,7 @@ impl Plan {
                 report.stale.push(inst.id());
             }
         }
-        if options.check != Check::Off {
+        if checked != Check::Off {
             check(ds, &files, &models, &mut report);
         }
         Ok(Plan {
@@ -583,7 +606,7 @@ fn new_statements(
 }
 
 /// `001` gives `002`; text that is not a whole number stays.
-fn next_version(v: &str) -> String {
+pub(crate) fn next_version(v: &str) -> String {
     let t = v.trim();
     match t.parse::<u64>() {
         Ok(n) if t.bytes().all(|b| b.is_ascii_digit()) => format!("{:0w$}", n + 1, w = t.len()),
@@ -697,6 +720,17 @@ pub enum WriteError {
     /// The instance is no longer in the dataset.
     #[error("the file {0} was removed from the dataset")]
     Removed(String),
+    /// [`write_differences`](crate::write_differences) cannot use the checkpoint, the base or an option.
+    #[error("{0}")]
+    Unsuitable(String),
+    /// A difference model has no model to start from, or cannot say what changed.
+    #[error("{file}: {message}")]
+    Difference {
+        /// Name of the file.
+        file: String,
+        /// Why.
+        message: String,
+    },
     /// References that neither their file nor a file it depends on defines, with [`Check::Fail`].
     #[error("{} references that the files written and their dependencies do not define", .0.len())]
     Missing(Vec<Missing>),

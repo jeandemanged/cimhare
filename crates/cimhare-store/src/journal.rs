@@ -5,7 +5,7 @@
 //! Changes are recorded only while a [`Checkpoint`] is held, from the oldest one on. Undo moves back, as
 //! `git reset`: the undone commits are kept aside for redo until a new change drops them.
 
-use crate::change::{Log, Undo};
+use crate::change::{Log, Other, Undo};
 use crate::core::{Cell, RowCells};
 use crate::{Dataset, EditError, InstanceId, ObjectId, Spelling, Value};
 use cimhare_meta::{AttrId, ClassId, EndId, PropertyId};
@@ -254,6 +254,8 @@ pub struct Commit {
     pub ops: Vec<Op>,
     /// See [`Dataset::classes_in`], right after the commit: an object can have another class later.
     pub classes: Vec<(ObjectId, ClassId)>,
+    /// What `ops` does not have.
+    pub(crate) others: Vec<Other>,
     /// Undoes it; for an undone commit, redoes it.
     log: Log,
     /// Number of instances before and after.
@@ -284,6 +286,8 @@ struct Mark {
     id: u64,
     /// The state after all commits numbered below.
     position: u64,
+    /// Instances with a lower id were there.
+    instances: u32,
     label: Option<String>,
     valid: bool,
 }
@@ -424,6 +428,7 @@ impl Journal {
             message,
             kind,
             ops: std::mem::take(&mut log.ops),
+            others: std::mem::take(&mut log.others),
             classes,
             log,
             instances,
@@ -432,6 +437,7 @@ impl Journal {
             self.commits.push(commit);
         } else if self.listening {
             commit.log = Log::default();
+            commit.others = vec![];
             self.latest.push(commit);
         }
     }
@@ -468,6 +474,7 @@ impl Dataset {
         j.marks.push(Mark {
             id: j.next_mark,
             position: j.head,
+            instances: self.instances.len() as u32,
             label: label.map(str::to_owned),
             valid: true,
         });
@@ -499,18 +506,32 @@ impl Dataset {
     /// nothing; an object created and deleted gives nothing. Creations come first, then values and
     /// links, then deletions.
     pub fn changes_since(&self, checkpoint: Checkpoint) -> Result<Vec<Op>, EditError> {
+        Ok(net(path(&self.way_from(checkpoint)?)))
+    }
+    /// The commits between a checkpoint and now, from the checkpoint on.
+    pub(crate) fn way_from(&self, cp: Checkpoint) -> Result<Way<'_>, EditError> {
         let j = &self.journal;
-        let at = j.mark(checkpoint)?.position;
-        let path: Vec<Op> = if at <= j.head {
-            let after = j.commits.iter().filter(|c| c.number >= at);
-            after.flat_map(|c| c.ops.iter().cloned()).collect()
-        } else {
+        let mark = j.mark(cp)?;
+        let at = mark.position;
+        let back = at > j.head;
+        let commits: Vec<&Commit> = match back {
+            false => j.commits.iter().filter(|c| c.number >= at).collect(),
             // the checkpoint is among the undone commits: undo them, from the last one back
-            let between = j.undone.iter().filter(|c| c.number < at);
-            let ops = between.flat_map(|c| c.ops.iter().rev().map(Op::opposite));
-            ops.collect()
+            true => j.undone.iter().filter(|c| c.number < at).collect(),
         };
-        Ok(net(path))
+        // undoing a load frees its instance ids, and other files can have them now
+        let loads = commits.iter().any(|c| c.instances.0 != c.instances.1);
+        let next = j.undone.last().map(|c| c.instances.0);
+        if back && loads && next != Some(self.instances.len()) {
+            return Err(EditError::CannotUndo(
+                "files were read after a load before this checkpoint was undone".into(),
+            ));
+        }
+        Ok(Way {
+            commits,
+            back,
+            instances: mark.instances,
+        })
     }
     /// Undoes the last commit. Returns its number, or `None` if there is nothing to undo: no
     /// checkpoint is held, or the oldest one is reached.
@@ -745,8 +766,36 @@ pub fn existence(ops: &[Op]) -> HashMap<ObjectId, Existence> {
     found
 }
 
+/// The commits that lead from a checkpoint to the state now.
+pub(crate) struct Way<'j> {
+    /// From the checkpoint on.
+    pub commits: Vec<&'j Commit>,
+    /// Whether the checkpoint is ahead: the commits are undone ones, the last one first.
+    pub back: bool,
+    /// Instances with a lower id were there at the checkpoint.
+    pub instances: u32,
+}
+impl<'j> Way<'j> {
+    /// What the instance was at the checkpoint, if it changed since: the first of the entries of a log is
+    /// the one that is undone last.
+    pub fn first<R>(&self, find: impl Fn(&'j Undo) -> Option<R>) -> Option<R> {
+        let mut logs = self.commits.iter();
+        logs.find_map(|c| c.log.undo.iter().find_map(&find))
+    }
+}
+/// The changes on the way, in order.
+pub(crate) fn path(way: &Way<'_>) -> Vec<Op> {
+    let each = way.commits.iter();
+    match way.back {
+        false => each.flat_map(|c| c.ops.iter().cloned()).collect(),
+        true => each
+            .flat_map(|c| c.ops.iter().rev().map(Op::opposite))
+            .collect(),
+    }
+}
+
 /// The net effect of changes in order.
-fn net(path: Vec<Op>) -> Vec<Op> {
+pub(crate) fn net(path: Vec<Op>) -> Vec<Op> {
     let exists = existence(&path);
     // what each key had first, and has last
     let mut sets: HashMap<(ObjectId, AttrId, InstanceId), (usize, Values, Values)> = HashMap::new();

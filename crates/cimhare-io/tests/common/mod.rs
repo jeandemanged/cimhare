@@ -260,3 +260,10 @@ pub fn compare(name: &str, want: &Triples, got: &Triples) {
         panic!("{name}: missing {missing:#?} extra {extra:#?}");
     }
 }
+
+/// A directory that does not exist yet.
+pub fn temp(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("cimhare-test-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}

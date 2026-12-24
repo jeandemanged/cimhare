@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 /// Statements missing, objects unknown, and whether no published file is the result.
 type Score = (usize, usize, bool);
+/// A model, what a difference makes of it, and the published file that is the same.
+type Best<'f> = (Score, Vec<&'f File>, Set, Option<&'f File>);
 type Set = BTreeSet<(String, String, String)>;
 struct File {
     name: String,
@@ -163,10 +165,10 @@ fn conformity() {
     for f in files.iter().filter(|f| !f.difference) {
         by_id.entry(&f.id).or_default().push(f);
     }
-    let [count, fit, published, next] = [const { AtomicUsize::new(0) }; 4];
+    let [count, fit, published, equal, empty, next] = [const { AtomicUsize::new(0) }; 6];
     let differences: Vec<_> = files.iter().filter(|f| f.difference).collect();
     let one = |d: &File| {
-        count.fetch_add(1, Ordering::Relaxed);
+        let number = count.fetch_add(1, Ordering::Relaxed);
         // files share ids by mistake: take those that fit best
         let mut combinations: Vec<Vec<&File>> = vec![vec![]];
         for id in supersedes(d) {
@@ -180,7 +182,7 @@ fn conformity() {
             combinations = next;
         }
         combinations.retain(|c| !c.is_empty());
-        let mut best: Option<(Score, Vec<&File>, Set)> = None;
+        let mut best: Option<Best<'_>> = None;
         let mut sides = None;
         for c in combinations {
             let inputs: Vec<_> = c.iter().map(|f| input(f)).collect();
@@ -195,8 +197,8 @@ fn conformity() {
             let after: Set = after.cloned().collect();
             let same = |f: &&File| *f.statements(p) == after;
             let mut versions = files.iter().filter(|f| !f.difference && is_3(f) == is_3(d));
-            let is_published = c.len() == 1
-                && versions.any(|f| profile(&f.name) == profile(&c[0].name) && same(&f));
+            let same = versions.find(|f| profile(&f.name) == profile(&c[0].name) && same(f));
+            let result = same.filter(|_| c.len() == 1);
             let typed = |s: &Set| -> BTreeSet<String> {
                 let types = s.iter().filter(|x| x.1 == RDF_TYPE);
                 types.map(|x| x.0.clone()).collect()
@@ -204,12 +206,12 @@ fn conformity() {
             let known = &typed(&base) | &typed(forward);
             let subject = |x: &(String, String, String)| x.0.split(' ').next().unwrap().to_owned();
             let unknown = forward.iter().filter(|x| !known.contains(&subject(x)));
-            let score = (missing, unknown.count(), !is_published);
+            let score = (missing, unknown.count(), result.is_none());
             if best.as_ref().is_none_or(|b| score < b.0) {
-                best = Some((score, c, after));
+                best = Some((score, c, after, result));
             }
         }
-        let ((missing, _, not_published), base, want) = best.expect(&d.name);
+        let ((missing, _, not_published), base, want, result) = best.expect(&d.name);
         let (reverse, _) = sides.unwrap();
         assert!(!reverse.is_empty() || missing == 0);
         published.fetch_add(usize::from(!not_published), Ordering::Relaxed);
@@ -267,6 +269,78 @@ fn conformity() {
         assert_eq!(picture(&ds), after, "{}", d.name);
         assert_eq!(ds.history(mark).unwrap().count(), 1);
 
+        // written again, both ways, it does the same to the base
+        let ours = temp(&format!("difference-{number}"));
+        let fresh = || read(&r, &inputs, &ReadOptions::default()).unwrap().dataset;
+        let exact = WriteOptions {
+            check: Check::Off,
+            instances: Some(ds.instances().map(|i| i.id()).collect()),
+            ..WriteOptions::default()
+        };
+        let old = fresh();
+        let strict = ReadOptions::default();
+        for (way, from) in [
+            ("since", Base::Since(mark)),
+            ("between", Base::Dataset(&old)),
+        ] {
+            let dir = ours.join(way);
+            let report = write_differences(&mut ds, from, &dir, &exact);
+            let report = report.unwrap_or_else(|e| panic!("{}: {way}: {e}", d.name));
+            let written = report.files.iter().map(|f| Input::Path(dir.join(&f.name)));
+            let written: Vec<_> = written.collect();
+            let mut again = fresh();
+            if !written.is_empty() {
+                apply(&mut again, &written, &strict)
+                    .unwrap_or_else(|e| panic!("{}: {way}: {e}", d.name));
+            }
+            assert!(statements(&again) == statements(&ds), "{}: {way}", d.name);
+            if report.files.is_empty() {
+                // four only take out what they put in again
+                empty.fetch_add(1, Ordering::Relaxed);
+            } else if way == "since" && base.len() == 1 && missing == 0 {
+                // nothing had to be renewed: it is the published difference
+                assert_eq!(key(report.files[0].id.as_ref().unwrap()), d.id);
+                let own = std::fs::read(dir.join(&report.files[0].name)).unwrap();
+                let own = File {
+                    data: own,
+                    name: String::new(),
+                    id: String::new(),
+                    difference: true,
+                    statements: OnceLock::new(),
+                };
+                let p = ds.profile_set();
+                let of = |f: &File, n| plain(expected(p, &part(f, n)));
+                let sides = ["reverseDifferences", "forwardDifferences"];
+                let [(r1, r2), (f1, f2)] = sides.map(|n| (of(d, n), of(&own, n)));
+                // but for what it takes out and puts in again
+                let both: Set = r1.intersection(&f1).cloned().collect();
+                let less = |s: Set| -> Set { s.difference(&both).cloned().collect() };
+                let (r1, f1) = (less(r1), less(f1));
+                if (&r1, &f1) == (&r2, &f2) {
+                    equal.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+        // from one published file to the other, without the published difference
+        if let Some(result) = result {
+            let mut new = read(&r, &[input(result)], &strict).unwrap().dataset;
+            let id = new.instances().next().unwrap().id();
+            let one = WriteOptions {
+                instances: Some(vec![id]),
+                ..exact
+            };
+            let dir = ours.join("files");
+            let report = write_differences(&mut new, Base::Dataset(&old), &dir, &one).unwrap();
+            let mut again = fresh();
+            for f in &report.files {
+                apply(&mut again, &[Input::Path(dir.join(&f.name))], &strict).unwrap();
+            }
+            assert!(statements(&again) == *result.statements(new.profile_set()));
+        }
+        if ours.exists() {
+            std::fs::remove_dir_all(&ours).unwrap();
+        }
+
         // the same in one read
         let mut all = vec![input(d)];
         all.extend(base.iter().map(|f| input(f)));
@@ -285,6 +359,8 @@ fn conformity() {
     let [count, fit, published] = [count, fit, published].map(AtomicUsize::into_inner);
     println!("{count} differences, {fit} fit, {published} give a published file");
     assert_eq!((count, fit, published), (56, 49, 22));
+    // the other three change two files each
+    assert_eq!((equal.into_inner(), empty.into_inner()), (42, 2 * 4));
 }
 /// Whether a file is of CGMES 3.0, not 2.4.15.
 fn is_3(f: &File) -> bool {
