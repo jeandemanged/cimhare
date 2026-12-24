@@ -3,8 +3,6 @@
 <p align="center">
   <a href="https://github.com/jeandemanged/cimhare/actions/workflows/ci.yml"><img src="https://github.com/jeandemanged/cimhare/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://github.com/jeandemanged/cimhare/releases"><img src="https://img.shields.io/github/v/release/jeandemanged/cimhare?sort=semver&amp;color=EA6B1F" alt="Release"></a>
-  <a href="https://pypi.org/project/cimhare/"><img src="https://img.shields.io/pypi/v/cimhare?color=17364F&amp;label=PyPI" alt="PyPI"></a>
-  <a href="https://central.sonatype.com/artifact/io.github.jeandemanged/cimhare"><img src="https://img.shields.io/maven-central/v/io.github.jeandemanged/cimhare?color=17364F&amp;label=Maven%20Central" alt="Maven Central"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Licence: Apache-2.0"></a>
 </p>
 <p align="center">
@@ -15,6 +13,25 @@
   <img src="https://img.shields.io/badge/CGMES-2.4.15%20%7C%203.0-EA6B1F" alt="CGMES 2.4.15 and 3.0">
   <img src="https://img.shields.io/badge/NC-2.5-EA6B1F" alt="NC 2.5">
 </p>
+
+<table align="center">
+  <tr><th rowspan="2">Package</th><th colspan="2">Released</th><th colspan="2"><a href="#development-builds">Development</a></th></tr>
+  <tr><th>Python</th><th>Java</th><th>Python</th><th>Java</th></tr>
+  <tr>
+    <th align="left" nowrap><code>cimhare</code></th>
+    <td><a href="https://pypi.org/project/cimhare/"><img src="https://img.shields.io/pypi/v/cimhare?color=17364F&amp;label=PyPI" alt="cimhare on PyPI"></a></td>
+    <td><a href="https://central.sonatype.com/artifact/io.github.jeandemanged/cimhare"><img src="https://img.shields.io/maven-central/v/io.github.jeandemanged/cimhare?color=17364F&amp;label=Maven%20Central" alt="cimhare on Maven Central"></a></td>
+    <td><a href="https://test.pypi.org/project/cimhare/"><img src="https://img.shields.io/pypi/v/cimhare?pypiBaseUrl=https%3A%2F%2Ftest.pypi.org&amp;color=EA6B1F&amp;label=TestPyPI" alt="cimhare on TestPyPI"></a></td>
+    <td><a href="https://central.sonatype.com/repository/maven-snapshots/io/github/jeandemanged/cimhare/"><img src="https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Fcentral.sonatype.com%2Frepository%2Fmaven-snapshots%2Fio%2Fgithub%2Fjeandemanged%2Fcimhare%2Fmaven-metadata.xml&amp;color=EA6B1F&amp;label=Snapshots" alt="cimhare in the Maven Central snapshots"></a></td>
+  </tr>
+  <tr>
+    <th align="left" nowrap><code>cimhare-entsoe</code></th>
+    <td><a href="https://pypi.org/project/cimhare-entsoe/"><img src="https://img.shields.io/pypi/v/cimhare-entsoe?color=17364F&amp;label=PyPI" alt="cimhare-entsoe on PyPI"></a></td>
+    <td><a href="https://central.sonatype.com/artifact/io.github.jeandemanged/cimhare-entsoe"><img src="https://img.shields.io/maven-central/v/io.github.jeandemanged/cimhare-entsoe?color=17364F&amp;label=Maven%20Central" alt="cimhare-entsoe on Maven Central"></a></td>
+    <td><a href="https://test.pypi.org/project/cimhare-entsoe/"><img src="https://img.shields.io/pypi/v/cimhare-entsoe?pypiBaseUrl=https%3A%2F%2Ftest.pypi.org&amp;color=EA6B1F&amp;label=TestPyPI" alt="cimhare-entsoe on TestPyPI"></a></td>
+    <td><a href="https://central.sonatype.com/repository/maven-snapshots/io/github/jeandemanged/cimhare-entsoe/"><img src="https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Fcentral.sonatype.com%2Frepository%2Fmaven-snapshots%2Fio%2Fgithub%2Fjeandemanged%2Fcimhare-entsoe%2Fmaven-metadata.xml&amp;color=EA6B1F&amp;label=Snapshots" alt="cimhare-entsoe in the Maven Central snapshots"></a></td>
+  </tr>
+</table>
 
 Read, edit and write IEC CIM models: CGMES 2.4.15 and 3.0, the ENTSO-E Network Codes profiles (NC), and any
 other profile published as RDFS. One engine written in Rust, with Python, Java and C interfaces.
