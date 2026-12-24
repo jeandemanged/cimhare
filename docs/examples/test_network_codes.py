@@ -23,6 +23,40 @@ def test_read() -> None:
     # --8<-- [end:read]
 
 
+def test_two_datasets() -> None:
+    belgovia = data("models/relicapgrid/Instance/Belgovia")
+    # --8<-- [start:two-imports]
+    from cimhare_entsoe import cgmes3, nc25
+    # --8<-- [end:two-imports]
+
+    # --8<-- [start:two]
+    grid = cgmes3.read(belgovia / "Grid/cimxml")
+    codes = nc25.read(belgovia / "NetworkCode/cimxml/Belgovia_CO.xml")
+
+    lost = {}
+    for element in codes.contingency_equipments():
+        lost[element.contingency.name] = grid[element.equipment.iri]
+
+    line = lost["CO4_BO_Line_2"]
+    assert isinstance(line, cgmes3.ACLineSegment)
+    assert line.name == "BO-Line_2"
+    assert isinstance(lost["CO3"], cgmes3.SynchronousMachine)
+    # --8<-- [end:two]
+    assert len(codes.contingency_equipments()) == 16
+    assert all(e.equipment.iri in grid for e in codes.contingency_equipments())
+
+    # the limit that the page tells
+    other = next(x for x in grid.objects("ConductingEquipment") if x.iri not in codes)
+    element = codes.contingency_equipments()[0]
+    with pytest.raises(ValueError, match="another dataset"):
+        element["Equipment"] = other
+    with pytest.raises(cimhare.EditError):
+        codes.instances[0].describe(other.iri, "Equipment")
+    known = codes.get(line.iri)
+    element["Equipment"] = known
+    assert element["Equipment"] == known
+
+
 def test_with_grid() -> None:
     belgovia = data("models/relicapgrid/Instance/Belgovia")
     cgmes, codes = data("profiles/cgmes-3.0/CGMES"), data("profiles/ncp-2.5.0/NCP")
