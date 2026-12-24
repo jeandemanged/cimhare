@@ -735,7 +735,9 @@ class Dataset:
 
         Each difference supersedes the model that it starts from, which must be as it was read or written.
         It has the id and header of the file, so that applying it gives exactly that model. A file that
-        changed since it was read or written gets a new header first, as with `write`.
+        changed since it was read or written gets a new header first, as with `write`. That is a change
+        like any other: after `undo_to`, it drops the undone changes and the checkpoints among them, also
+        `since`.
 
         A file added or removed since the checkpoint, or that only one dataset has, raises `WriteError`,
         unless `instances` or `profiles` leave it out. With `base`, files are paired by their profiles and

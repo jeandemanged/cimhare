@@ -128,6 +128,9 @@ To undo a difference at the receiver, go back and write from the later checkpoin
     --8<-- "DifferencesTest.java:inverse"
     ```
 
+This gives the file a new model id, which is a change of the dataset. As after any change, what you undid cannot be
+redone, and the later checkpoint is no longer valid. So write the difference that goes forward before you go back.
+
 ## Compare two datasets
 
 You can also start from another dataset with the same profiles, for example to send the next hour as a difference:

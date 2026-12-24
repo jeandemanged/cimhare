@@ -76,7 +76,11 @@ impl PartialEq for Compound<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.class() == other.class()
             && same_values(self.values().collect(), other.values().collect())
-            && self.undeclared().eq(other.undeclared())
+            && same_in_any_order(
+                &self.undeclared().collect::<Vec<_>>(),
+                &other.undeclared().collect::<Vec<_>>(),
+                |a, b| a == b,
+            )
     }
 }
 
@@ -90,6 +94,16 @@ impl fmt::Debug for Compound<'_> {
             )
             .finish()
     }
+}
+
+/// Whether each one of `a` has one of its own in `b`, and the other way round.
+pub(crate) fn same_in_any_order<T>(a: &[T], b: &[T], same: impl Fn(&T, &T) -> bool) -> bool {
+    let mut rest: Vec<&T> = b.iter().collect();
+    a.len() == b.len()
+        && a.iter().all(|x| {
+            let at = rest.iter().position(|y| same(x, y));
+            at.map(|at| rest.remove(at)).is_some()
+        })
 }
 
 /// Same values whatever their order. Two NaN are the same.
@@ -226,8 +240,8 @@ pub struct Statement<'d> {
     pub value: StatementValue<'d>,
 }
 
-/// Value of a [`Statement`].
-#[derive(Clone, PartialEq, Debug)]
+/// Value of a [`Statement`]. Nested elements are equal if they have the same properties in any order.
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum StatementValue<'d> {
     /// `rdf:resource` to an object. The object may be unresolved.
@@ -245,4 +259,27 @@ pub enum StatementValue<'d> {
     },
     /// Nested element without identity.
     Nested(Vec<Statement<'d>>),
+}
+impl PartialEq for StatementValue<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        use StatementValue::*;
+        match (self, other) {
+            (Object(a), Object(b)) => a == b,
+            (Iri(a), Iri(b)) => a == b,
+            (
+                Text {
+                    text,
+                    datatype,
+                    language,
+                },
+                Text {
+                    text: t,
+                    datatype: d,
+                    language: l,
+                },
+            ) => (text, datatype, language) == (t, d, l),
+            (Nested(a), Nested(b)) => same_in_any_order(a, b, |x, y| x == y),
+            _ => false,
+        }
+    }
 }

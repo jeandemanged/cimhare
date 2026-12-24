@@ -930,7 +930,7 @@ fn differences_that_are_refused() {
     fails(
         &mut load(&[("eq.xml", &bare("2"))]),
         Base::Dataset(&load(&[("eq.xml", &bare("1"))])),
-        &o,
+        &only(0),
         "no model id",
     );
 }
@@ -1246,4 +1246,142 @@ fn model_ids_of_differences() {
     std::fs::remove_dir_all(dir).unwrap();
     assert_eq!(r.files[0].supersedes.as_deref(), Some(M));
     assert!(r.files[0].id.as_deref() != Some(M));
+}
+
+fn bytes(name: &str, data: &str) -> Input {
+    Input::Bytes {
+        name: name.into(),
+        data: data.as_bytes().to_vec(),
+    }
+}
+
+#[test]
+fn files_read_since_the_checkpoint() {
+    let _alone = lock();
+    let f = file(BODY);
+    let g = f.replace(M, "urn:uuid:g");
+    let add = |ds: Dataset| {
+        let o = ReadOptions::default();
+        read_more(ds, &[bytes("more.xml", &g)], &o).unwrap().dataset
+    };
+    let o = WriteOptions::default();
+    // added and removed again: as it was
+    let mut ds = load(&[("eq.xml", &f)]);
+    let c = ds.checkpoint(None);
+    set_r(&mut ds, "_a", 2.0);
+    let more = ds.next_instance();
+    let mut ds = add(ds);
+    let mut t = ds.edit();
+    t.remove_instance(more).unwrap();
+    t.commit().unwrap();
+    let dir = temp("again");
+    let r = write_differences(&mut ds, Base::Since(c), &dir, &o).unwrap();
+    assert_eq!(r.files.len(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+
+    // reading it was undone
+    let mut ds = load(&[("eq.xml", &f)]);
+    let eq = ds.instances().next().unwrap().id();
+    let c = ds.checkpoint(None);
+    set_r(&mut ds, "_a", 2.0);
+    let more = ds.next_instance();
+    let mut ds = add(ds);
+    ds.record_load(more, None);
+    let later = ds.checkpoint(None);
+    ds.undo_to(c).unwrap();
+    let e = refused(&mut ds, Base::Since(later), &o);
+    assert!(e.contains("a file: it was removed after"), "{e}");
+    let only = WriteOptions {
+        instances: Some(vec![eq]),
+        ..o
+    };
+    let e = refused(&mut ds, Base::Since(later), &only);
+    assert!(e.contains("eq.xml: it was already changed"), "{e}");
+}
+
+#[test]
+fn files_with_unknown_profiles() {
+    let _alone = lock();
+    let o = WriteOptions::default();
+    let f = file(BODY);
+    let eq = "http://example.org/EQ/1.2";
+    let of = |kind: &str| f.replace(eq, &format!("http://unknown/{kind}"));
+    let (dl, gl) = (
+        of("DL").replace(M, "urn:uuid:dl"),
+        of("GL").replace(M, "urn:uuid:gl"),
+    );
+    let base = load(&[("eq.xml", &f), ("dl.xml", &dl)]);
+    let e = refused(
+        &mut load(&[("eq.xml", &f), ("gl.xml", &gl)]),
+        Base::Dataset(&base),
+        &o,
+    );
+    assert!(
+        e.contains("gl.xml: no file of the base has the same profiles"),
+        "{e}"
+    );
+    // each with its own
+    let base = load(&[("dl.xml", &dl), ("gl.xml", &gl), ("eq.xml", &f)]);
+    let new = gl
+        .replace("urn:uuid:gl", "urn:uuid:new")
+        .replace("1.50", "2");
+    let mut ds = load(&[("eq.xml", &f), ("gl.xml", &new), ("dl.xml", &dl)]);
+    let dir = temp("unknown");
+    let r = write_differences(&mut ds, Base::Dataset(&base), &dir, &o).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(r.files.len(), 1);
+    assert_eq!(r.files[0].supersedes.as_deref(), Some("urn:uuid:gl"));
+    // none at all
+    let bare = f.replace(&format!("<md:Model.profile>{eq}</md:Model.profile>"), "");
+    let base = load(&[("eq.xml", &bare)]);
+    let mut ds = load(&[("eq.xml", &bare.replace("1.50", "2"))]);
+    let e = refused(&mut ds, Base::Dataset(&base), &o);
+    assert!(e.contains("names no profile"), "{e}");
+}
+
+#[test]
+fn nested_values_in_any_order() {
+    let _alone = lock();
+    let nested = r##"<x:n rdf:parseType="Resource"><x:z>1</x:z><x:b>2</x:b></x:n>"##;
+    let note = "<x:note>old</x:note>";
+    let address = "<c:Thing.name>street</c:Thing.name>";
+    let old = file(BODY).replace(note, nested);
+    let old = old.replace(address, "<x:z>1</x:z><x:b>2</x:b>");
+    let canonical = WriteOptions {
+        style: Style::Canonical,
+        ..WriteOptions::default()
+    };
+    let base = load(&[("eq.xml", &old)]);
+    let mut ds = load(&[("eq.xml", &file(BODY))]);
+    let dir = temp("nested");
+    write_differences(&mut ds, Base::Dataset(&base), &dir, &canonical).unwrap();
+    let mut other = load(&[("eq.xml", &old)]);
+    apply(
+        &mut other,
+        &[Input::Path(dir.clone())],
+        &ReadOptions::default(),
+    )
+    .unwrap();
+    same_objects(&ds, &other);
+    std::fs::remove_dir_all(dir).unwrap();
+    // the order alone is no difference
+    let turned = old.replace("<x:z>1</x:z><x:b>2</x:b>", "<x:b>2</x:b><x:z>1</x:z>");
+    let mut ds = load(&[("eq.xml", &turned)]);
+    let r = write_differences(&mut ds, Base::Dataset(&base), temp("turned"), &canonical);
+    assert!(r.unwrap().files.is_empty());
+}
+
+#[test]
+fn two_values_where_one_is_allowed() {
+    let _alone = lock();
+    let r = "<c:Line.r>1.50</c:Line.r>";
+    let twice = file(BODY).replace(r, &format!("{r}<c:Line.r>2</c:Line.r>"));
+    from_to(&twice, &file(BODY));
+    let base = load(&[("eq.xml", &file(BODY))]);
+    let e = refused(
+        &mut load(&[("eq.xml", &twice)]),
+        Base::Dataset(&base),
+        &WriteOptions::default(),
+    );
+    assert!(e.contains("_a: a second value"), "{e}");
 }

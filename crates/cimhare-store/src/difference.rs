@@ -4,11 +4,14 @@
 //! from an instance of another dataset. [`Transaction::patch`](crate::Transaction::patch) is the opposite.
 
 use crate::change::{Undo, Unseen};
+use crate::edit::is_single;
 use crate::journal::{net, path};
+use crate::value::same_in_any_order;
 use crate::{
     Checkpoint, Dataset, EditError, Entry, Fragment, Instance, InstanceId, Object, ObjectId, Op,
     Statement, StatementValue, Value,
 };
+use cimhare_meta::PropertyId;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -34,6 +37,8 @@ pub enum Unsayable {
     NoClass,
     /// It has several classes in the instance, and gets one more, or another `rdf:type`.
     Classes,
+    /// It gets a value of a property that can have only one, but has another one too.
+    Values,
 }
 
 impl Difference<'_> {
@@ -120,9 +125,19 @@ impl<'d> Difference<'d> {
     /// Adds what became of an object, which is the same one in each dataset.
     fn push(&mut self, old: (Object<'d>, Said<'d>), new: (Object<'d>, Said<'d>)) {
         let (before, after) = (old.1.classes(), new.1.classes());
+        let property = |e: &Entry<'_>| match e {
+            Entry::Attribute { attribute, .. } => Some(PropertyId::Attribute(*attribute)),
+            Entry::Reference { end, .. } => Some(PropertyId::End(*end)),
+            Entry::Undeclared(_) => None,
+        };
+        let now = distinct(self.new, new.1.entries);
+        let mut count: HashMap<PropertyId, u32> = HashMap::new();
+        for p in now.iter().filter_map(property) {
+            *count.entry(p).or_default() += 1;
+        }
         let (gone, come) = apart(
             (self.old, distinct(self.old, old.1.entries)),
-            (self.new, distinct(self.new, new.1.entries)),
+            (self.new, now),
         );
         let without = |a: &[(&'d str, bool)], b: &[(&'d str, bool)]| -> Vec<(&'d str, bool)> {
             let all = a.iter().filter(|c| b.iter().all(|x| x.0 != c.0));
@@ -152,6 +167,11 @@ impl<'d> Difference<'d> {
             got = lost.clone();
         } else if is_more || unclear {
             self.unsayable.push((new.0, Unsayable::Classes));
+            return;
+        }
+        let mut single = come.iter().filter_map(property);
+        if single.any(|p| count.get(&p) > Some(&1) && is_single(self.new, p)) {
+            self.unsayable.push((new.0, Unsayable::Values));
             return;
         }
         let sides = [
@@ -221,7 +241,8 @@ impl Dataset {
         let all = self.instances().map(|i| i.id());
         let added = all.filter(|i| i.0 >= way.instances || back(i)).collect();
         let removed = ops.iter().filter_map(|op| match op {
-            Op::RemoveInstance { instance } => Some(*instance),
+            // others came after the checkpoint, maybe without being recorded
+            Op::RemoveInstance { instance } if instance.0 < way.instances => Some(*instance),
             _ => None,
         });
         Ok((added, removed.collect()))
@@ -279,7 +300,9 @@ impl Dataset {
                 &mut all[at].1
             }};
         }
-        for op in ops {
+        // reading an instance can have been undone: nothing is left of it
+        let is_here = |i: InstanceId| i.index() < self.instances.len();
+        for op in ops.into_iter().filter(|op| is_here(op.instance())) {
             let Some(object) = op.object() else { continue };
             let steps = steps!(op.instance(), object);
             match op {
@@ -311,7 +334,8 @@ impl Dataset {
                 _ => {}
             }
         }
-        for o in way.commits.iter().flat_map(|c| &c.others) {
+        let others = way.commits.iter().flat_map(|c| &c.others);
+        for o in others.filter(|o| is_here(o.instance)) {
             let steps = steps!(o.instance, o.object);
             match &o.what {
                 Unseen::Class {
@@ -522,8 +546,7 @@ fn same_statement(a: (&Dataset, &Statement<'_>), b: (&Dataset, &Statement<'_>)) 
                 same_object((a.0, *x), (b.0, *y))
             }
             (StatementValue::Nested(x), StatementValue::Nested(y)) => {
-                let mut pairs = x.iter().zip(y);
-                x.len() == y.len() && pairs.all(|(x, y)| same_statement((a.0, x), (b.0, y)))
+                same_in_any_order(x, y, |x, y| same_statement((a.0, x), (b.0, y)))
             }
             (x, y) => x == y,
         }

@@ -52,6 +52,7 @@ fn edit(e: EditError) -> WriteError {
 /// - It has the model id and header of the file. If the file changed since it was read or written, both
 ///   are renewed first as [`write_dir`](crate::write_dir) does, and kept in the dataset as one commit.
 ///   They are also renewed if the id is one that the base has or had.
+///   Writing the way back after an undo is such a commit too, so that the undone ones cannot be redone.
 /// - A file without counterpart is an error, unless [`WriteOptions::instances`] or
 ///   [`WriteOptions::profiles`] leave it out.
 ///
@@ -59,7 +60,7 @@ fn edit(e: EditError) -> WriteError {
 /// written. Of the options, `format` and `headers` must have their defaults; `check` is for the whole files, not only for what changed.
 ///
 /// A difference cannot say everything that a file can: new or removed objects without a class, and further
-/// classes for an object that has one, are errors.
+/// classes for an object that has one, or a second value where one is allowed, are errors.
 ///
 /// If it fails, nothing is written and the dataset is unchanged.
 pub fn write_differences(
@@ -85,6 +86,7 @@ pub fn write_differences(
             let why = match why {
                 Unsayable::NoClass => "a new or removed object without a class",
                 Unsayable::Classes => "an object with several classes that gets another one",
+                Unsayable::Values => "a second value of a property that can have only one",
             };
             let message = format!("{}: {why}, which a difference cannot say", object.iri());
             return Err(refuse(name, message));
@@ -303,16 +305,24 @@ fn between<'d>(
     struct Kind<'d> {
         instance: Instance<'d>,
         profiles: Vec<cimhare_meta::ProfileId>,
+        /// URIs in the header that the profile set does not know.
+        unknown: Vec<&'d str>,
         authority: Option<&'d str>,
     }
     let kind = |instance: Instance<'d>| {
         let mut profiles = instance.info().profiles.clone();
         profiles.sort_unstable();
         profiles.dedup();
+        let header = Header::of(instance).unwrap_or_default();
+        let mut unknown = header.profiles;
+        unknown.retain(|u| ds.profile_set().profile_by_uri(u).is_none());
+        unknown.sort_unstable();
+        unknown.dedup();
         Kind {
             instance,
             profiles,
-            authority: Header::of(instance).and_then(|h| h.modeling_authority_set),
+            unknown,
+            authority: header.modeling_authority_set,
         }
     };
     let all: Vec<_> = old.instances().map(kind).collect();
@@ -321,7 +331,13 @@ fn between<'d>(
     for (i, _) in files {
         let new = kind(ds.instance(*i));
         let name = &new.instance.info().name;
-        let mut found: Vec<_> = all.iter().filter(|k| k.profiles == new.profiles).collect();
+        if options.instances.is_none() && new.profiles.is_empty() && new.unknown.is_empty() {
+            let message = "its header names no profile, so there is no telling which file of the base it \
+                           goes with; choose the files to compare";
+            return Err(refuse(name, message));
+        }
+        let same = |k: &&Kind<'_>| k.profiles == new.profiles && k.unknown == new.unknown;
+        let mut found: Vec<_> = all.iter().filter(same).collect();
         // one that does not say its authority can be of any, and so can one that the caller chose
         found.retain(|k| {
             options.instances.is_some()

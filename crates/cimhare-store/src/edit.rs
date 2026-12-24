@@ -96,7 +96,7 @@ fn is_mandatory(ds: &Dataset, instance: u32, property: PropertyId) -> bool {
     })
 }
 /// Whether all profiles that have the property allow only one value.
-fn is_single(ds: &Dataset, property: PropertyId) -> bool {
+pub(crate) fn is_single(ds: &Dataset, property: PropertyId) -> bool {
     let profiles = ds.profiles.profiles();
     let mut all = profiles.filter_map(|p| p.multiplicity(property));
     let first = all.next();

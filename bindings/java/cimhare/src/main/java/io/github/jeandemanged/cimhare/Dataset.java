@@ -5,8 +5,9 @@ package io.github.jeandemanged.cimhare;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandles;
-import java.lang.ref.WeakReference;
 import java.lang.invoke.MethodType;
+import java.lang.ref.Reference;
+import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.function.Function;
@@ -488,14 +489,19 @@ public class Dataset implements AutoCloseable {
      *
      * <p>Each difference supersedes the model that it starts from, which must be as it was read or written: a file that
      * was already changed at the checkpoint is refused. A changed file gets a new header, as with {@link #write}, and the
-     * difference has the same id, so the next one can start from it.
+     * difference has the same id, so the next one can start from it. That is a change like any other: after
+     * {@link #undoTo}, it drops the undone changes and the checkpoints among them, also {@code since}.
      * <p>A file added or removed since is refused, unless {@link WriteOptions#withProfiles} or
      * {@link WriteOptions#withFiles(Instance...)} leave it out. The format and headers of the options keep their defaults.
      */
     public WriteReport writeDifferences(Path path, Checkpoint since, WriteOptions options) {
-        return write((arena, report) -> Native.call(Native.write_differences, pointer(),
-                Native.str(arena, path.toString()), since.pointer(), MemorySegment.NULL, options.segment(arena, this),
-                report));
+        try {
+            return write((arena, report) -> Native.call(Native.write_differences, pointer(),
+                    Native.str(arena, path.toString()), since.pointer(), MemorySegment.NULL,
+                    options.segment(arena, this), report));
+        } finally {
+            Reference.reachabilityFence(since); // the cleaner must not free it during the call
+        }
     }
     /** The same with default options. */
     public WriteReport writeDifferences(Path path, Checkpoint since) {
@@ -516,9 +522,13 @@ public class Dataset implements AutoCloseable {
      * Objects are the same if their identifiers are, numbers if their values are. {@code base} is never changed.
      */
     public WriteReport writeDifferences(Path path, Dataset base, WriteOptions options) {
-        return write((arena, report) -> Native.call(Native.write_differences, pointer(),
-                Native.str(arena, path.toString()), MemorySegment.NULL, base.pointer(), options.segment(arena, this),
-                report));
+        try {
+            return write((arena, report) -> Native.call(Native.write_differences, pointer(),
+                    Native.str(arena, path.toString()), MemorySegment.NULL, base.pointer(),
+                    options.segment(arena, this), report));
+        } finally {
+            Reference.reachabilityFence(base); // the cleaner must not free it during the call
+        }
     }
     /** The same with default options. */
     public WriteReport writeDifferences(Path path, Dataset base) {
