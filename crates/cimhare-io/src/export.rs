@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writes difference models.
 
+use crate::difference::key;
 use crate::header::{Field, Header, Vocabulary};
-use crate::write::{OwnedValue, Plan, Statements, create, io_error, names};
+use crate::write::{OwnedValue, Plan, Renew, Statements, create, io_error, names};
 use crate::{Check, Format, Headers, Style, WriteError, WriteOptions, WriteReport, xml_write};
-use cimhare_store::{Checkpoint, Dataset, Difference, EditError, Instance, InstanceId};
+use cimhare_store::{Checkpoint, Dataset, Difference, EditError, Instance, InstanceId, Unsayable};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,10 @@ fn refuse(file: &str, message: impl Into<String>) -> WriteError {
         message: message.into(),
     }
 }
+/// A header without an identifier has an empty one.
+fn model(id: Option<&str>) -> Option<&str> {
+    id.filter(|id| !id.is_empty())
+}
 fn edit(e: EditError) -> WriteError {
     WriteError::Unsuitable(e.to_string())
 }
@@ -51,8 +56,10 @@ fn edit(e: EditError) -> WriteError {
 ///   [`WriteOptions::profiles`] leave it out.
 ///
 /// Files that say the same are left out, also if their headers differ; if there are no others, nothing is
-/// written. Of the options, `format` and
-/// `headers` must have their defaults; `check` is for the whole files, not only for what changed.
+/// written. Of the options, `format` and `headers` must have their defaults; `check` is for the whole files, not only for what changed.
+///
+/// A difference cannot say everything that a file can: new or removed objects without a class, and further
+/// classes for an object that has one, are errors.
 ///
 /// If it fails, nothing is written and the dataset is unchanged.
 pub fn write_differences(
@@ -74,7 +81,15 @@ pub fn write_differences(
     };
     files.retain(|f| all.contains_key(&f.0));
     for (i, name) in &mut files {
-        if ds.instance(*i).info().model.is_none() {
+        if let Some((object, why)) = all.get(i).and_then(|(_, d)| d.unsayable.first()) {
+            let why = match why {
+                Unsayable::NoClass => "a new or removed object without a class",
+                Unsayable::Classes => "an object with several classes that gets another one",
+            };
+            let message = format!("{}: {why}, which a difference cannot say", object.iri());
+            return Err(refuse(name, message));
+        }
+        if model(ds.instance(*i).info().model.as_deref()).is_none() {
             let message = "it has no model id, which a difference needs";
             return Err(refuse(name, message));
         }
@@ -83,10 +98,18 @@ pub fn write_differences(
     }
     let renew = |i: InstanceId| {
         let inst = ds.instance(i);
-        let known = |s: &Start, id: &String| s.id == *id || s.earlier.contains(id);
+        let known = |s: &Start, id: &String| {
+            let mut ids = s.earlier.iter().chain([&s.id]);
+            ids.any(|x| key(x) == key(id))
+        };
         let id = inst.info().model.as_ref();
         let taken = all.get(&i).zip(id).is_some_and(|(s, id)| known(&s.0, id));
-        inst.is_changed() || !inst.is_published() || taken
+        match inst.is_published() {
+            _ if taken => Renew::Model,
+            false => Renew::Header,
+            true if inst.is_changed() => Renew::Model,
+            true => Renew::Nothing,
+        }
     };
     let mut plan = Plan::of(ds, files, options.check, &renew)?;
     if options.check == Check::Fail && !plan.report.missing.is_empty() {
@@ -247,7 +270,7 @@ fn since<'d>(
         let Some(d) = all.remove(i) else { continue };
         let start = ds.start_of(checkpoint, *i).map_err(edit)?;
         let name = &ds.instance(*i).info().name;
-        let model = start.model.ok_or_else(|| {
+        let from = model(start.model).ok_or_else(|| {
             refuse(
                 name,
                 "it had no model id at the checkpoint, which a difference needs",
@@ -259,7 +282,7 @@ fn since<'d>(
             return Err(refuse(name, message));
         }
         let start = Start {
-            id: model.to_owned(),
+            id: from.to_owned(),
             earlier: start.earlier.to_vec(),
         };
         out.insert(*i, (start, d));
@@ -341,7 +364,7 @@ fn between<'d>(
                            start from; write it before";
             return Err(refuse(base, message));
         }
-        let id = from.info().model.clone();
+        let id = model(from.info().model.as_deref()).map(str::to_owned);
         let id = id.ok_or_else(|| refuse(base, "it has no model id, which a difference needs"))?;
         let earlier = from.info().earlier.clone();
         out.insert(*i, (Start { id, earlier }, d));

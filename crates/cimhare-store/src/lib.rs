@@ -46,7 +46,7 @@ mod value;
 pub use binary_error::{BINARY_VERSION, BinaryError};
 pub use column::{Column, ColumnData, Strings, Table};
 pub use dataset::{Dataset, Instance, InstanceId, InstanceInfo, ObjectId};
-pub use difference::{Difference, Part, Start};
+pub use difference::{Difference, Part, Start, Unsayable};
 pub use edit::{DeleteMode, Deletion, EditError, Link, Transaction, new_uuid};
 pub use journal::{
     Checkpoint, Commit, CommitKind, Existence, Journal, Op, Step, Values, existence,

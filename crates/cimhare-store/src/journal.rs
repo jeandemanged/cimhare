@@ -398,22 +398,6 @@ impl Journal {
             false => Err(EditError::InvalidCheckpoint(mark.label.clone())),
         }
     }
-    /// The commits between a checkpoint and now, from the checkpoint on.
-    pub(crate) fn way_from(&self, cp: Checkpoint) -> Result<Way<'_>, EditError> {
-        let mark = self.mark(cp)?;
-        let at = mark.position;
-        let back = at > self.head;
-        let commits = match back {
-            false => self.commits.iter().filter(|c| c.number >= at).collect(),
-            // the checkpoint is among the undone commits: undo them, from the last one back
-            true => self.undone.iter().filter(|c| c.number < at).collect(),
-        };
-        Ok(Way {
-            commits,
-            back,
-            instances: mark.instances,
-        })
-    }
     /// Where undo stops.
     fn oldest(&self) -> Option<u64> {
         let valid = self.marks.iter().filter(|m| m.valid);
@@ -522,7 +506,32 @@ impl Dataset {
     /// nothing; an object created and deleted gives nothing. Creations come first, then values and
     /// links, then deletions.
     pub fn changes_since(&self, checkpoint: Checkpoint) -> Result<Vec<Op>, EditError> {
-        Ok(net(path(&self.journal.way_from(checkpoint)?)))
+        Ok(net(path(&self.way_from(checkpoint)?)))
+    }
+    /// The commits between a checkpoint and now, from the checkpoint on.
+    pub(crate) fn way_from(&self, cp: Checkpoint) -> Result<Way<'_>, EditError> {
+        let j = &self.journal;
+        let mark = j.mark(cp)?;
+        let at = mark.position;
+        let back = at > j.head;
+        let commits: Vec<&Commit> = match back {
+            false => j.commits.iter().filter(|c| c.number >= at).collect(),
+            // the checkpoint is among the undone commits: undo them, from the last one back
+            true => j.undone.iter().filter(|c| c.number < at).collect(),
+        };
+        // undoing a load frees its instance ids, and other files can have them now
+        let loads = commits.iter().any(|c| c.instances.0 != c.instances.1);
+        let next = j.undone.last().map(|c| c.instances.0);
+        if back && loads && next != Some(self.instances.len()) {
+            return Err(EditError::CannotUndo(
+                "files were read after a load before this checkpoint was undone".into(),
+            ));
+        }
+        Ok(Way {
+            commits,
+            back,
+            instances: mark.instances,
+        })
     }
     /// Undoes the last commit. Returns its number, or `None` if there is nothing to undo: no
     /// checkpoint is held, or the oldest one is reached.

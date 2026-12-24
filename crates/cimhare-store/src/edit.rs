@@ -988,6 +988,6 @@ pub enum EditError {
     #[error("the checkpoint {} is no longer valid: a change after an undo dropped what it needs", .0.as_deref().unwrap_or(""))]
     InvalidCheckpoint(Option<String>),
     /// Undo or redo is not possible.
-    #[error("cannot undo or redo: {0}")]
+    #[error("cannot undo, redo or compare: {0}")]
     CannotUndo(String),
 }

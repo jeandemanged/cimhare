@@ -527,6 +527,8 @@ fn same_objects(a: &Dataset, b: &Dataset) {
             all.retain(|x| {
                 !x.0.1.contains("ModelDescription") && !x.0.2.contains("ModelDescription")
             });
+            // how often a file says it does not matter
+            all.iter_mut().for_each(|x| x.1 = 1);
             all.sort();
             all
         };
@@ -995,4 +997,253 @@ fn canonical_differences() {
     lines.reverse();
     let g = file(&(lines.join("\n") + "\n"));
     assert_eq!(write(&f, "canonical-1"), write(&g, "canonical-2"));
+}
+
+/// The model of `BODY`, with these lines after it.
+fn with(more: &str) -> String {
+    file(&format!("{BODY}{more}\n"))
+}
+/// The difference between two files, applied.
+fn from_to(old: &str, new: &str) -> String {
+    let base = load(&[("eq.xml", old)]);
+    let mut ds = load(&[("eq.xml", new)]);
+    round(&mut ds, Base::Dataset(&base), &mut load(&[("eq.xml", old)])).0
+}
+fn refused(ds: &mut Dataset, from: Base<'_>, options: &WriteOptions) -> String {
+    let dir = temp("not-written");
+    let e = write_differences(ds, from, &dir, options);
+    assert!(!dir.exists());
+    e.unwrap_err().to_string()
+}
+
+#[test]
+fn statements_said_twice() {
+    let _alone = lock();
+    let link = r##"<c:Pin.Line rdf:resource="#_b"/>"##;
+    let twice = file(BODY).replace(link, &format!("{link}{link}"));
+    let note = "<x:note>old</x:note>";
+    let twice = twice.replace(note, &format!("{note}{note}"));
+    let changed = |x: &str| x.replace("1.50", "2");
+    for (old, new) in [
+        (&twice, changed(&file(BODY))),
+        (&file(BODY), changed(&twice)),
+    ] {
+        let text = from_to(old, &new);
+        assert!(
+            !text.contains("Pin.Line") && !text.contains("note"),
+            "{text}"
+        );
+    }
+    // long lists, in another order
+    let notes = |all: &mut dyn Iterator<Item = u32>| {
+        let all: Vec<_> = all
+            .map(|i| format!("<x:note>{i}</x:note><x:to rdf:resource=\"#_n{i}\"/>"))
+            .collect();
+        file(BODY).replace(note, &all.concat())
+    };
+    let text = from_to(&notes(&mut (0..200)), &notes(&mut (1..=200).rev()));
+    let found: Vec<_> = text
+        .lines()
+        .filter(|l| l.contains("<x:"))
+        .map(str::trim)
+        .collect();
+    let line = |i: u32| {
+        [
+            format!("<x:note>{i}</x:note>"),
+            format!("<x:to rdf:resource=\"#_n{i}\"/>"),
+        ]
+    };
+    assert_eq!(found, [line(0), line(200)].concat());
+    // a second class that says the same
+    let again = r##"  <x:Odd rdf:about="#_a"><c:Thing.name>A</c:Thing.name></x:Odd>"##;
+    let text = from_to(&with(again), &changed(&file(BODY)));
+    assert!(!text.contains("Thing.name"), "{text}");
+}
+
+#[test]
+fn one_object_with_two_classes() {
+    let _alone = lock();
+    let dm = "http://iec.ch/TC57/61970-552/DifferenceModel/1#";
+    let edit = |ds: &mut Dataset, reverse: &str, forward: &str| {
+        let d = format!(
+            r##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="{NS}" xmlns:x="http://example.org/ext#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#" xmlns:dm="{dm}">
+            <dm:DifferenceModel rdf:about="urn:uuid:d"><md:Model.Supersedes rdf:resource="{M}"/>
+            <dm:reverseDifferences rdf:parseType="Statements">{reverse}</dm:reverseDifferences>
+            <dm:forwardDifferences rdf:parseType="Statements">{forward}</dm:forwardDifferences></dm:DifferenceModel></rdf:RDF>"##
+        );
+        let input = Input::Bytes {
+            name: "d.xml".into(),
+            data: d.into_bytes(),
+        };
+        apply(ds, &[input], &ReadOptions::default()).unwrap();
+    };
+    let about = |x: &str| format!(r##"<rdf:Description rdf:about="#_a">{x}</rdf:Description>"##);
+    let name = |x: &str| about(&format!("<c:Thing.name>{x}</c:Thing.name>"));
+    for other in ["x:Odd", "c:Pin"] {
+        let f = with(&format!(
+            r##"  <{other} rdf:about="#_a"><c:Thing.name>A</c:Thing.name></{other}>"##
+        ));
+        let mut ds = load(&[("eq.xml", &f)]);
+        let c = ds.checkpoint(None);
+        edit(&mut ds, &name("A"), &name("M"));
+        let (text, _) = round(&mut ds, Base::Since(c), &mut load(&[("eq.xml", &f)]));
+        assert!(
+            text.contains("name>A<") && text.contains("name>M<"),
+            "{text}"
+        );
+
+        // gone, with two names
+        let f = f.replace(
+            "<c:Thing.name>A</c:Thing.name></",
+            "<c:Thing.name>P</c:Thing.name></",
+        );
+        let mut ds = load(&[("eq.xml", &f)]);
+        let c = ds.checkpoint(None);
+        let a = ds.object("_a").unwrap().id();
+        let mut t = ds.edit();
+        t.delete(&[a], DeleteMode::Refuse);
+        t.commit().unwrap();
+        let (text, _) = round(&mut ds, Base::Since(c), &mut load(&[("eq.xml", &f)]));
+        assert!(
+            text.contains("name>A<") && text.contains("name>P<"),
+            "{text}"
+        );
+
+        // it loses the second class, but does not get it
+        from_to(&f, &file(BODY));
+        let base = load(&[("eq.xml", &file(BODY))]);
+        let e = refused(
+            &mut load(&[("eq.xml", &f)]),
+            Base::Dataset(&base),
+            &WriteOptions::default(),
+        );
+        assert!(e.contains("_a: an object with several classes"), "{e}");
+    }
+}
+
+#[test]
+fn objects_without_a_class_and_other_types() {
+    let _alone = lock();
+    let o = WriteOptions::default();
+    let note = |id: &str, n: &str| {
+        format!(r##"  <rdf:Description rdf:about="#{id}"><x:note>{n}</x:note></rdf:Description>"##)
+    };
+    let (none, one) = (file(BODY), with(&note("_z", "1")));
+    for (old, new) in [(&none, &one), (&one, &none)] {
+        let base = load(&[("eq.xml", old)]);
+        let e = refused(&mut load(&[("eq.xml", new)]), Base::Dataset(&base), &o);
+        assert!(
+            e.contains("_z: a new or removed object without a class"),
+            "{e}"
+        );
+    }
+    // it says more about an object that has a class
+    from_to(&none, &with(&note("_a", "more")));
+
+    let typed = |t: &str| {
+        let line = r##"<c:Line rdf:ID="_b">"##;
+        none.replace(line, &format!(r#"{line}<rdf:type rdf:resource="{t}"/>"#))
+    };
+    let (a, b) = (
+        typed("http://example.org/ext#A"),
+        typed("http://example.org/ext#B"),
+    );
+    for (old, new) in [(&none, &a), (&a, &none), (&a, &b)] {
+        let text = from_to(old, new);
+        assert!(text.contains(r##"<c:Line rdf:about="#_b""##), "{text}");
+    }
+}
+
+#[test]
+fn files_that_came_back() {
+    let _alone = lock();
+    let o = WriteOptions::default();
+    let (f, other) = (file(BODY), "urn:uuid:bbbbbbbb-56ba-4979-b8de-064025a6b4da");
+    let g = f.replace(M, other);
+    let mut ds = load(&[("eq.xml", &f), ("more.xml", &g)]);
+    let more = ds.instances().nth(1).unwrap().id();
+    let before = ds.checkpoint(None);
+    let mut t = ds.edit();
+    t.remove_instance(more).unwrap();
+    t.commit().unwrap();
+    let after = ds.checkpoint(None);
+    ds.undo_to(before).unwrap();
+    let e = refused(&mut ds, Base::Since(after), &o);
+    assert!(e.contains("more.xml: it was added after"), "{e}");
+
+    // another file with the number of one whose load was undone
+    let mut ds = load(&[("a.xml", &f)]);
+    let start = ds.checkpoint(None);
+    let input = |name: &str, data: &str| Input::Bytes {
+        name: name.into(),
+        data: data.as_bytes().to_vec(),
+    };
+    let first = ds.next_instance();
+    let mut ds = read_more(ds, &[input("b.xml", &g)], &ReadOptions::default())
+        .unwrap()
+        .dataset;
+    ds.record_load(first, None);
+    let later = ds.checkpoint(None);
+    ds.undo_to(start).unwrap();
+    let g = g.replace(other, "urn:uuid:g");
+    let mut ds = read_more(ds, &[input("g.xml", &g)], &ReadOptions::default())
+        .unwrap()
+        .dataset;
+    assert_eq!(ds.instances().len(), 2);
+    let e = refused(&mut ds, Base::Since(later), &o);
+    assert!(e.contains("files were read after"), "{e}");
+    assert!(ds.changes_since(later).is_err());
+}
+
+#[test]
+fn model_ids_of_differences() {
+    let _alone = lock();
+    let o = WriteOptions::default();
+    let f = file(BODY);
+    let changed = f.replace("1.50", "2");
+    let bare = |x: &str| x.replace(&format!(r#" rdf:about="{M}""#), "");
+    for (old, new) in [(&f, &bare(&changed)), (&bare(&f), &changed)] {
+        let base = load(&[("eq.xml", old)]);
+        let e = refused(&mut load(&[("eq.xml", new)]), Base::Dataset(&base), &o);
+        assert!(e.contains("it has no model id"), "{e}");
+    }
+
+    // the same id, spelled in another way
+    let spelled = f.replace(M, "#_aaaaaaaa-56ba-4979-b8de-064025a6b4da");
+    let base = load(&[("eq.xml", &spelled)]);
+    let mut ds = load(&[("eq.xml", &changed)]);
+    let (_, r) = round(
+        &mut ds,
+        Base::Dataset(&base),
+        &mut load(&[("eq.xml", &spelled)]),
+    );
+    assert!(r.files[0].new_header && r.files[0].id.as_deref() != Some(M));
+
+    // an id given to a file that was not written yet
+    let base = load(&[("eq.xml", &f)]);
+    let mut ds = load(&[("eq.xml", &f)]);
+    let first = ds.instances().next().unwrap();
+    let profiles = first.info().profiles.clone();
+    let model = NewModel {
+        name: "made.xml".into(),
+        profiles,
+        id: Some(M.into()),
+        ..NewModel::default()
+    };
+    let name = attribute(&ds, "Thing.name");
+    let line = class(&ds, "Line");
+    let mut t = ds.edit();
+    let made = add_model(&mut t, &model).unwrap();
+    let new = t.create_in(made, line, Some("_new")).unwrap();
+    t.set(new, name, Value::Text("N")).unwrap();
+    t.commit().unwrap();
+    let only = WriteOptions {
+        instances: Some(vec![made]),
+        ..o
+    };
+    let dir = temp("given");
+    let r = write_differences(&mut ds, Base::Dataset(&base), &dir, &only).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(r.files[0].supersedes.as_deref(), Some(M));
+    assert!(r.files[0].id.as_deref() != Some(M));
 }

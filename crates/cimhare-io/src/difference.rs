@@ -280,7 +280,7 @@ pub(crate) fn read(
 }
 
 /// The part of a model id that all its spellings have.
-fn key(id: &str) -> &str {
+pub(crate) fn key(id: &str) -> &str {
     let id = id.strip_prefix("urn:uuid:").unwrap_or(id);
     let id = id.strip_prefix('#').unwrap_or(id);
     id.strip_prefix('_').unwrap_or(id)

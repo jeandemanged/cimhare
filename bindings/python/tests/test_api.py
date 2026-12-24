@@ -983,6 +983,20 @@ def test_write_differences(profiles, tmp_path):
         ds.write_differences(tmp_path / "since", since=cp, check="off")
 
 
+def test_write_differences_and_listeners(profiles, tmp_path):
+    ds, old = cimhare.read(A, profiles=profiles), cimhare.read(A, profiles=profiles)
+    ds["_1"].r = 2.5
+    heard = []
+
+    def follow(changes):
+        heard.append(changes)
+        old["_1"].r = 2.5  # the base can be changed: nothing holds it any more
+
+    with ds.subscribe(follow):
+        ds.write_differences(tmp_path / "out", base=old, check="off")
+    assert len(heard) == 1 and old["_1"].r == 2.5
+
+
 def test_instances_by_profile(ds: cimhare.Dataset) -> None:
     keyword = ds.instances[0].profiles[0].keyword
     assert keyword is not None

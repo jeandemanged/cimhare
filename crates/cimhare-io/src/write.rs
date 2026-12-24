@@ -394,6 +394,16 @@ impl OwnedValue {
     }
 }
 
+/// What a file gets when it is written.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Renew {
+    Nothing,
+    /// A new header with the same model id.
+    Header,
+    /// A new header with a new model id.
+    Model,
+}
+
 impl Plan {
     fn new(ds: &Dataset, options: &WriteOptions) -> Result<Plan, WriteError> {
         if options.format.is_whole_dataset() {
@@ -403,28 +413,32 @@ impl Plan {
         let renew = |i: InstanceId| {
             let inst = ds.instance(i);
             match options.headers {
-                Headers::Auto => inst.is_changed() || !inst.is_published(),
-                Headers::New => true,
-                Headers::Keep => false,
+                Headers::Auto if !inst.is_changed() && inst.is_published() => Renew::Nothing,
+                Headers::Keep => Renew::Nothing,
+                // a model id that nobody has yet stays
+                _ if !inst.is_published() => Renew::Header,
+                _ => Renew::Model,
             }
         };
         Plan::of(ds, files, options.check, &renew)
     }
-    /// For these files. `renew` tells which ones get a new header, if they have one.
+    /// For these files. `renew` tells what each one gets, if it has a model id.
     pub fn of(
         ds: &Dataset,
         files: Vec<(InstanceId, String)>,
         checked: Check,
-        renew: &dyn Fn(InstanceId) -> bool,
+        renew: &dyn Fn(InstanceId) -> Renew,
     ) -> Result<Plan, WriteError> {
         let written: HashSet<InstanceId> = files.iter().map(|f| f.0).collect();
-        let renew = |i: InstanceId| ds.instance(i).info().model.is_some() && renew(i);
+        let renew = |i: InstanceId| match ds.instance(i).info().model {
+            Some(_) if written.contains(&i) => renew(i),
+            _ => Renew::Nothing,
+        };
         // the model id of each instance after the write; new ids first, as dependencies refer to them
         let mut after: HashMap<InstanceId, String> = HashMap::new();
         for inst in ds.instances() {
             if let Some(m) = &inst.info().model {
-                let new = written.contains(&inst.id()) && renew(inst.id()) && inst.is_published();
-                let id = match new {
+                let id = match renew(inst.id()) == Renew::Model {
                     true => {
                         cimhare_store::new_uuid().map_err(|e| WriteError::Edit(e.to_string()))?
                     }
@@ -438,7 +452,7 @@ impl Plan {
         let mut report = WriteReport::default();
         for (i, name) in &files {
             let inst = ds.instance(*i);
-            let new_header = renew(*i);
+            let new_header = renew(*i) != Renew::Nothing;
             let id = after.get(i).cloned();
             let supersedes = match (new_header && inst.is_published(), &inst.info().model) {
                 (true, Some(old)) => Some(old.clone()),

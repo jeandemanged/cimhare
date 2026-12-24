@@ -4,13 +4,13 @@
 //! from an instance of another dataset. [`Transaction::patch`](crate::Transaction::patch) is the opposite.
 
 use crate::change::{Undo, Unseen};
-use crate::core::Stmt;
 use crate::journal::{net, path};
 use crate::{
     Checkpoint, Dataset, EditError, Entry, Fragment, Instance, InstanceId, Object, ObjectId, Op,
     Statement, StatementValue, Value,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// The way from one state of an instance to another.
 #[derive(Clone, Debug)]
@@ -23,12 +23,23 @@ pub struct Difference<'d> {
     pub removed: Vec<Part<'d>>,
     /// What only the new state says.
     pub added: Vec<Part<'d>>,
+    /// Objects that changed in a way that statements to take out and to put in cannot tell.
+    pub unsayable: Vec<(Object<'d>, Unsayable)>,
+}
+
+/// Why a [`Difference`] cannot tell what happened to an object.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Unsayable {
+    /// The instance has it without a class, and it is new, gone, or gets or loses its class.
+    NoClass,
+    /// It has several classes in the instance, and gets one more, or another `rdf:type`.
+    Classes,
 }
 
 impl Difference<'_> {
     /// Whether both states say the same.
     pub fn is_empty(&self) -> bool {
-        self.removed.is_empty() && self.added.is_empty()
+        self.removed.is_empty() && self.added.is_empty() && self.unsayable.is_empty()
     }
 }
 
@@ -38,6 +49,7 @@ pub struct Part<'d> {
     /// The object. It may be one that is gone.
     pub object: Object<'d>,
     /// IRI of the class, if the object loses it or gets it. An object with two such classes has two parts.
+    /// If another `rdf:type` of the object changes, its class is on both sides, to tell them apart.
     pub class: Option<&'d str>,
     /// Whether the instance defines the object with this class, and does not only add to it.
     pub defines: bool,
@@ -58,48 +70,137 @@ pub struct Start<'d> {
     pub is_published: bool,
 }
 
-/// The parts of one object while they are collected.
+/// What a state says about an object: its classes, with whether they define it, and values.
 #[derive(Default)]
-struct Sides<'d> {
-    /// Class, whether it defines the object, and how often it came more than it went.
-    classes: Vec<(&'d str, bool, i32)>,
-    removed: Vec<Entry<'d>>,
-    added: Vec<Entry<'d>>,
+struct Said<'d> {
+    classes: Vec<(&'d str, bool)>,
+    entries: Vec<Entry<'d>>,
 }
-impl<'d> Sides<'d> {
-    fn class(&mut self, iri: &'d str, defines: bool, n: i32) {
-        match self.classes.iter_mut().find(|c| c.0 == iri) {
-            Some(c) => c.2 += n,
-            None => self.classes.push((iri, defines, n)),
+impl<'d> Said<'d> {
+    /// Links are recorded once for each row, so they count once here too.
+    fn of(ds: &'d Dataset, rows: &[Fragment<'d>]) -> Said<'d> {
+        let mut said = Said::default();
+        for f in rows {
+            said.classes.push((f.class_iri(), f.defines()));
+            let (links, rest): (Vec<_>, Vec<_>) = f
+                .entries()
+                .partition(|e| matches!(e, Entry::Reference { .. }));
+            said.entries.extend(rest);
+            said.entries.extend(distinct(ds, links));
+        }
+        said
+    }
+    /// Classes without repeats. A row without a class only adds to one that has a class.
+    fn classes(&self) -> Vec<(&'d str, bool)> {
+        let mut out: Vec<(&str, bool)> = vec![];
+        for c in &self.classes {
+            match out.iter_mut().find(|x| x.0 == c.0) {
+                Some(x) => x.1 |= c.1,
+                None => out.push(*c),
+            }
+        }
+        if out.len() > 1 {
+            out.retain(|c| !c.0.is_empty());
+        }
+        out
+    }
+}
+const TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+
+impl<'d> Difference<'d> {
+    fn new(old: &'d Dataset, new: &'d Dataset) -> Difference<'d> {
+        Difference {
+            old,
+            new,
+            removed: vec![],
+            added: vec![],
+            unsayable: vec![],
         }
     }
-    /// Adds the parts to a difference; the objects are the same one in each dataset.
-    fn finish(self, old: Object<'d>, new: Object<'d>, out: &mut Difference<'d>) {
+    /// Adds what became of an object, which is the same one in each dataset.
+    fn push(&mut self, old: (Object<'d>, Said<'d>), new: (Object<'d>, Said<'d>)) {
+        let (before, after) = (old.1.classes(), new.1.classes());
+        let (gone, come) = apart(
+            (self.old, distinct(self.old, old.1.entries)),
+            (self.new, distinct(self.new, new.1.entries)),
+        );
+        let without = |a: &[(&'d str, bool)], b: &[(&'d str, bool)]| -> Vec<(&'d str, bool)> {
+            let all = a.iter().filter(|c| b.iter().all(|x| x.0 != c.0));
+            all.copied().collect()
+        };
+        let mut lost = without(&before, &after);
+        let mut got = without(&after, &before);
+        if lost.iter().chain(&got).any(|c| c.0.is_empty()) {
+            self.unsayable.push((new.0, Unsayable::NoClass));
+            return;
+        }
+        // one class can replace another, but a second one looks like a mistake
+        let is_more = after.len() > 1 && !got.is_empty() && (got.len() > 1 || lost.is_empty());
+        let typed = |all: &[Entry<'_>]| {
+            let mut all = all.iter();
+            all.any(|e| matches!(e, Entry::Undeclared(s) if s.predicate == TYPE))
+        };
+        let unclear = typed(&gone) && lost.is_empty() || typed(&come) && got.is_empty();
+        if unclear
+            && lost.is_empty()
+            && got.is_empty()
+            && after.len() == 1
+            && !after[0].0.is_empty()
+        {
+            // with its class first, the other type cannot be taken for it
+            lost = vec![(after[0].0, false)];
+            got = lost.clone();
+        } else if is_more || unclear {
+            self.unsayable.push((new.0, Unsayable::Classes));
+            return;
+        }
         let sides = [
-            (old, self.removed, -1, &mut out.removed),
-            (new, self.added, 1, &mut out.added),
+            (old.0, gone, lost, &mut self.removed),
+            (new.0, come, got, &mut self.added),
         ];
-        for (object, mut entries, sign, out) in sides {
-            let classes = self.classes.iter().filter(|c| c.2.signum() == sign);
-            let mut any = false;
-            for (class, defines, _) in classes {
-                any = true;
-                out.push(Part {
-                    object,
-                    class: Some(class),
-                    defines: *defines,
-                    entries: std::mem::take(&mut entries),
-                });
-            }
-            if !any && !entries.is_empty() {
+        for (object, mut entries, classes, out) in sides {
+            if classes.is_empty() && !entries.is_empty() {
                 out.push(Part {
                     object,
                     class: None,
                     defines: false,
-                    entries,
+                    entries: std::mem::take(&mut entries),
+                });
+            }
+            for (class, defines) in classes {
+                out.push(Part {
+                    object,
+                    class: Some(class),
+                    defines,
+                    entries: std::mem::take(&mut entries),
                 });
             }
         }
+    }
+}
+
+/// What changed in one object, from which the state before is found: what came goes, and what went comes
+/// back. Rows of one object cancel each other, so this also works for one with several classes.
+#[derive(Default)]
+struct Steps<'d> {
+    /// Class, whether it defines the object, and whether it came.
+    classes: Vec<(&'d str, bool, bool)>,
+    gone: Vec<Entry<'d>>,
+    come: Vec<Entry<'d>>,
+}
+impl<'d> Steps<'d> {
+    fn back(self, ds: &'d Dataset, now: &Said<'d>) -> Said<'d> {
+        let mut classes = now.classes.clone();
+        classes.extend(self.classes.iter().filter(|c| !c.2).map(|c| (c.0, c.1)));
+        for c in self.classes.iter().filter(|c| c.2) {
+            if let Some(at) = classes.iter().position(|x| x.0 == c.0) {
+                classes.remove(at);
+            }
+        }
+        let mut entries = now.entries.clone();
+        entries.extend(self.gone);
+        let (entries, _) = apart((ds, entries), (ds, self.come));
+        Said { classes, entries }
     }
 }
 
@@ -110,10 +211,15 @@ impl Dataset {
         &self,
         checkpoint: Checkpoint,
     ) -> Result<(Vec<InstanceId>, Vec<InstanceId>), EditError> {
-        let way = self.journal.way_from(checkpoint)?;
-        let all = self.instances().map(|i| i.id());
-        let added = all.filter(|i| i.0 >= way.instances).collect();
+        let way = self.way_from(checkpoint)?;
         let ops = net(path(&way));
+        // one whose removal was undone has a low number
+        let back = |i: &InstanceId| {
+            let mut ops = ops.iter();
+            ops.any(|op| matches!(op, Op::AddInstance { instance } if instance == i))
+        };
+        let all = self.instances().map(|i| i.id());
+        let added = all.filter(|i| i.0 >= way.instances || back(i)).collect();
         let removed = ops.iter().filter_map(|op| match op {
             Op::RemoveInstance { instance } => Some(*instance),
             _ => None,
@@ -126,7 +232,7 @@ impl Dataset {
         checkpoint: Checkpoint,
         instance: InstanceId,
     ) -> Result<Start<'_>, EditError> {
-        let way = self.journal.way_from(checkpoint)?;
+        let way = self.way_from(checkpoint)?;
         let data = &self.instances[instance.index()];
         let state = way.first(|u| match u {
             Undo::State { instance: i, old } if *i == instance.0 => Some(*old),
@@ -159,116 +265,80 @@ impl Dataset {
         &self,
         checkpoint: Checkpoint,
     ) -> Result<BTreeMap<InstanceId, Difference<'_>>, EditError> {
-        let way = self.journal.way_from(checkpoint)?;
+        let way = self.way_from(checkpoint)?;
         let ops = path(&way);
-        let mut all: Vec<((InstanceId, ObjectId), Sides<'_>)> = vec![];
+        let mut all: Vec<((InstanceId, ObjectId), Steps<'_>)> = vec![];
         let mut places: HashMap<(InstanceId, ObjectId), usize> = HashMap::new();
-        macro_rules! sides {
+        macro_rules! steps {
             ($instance:expr, $object:expr) => {{
                 let key = ($instance, $object);
                 let at = *places.entry(key).or_insert_with(|| {
-                    all.push((key, Sides::default()));
+                    all.push((key, Steps::default()));
                     all.len() - 1
                 });
                 &mut all[at].1
             }};
         }
-        for op in &ops {
+        for op in ops {
             let Some(object) = op.object() else { continue };
-            let sides = sides!(op.instance(), object);
-            let (class, defines, n) = match op {
-                Op::Create { class, defines, .. } => (class, defines, 1),
-                Op::Delete { class, defines, .. } => (class, defines, -1),
-                _ => continue,
-            };
-            if let Some(c) = class {
-                sides.class(self.profiles.class(*c).iri(), *defines, n);
-            }
-        }
-        // statements removed and added, each cancelling the other
-        type Loose<'d> = (Vec<&'d Stmt>, Vec<&'d Stmt>);
-        let mut loose: HashMap<(InstanceId, ObjectId), Loose<'_>> = HashMap::new();
-        for c in &way.commits {
-            let others: Vec<_> = match way.back {
-                false => c.others.iter().collect(),
-                true => c.others.iter().rev().collect(),
-            };
-            for o in others {
-                let sides = sides!(o.instance, o.object);
-                match &o.what {
-                    Unseen::Class {
-                        iri,
-                        added,
-                        defines,
-                    } => {
-                        let n = if *added != way.back { 1 } else { -1 };
-                        sides.class(self.core.strings.get(*iri), *defines, n);
-                    }
-                    Unseen::Statements(old, new) => {
-                        let (old, new) = if way.back { (new, old) } else { (old, new) };
-                        let (gone, come) = loose.entry((o.instance, o.object)).or_default();
-                        for s in old.iter().filter(|s| !new.contains(s)) {
-                            match come.iter().position(|x| *x == s) {
-                                Some(at) => drop(come.remove(at)),
-                                None => gone.push(s),
-                            }
-                        }
-                        for s in new.iter().filter(|s| !old.contains(s)) {
-                            match gone.iter().position(|x| *x == s) {
-                                Some(at) => drop(gone.remove(at)),
-                                None => come.push(s),
-                            }
-                        }
+            let steps = steps!(op.instance(), object);
+            match op {
+                Op::Create { class, defines, .. } | Op::Delete { class, defines, .. } => {
+                    let came = matches!(op, Op::Create { .. });
+                    if let Some(c) = class {
+                        let iri = self.profiles.class(c).iri();
+                        steps.classes.push((iri, defines, came));
                     }
                 }
-            }
-        }
-        for op in net(ops) {
-            let Some(object) = op.object() else { continue };
-            let sides = sides!(op.instance(), object);
-            match op {
                 Op::Set {
                     attribute,
                     old,
                     new,
                     ..
                 } => {
-                    let entries = |all: &crate::Values| -> Vec<Entry<'_>> {
-                        let all = all.get(self);
-                        all.map(|value| Entry::Attribute {
-                            attribute,
-                            value,
-                            source_text: None,
-                        })
-                        .collect()
+                    let entry = |value| Entry::Attribute {
+                        attribute,
+                        value,
+                        source_text: None,
                     };
-                    let (gone, come) = apart((self, entries(&old)), (self, entries(&new)));
-                    sides.removed.extend(gone);
-                    sides.added.extend(come);
+                    steps.gone.extend(old.get(self).map(entry));
+                    steps.come.extend(new.get(self).map(entry));
                 }
-                Op::Link { end, target, .. } => sides.added.push(Entry::Reference { end, target }),
+                Op::Link { end, target, .. } => steps.come.push(Entry::Reference { end, target }),
                 Op::Unlink { end, target, .. } => {
-                    sides.removed.push(Entry::Reference { end, target });
+                    steps.gone.push(Entry::Reference { end, target });
                 }
                 _ => {}
             }
         }
-        for (key, (gone, come)) in loose {
-            let sides = sides!(key.0, key.1);
-            let entry = |s| Entry::Undeclared(self.statement(s));
-            sides.removed.extend(gone.into_iter().map(entry));
-            sides.added.extend(come.into_iter().map(entry));
+        for o in way.commits.iter().flat_map(|c| &c.others) {
+            let steps = steps!(o.instance, o.object);
+            match &o.what {
+                Unseen::Class {
+                    iri,
+                    added,
+                    defines,
+                } => {
+                    let iri = self.core.strings.get(*iri);
+                    steps.classes.push((iri, *defines, *added != way.back));
+                }
+                Unseen::Statements(old, new) => {
+                    let (old, new) = if way.back { (new, old) } else { (old, new) };
+                    let entry = |s| Entry::Undeclared(self.statement(s));
+                    steps.gone.extend(old.iter().map(entry));
+                    steps.come.extend(new.iter().map(entry));
+                }
+            }
         }
         let mut out = BTreeMap::new();
-        for ((instance, object), sides) in all {
+        for ((instance, object), steps) in all {
             let object = self.object_by_id(object);
-            let d = out.entry(instance).or_insert_with(|| Difference {
-                old: self,
-                new: self,
-                removed: vec![],
-                added: vec![],
-            });
-            sides.finish(object, object, d);
+            let now = Said::of(self, &parts_in(object, self.instance(instance)));
+            let old = steps.back(self, &now);
+            let d = out
+                .entry(instance)
+                .or_insert_with(|| Difference::new(self, self));
+            d.push((object, old), (object, now));
         }
         out.retain(|_, d| !d.is_empty());
         Ok(out)
@@ -288,12 +358,7 @@ impl<'d> Instance<'d> {
             a.has_profiles_of(b),
             "instances with different profile sets"
         );
-        let mut out = Difference {
-            old: a,
-            new: b,
-            removed: vec![],
-            added: vec![],
-        };
+        let mut out = Difference::new(a, b);
         for (one, other) in [(old, self), (self, old)] {
             let is_old = std::ptr::eq(one.ds, a) && one.id == old.id;
             let mut seen = HashSet::new();
@@ -309,24 +374,12 @@ impl<'d> Instance<'d> {
                     // already compared
                     continue;
                 }
-                let mut sides = Sides::default();
-                let sign = if is_old { -1 } else { 1 };
-                own.iter()
-                    .for_each(|f| sides.class(f.class_iri(), f.defines(), sign));
-                others
-                    .iter()
-                    .for_each(|f| sides.class(f.class_iri(), f.defines(), -sign));
-                let entries = |all: &[Fragment<'d>]| all.iter().flat_map(|f| f.entries()).collect();
-                let (mine, theirs) = apart((one.ds, entries(&own)), (other.ds, entries(&others)));
-                if is_old {
-                    (sides.removed, sides.added) = (mine, theirs);
-                } else {
-                    (sides.removed, sides.added) = (theirs, mine);
-                }
                 let twin = twin.unwrap_or(object);
+                let own = (object, Said::of(one.ds, &own));
+                let others = (twin, Said::of(other.ds, &others));
                 match is_old {
-                    true => sides.finish(object, twin, &mut out),
-                    false => sides.finish(twin, object, &mut out),
+                    true => out.push(own, others),
+                    false => out.push(others, own),
                 }
             }
         }
@@ -346,19 +399,82 @@ fn parts_in<'d>(object: Object<'d>, instance: Instance<'d>) -> Vec<Fragment<'d>>
     all.filter(|f| f.instance().id() == instance.id).collect()
 }
 
-/// Takes out what both sides have.
+/// Takes out what both sides have, as often as both have it.
 fn apart<'d>(
     (da, a): (&'d Dataset, Vec<Entry<'d>>),
-    (db, mut b): (&'d Dataset, Vec<Entry<'d>>),
+    (db, b): (&'d Dataset, Vec<Entry<'d>>),
 ) -> (Vec<Entry<'d>>, Vec<Entry<'d>>) {
+    let is_long = a.len().saturating_mul(b.len()) > LONG;
+    let mut places: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (i, y) in b.iter().enumerate() {
+        places.entry(code(db, y, is_long)).or_default().push(i);
+    }
+    let mut taken = vec![false; b.len()];
     let mut only = vec![];
     for x in a {
-        match b.iter().position(|y| same_entry((da, &x), (db, y))) {
-            Some(at) => drop(b.remove(at)),
+        let near = places.get_mut(&code(da, &x, is_long));
+        let found = near.and_then(|near| {
+            let at = near
+                .iter()
+                .position(|i| same_entry((da, &x), (db, &b[*i])))?;
+            Some(near.remove(at))
+        });
+        match found {
+            Some(i) => taken[i] = true,
             None => only.push(x),
         }
     }
-    (only, b)
+    let rest = b.into_iter().zip(taken).filter(|x| !x.1).map(|x| x.0);
+    (only, rest.collect())
+}
+/// Takes out repeats: a file that says something twice says no more than once.
+fn distinct<'d>(ds: &'d Dataset, all: Vec<Entry<'d>>) -> Vec<Entry<'d>> {
+    let is_long = all.len().saturating_mul(all.len()) > LONG;
+    let mut places: HashMap<u64, Vec<usize>> = HashMap::new();
+    let mut out: Vec<Entry<'d>> = Vec::with_capacity(all.len());
+    for x in all {
+        let near = places.entry(code(ds, &x, is_long)).or_default();
+        if !near.iter().any(|i| same_entry((ds, &x), (ds, &out[*i]))) {
+            near.push(out.len());
+            out.push(x);
+        }
+    }
+    out
+}
+/// From this many pairs on, entries are looked up instead of compared one by one.
+const LONG: usize = 4096;
+/// The same number for entries that are the same. Always 0 for short lists.
+fn code(ds: &Dataset, e: &Entry<'_>, is_long: bool) -> u64 {
+    if !is_long {
+        return 0;
+    }
+    let mut h = DefaultHasher::new();
+    match e {
+        Entry::Attribute {
+            attribute, value, ..
+        } => {
+            attribute.hash(&mut h);
+            match value {
+                Value::Float(x) if *x == 0.0 => 0.hash(&mut h),
+                Value::Float(x) if !x.is_nan() => x.to_bits().hash(&mut h),
+                Value::Text(t) => t.hash(&mut h),
+                _ => {}
+            }
+        }
+        Entry::Reference { end, target } => {
+            end.hash(&mut h);
+            ds.object_by_id(*target).iri().hash(&mut h);
+        }
+        Entry::Undeclared(s) => {
+            s.predicate.hash(&mut h);
+            match &s.value {
+                StatementValue::Object(o) => ds.object_by_id(*o).iri().hash(&mut h),
+                StatementValue::Iri(t) | StatementValue::Text { text: t, .. } => t.hash(&mut h),
+                StatementValue::Nested(_) => {}
+            }
+        }
+    }
+    h.finish()
 }
 
 fn same_object(a: (&Dataset, ObjectId), b: (&Dataset, ObjectId)) -> bool {
@@ -392,7 +508,8 @@ fn same_value(a: &Value<'_>, b: &Value<'_>) -> bool {
     match (a, b) {
         (Value::Float(x), Value::Float(y)) => x == y || (x.is_nan() && y.is_nan()),
         (Value::Compound(x), Value::Compound(y)) => {
-            let (gone, come) = apart((x.ds, x.entries().collect()), (y.ds, y.entries().collect()));
+            let own = distinct(x.ds, x.entries().collect());
+            let (gone, come) = apart((x.ds, own), (y.ds, distinct(y.ds, y.entries().collect())));
             x.class() == y.class() && gone.is_empty() && come.is_empty()
         }
         (x, y) => x == y,

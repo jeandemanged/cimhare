@@ -17,7 +17,7 @@ use crate::store::{
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard, TryLockError};
+use std::sync::{Arc, Mutex, RwLock, TryLockError};
 use std::time::SystemTime;
 
 /// Imports files, or all `.rdf` files of directories. `name` is the first path by default.
@@ -427,8 +427,12 @@ impl Model {
         path: &Path,
         options: &WriteOptions,
     ) -> Result<WriteReport, ModelError> {
-        let state = self.state.write().map_err(|_| ModelError::Broken)?;
-        self.write_differences(state, io::Base::Since(checkpoint), path, options)
+        let mut state = self.state.write().map_err(|_| ModelError::Broken)?;
+        let base = io::Base::Since(checkpoint);
+        let (report, events) = self.write_differences(&mut state, base, path, options)?;
+        drop(state);
+        self.deliver(events);
+        Ok(report)
     }
     /// The same from the files of another model.
     pub fn write_differences_from(
@@ -446,7 +450,7 @@ impl Model {
         let first = std::ptr::from_ref(self) < std::ptr::from_ref(base);
         let own = || self.state.write().map_err(|_| ModelError::Broken);
         let other = || base.state.read().map_err(|_| ModelError::Broken);
-        let (state, old) = if first {
+        let (mut state, old) = if first {
             let state = own()?;
             (state, other()?)
         } else {
@@ -454,22 +458,25 @@ impl Model {
             (own()?, old)
         };
         let from = old.dataset.as_ref().ok_or(ModelError::Broken)?;
-        self.write_differences(state, io::Base::Dataset(from), path, options)
+        let base = io::Base::Dataset(from);
+        let (report, events) = self.write_differences(&mut state, base, path, options)?;
+        // listeners can use both
+        drop(state);
+        drop(old);
+        self.deliver(events);
+        Ok(report)
     }
     fn write_differences(
         &self,
-        mut state: RwLockWriteGuard<'_, State>,
+        state: &mut State,
         base: io::Base<'_>,
         path: &Path,
         options: &WriteOptions,
-    ) -> Result<WriteReport, ModelError> {
+    ) -> Result<(WriteReport, Vec<Event>), ModelError> {
         let ds = state.dataset.as_mut().ok_or(ModelError::Broken)?;
         let before = ds.journal().next_number();
         let report = io::write_differences(ds, base, path, options)?;
-        let events = self.committed(ds, before);
-        drop(state);
-        self.deliver(events);
-        Ok(report)
+        Ok((report, self.committed(ds, before)))
     }
 
     /// Says whether [`apply`](Self::apply) would accept the changes. Deletions and removed mandatory
