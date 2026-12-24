@@ -227,17 +227,19 @@ impl Dataset {
         };
         t.cells.rows = Arc::new(used.iter().map(number).collect());
         t.extra.rows = Arc::clone(&t.cells.rows);
+        // removed instances are left out, and the others numbered again
+        let kept: Vec<u32> = self.instances().map(|i| i.id().0).collect();
         for tab in &core.tables {
             // an undone load leaves empty tables of instances that are gone
-            if (tab.instance as usize) < self.instances.len() {
-                t.push(0, tab)?;
+            if let Ok(number) = kept.binary_search(&tab.instance) {
+                t.push(0, number as u32, tab)?;
             }
         }
         for (tab, used) in core.compounds.iter().zip(&used) {
             let gone = (0..).zip(used).filter(|u| !u.1);
             let gone: Vec<u32> = gone.map(|u| u.0).collect();
             if gone.is_empty() {
-                t.push(1, tab)?;
+                t.push(1, tab.instance, tab)?;
             } else {
                 let mut tab = tab.clone();
                 tab.undeclared.retain(|u| used[u.0 as usize]);
@@ -246,14 +248,14 @@ impl Dataset {
                     c.source.retain(|e| used[e.0 as usize]);
                 }
                 tab.remove_rows(&gone);
-                t.push(1, &tab)?;
+                t.push(1, tab.instance, &tab)?;
             }
         }
         t.arrays(&mut a);
 
         let mut i = InstanceArrays::default();
-        for inst in &self.instances {
-            i.push(inst)?;
+        for k in &kept {
+            i.push(&self.instances[*k as usize])?;
         }
         i.arrays(&mut a);
 
@@ -404,9 +406,9 @@ struct TableArrays {
 }
 
 impl TableArrays {
-    fn push(&mut self, kind: u8, tab: &Tab) -> Result<(), BinaryError> {
+    fn push(&mut self, kind: u8, instance: u32, tab: &Tab) -> Result<(), BinaryError> {
         self.kind.push(kind);
-        self.instance.push(tab.instance);
+        self.instance.push(instance);
         self.class.push(tab.class.map_or(NONE, |c| c.index()));
         self.class_iri.push(tab.class_iri);
         self.rows.push(tab.rows);
@@ -1154,6 +1156,7 @@ impl<'a> Decoder<'a> {
                 state: FileState {
                     changed: changed.one()?,
                     published: published.one()?,
+                    removed: false,
                 },
             });
         }

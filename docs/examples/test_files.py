@@ -68,3 +68,22 @@ def test_several_files(ds: cgmes3.Dataset) -> None:
     assert load.p == 1  # the first file counts
     assert len(ds.conflicts()) == 1
     # --8<-- [end:set-in]
+
+
+def test_remove(folder: Path) -> None:
+    # --8<-- [start:remove]
+    day = folder.parent / "MicroGrid-Type3/IGMs"
+    ds = cgmes3.read(
+        day / "20171002T0930Z_ENTSO-E_EQ_BD_2.xml",
+        day / "20210422T2230Z_1D_BE_EQ_001.xml",
+        day / "20210423T0830Z_1D_BE_SSH_001.xml",  # 8:30
+    )
+    load = ds.conform_load("cb459405-cc14-4215-a45c-416789205904")
+    assert load.p == 200
+
+    ds.remove(ds.instance(cgmes3.Profiles.SSH))
+    assert load.p is None
+
+    ds.add(day / "20210423T0930Z_1D_BE_SSH_001.xml")  # 9:30
+    assert load.p == 195
+    # --8<-- [end:remove]

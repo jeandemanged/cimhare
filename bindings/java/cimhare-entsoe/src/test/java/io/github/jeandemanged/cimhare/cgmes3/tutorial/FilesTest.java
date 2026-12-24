@@ -84,4 +84,24 @@ class FilesTest extends MicroGrid {
             // --8<-- [end:set-in]
         }
     }
+
+    @Test
+    void remove() {
+        // --8<-- [start:remove]
+        var day = folder.resolveSibling("MicroGrid-Type3").resolve("IGMs");
+        try (var ds = Cgmes3Dataset.read(
+                day.resolve("20171002T0930Z_ENTSO-E_EQ_BD_2.xml"),
+                day.resolve("20210422T2230Z_1D_BE_EQ_001.xml"),
+                day.resolve("20210423T0830Z_1D_BE_SSH_001.xml"))) { // 8:30
+            ConformLoad load = ds.conformLoad("cb459405-cc14-4215-a45c-416789205904");
+            assertEquals(200, load.p());
+
+            ds.remove(ds.instance(Profiles.SSH));
+            assertFalse(load.hasP());
+
+            ds.add(day.resolve("20210423T0930Z_1D_BE_SSH_001.xml")); // 9:30
+            assertEquals(195, load.p());
+        }
+        // --8<-- [end:remove]
+    }
 }

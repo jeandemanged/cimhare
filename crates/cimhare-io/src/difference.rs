@@ -93,6 +93,7 @@ pub fn apply(
 
 /// What the header of a complete model says that matters to differences.
 pub(crate) struct Model {
+    id: InstanceId,
     name: String,
     /// The ids it has and had, as differences can all supersede the first version. See [`key`].
     ids: Vec<String>,
@@ -114,6 +115,7 @@ impl Model {
         let mut ids = keys(&info.earlier);
         ids.extend(info.model.iter().map(|m| key(m).to_owned()));
         Model {
+            id: i.id(),
             name: info.name.clone(),
             ids,
             shared: keys(&info.shared),
@@ -121,13 +123,14 @@ impl Model {
             profiles: info.profiles.clone(),
         }
     }
-    /// A model that is not loaded yet.
-    pub fn new(source: &Source<'_>, head: &Head, set: &ProfileSet) -> Self {
+    /// A model that is not loaded yet, with the id that it will have in the dataset.
+    pub fn new(id: InstanceId, source: &Source<'_>, head: &Head, set: &ProfileSet) -> Self {
         let h = head.header().unwrap_or_default();
-        let id = Some(key(h.id)).filter(|i| !i.is_empty());
+        let model = Some(key(h.id)).filter(|i| !i.is_empty());
         Model {
+            id,
             name: head.name.as_ref().unwrap_or(&source.name).clone(),
-            ids: id.map(str::to_owned).into_iter().collect(),
+            ids: model.map(str::to_owned).into_iter().collect(),
             shared: vec![],
             supersedes: h.supersedes.iter().map(|i| key(i).to_owned()).collect(),
             profiles: profiles(&h, set),
@@ -211,7 +214,7 @@ pub(crate) fn plan(
                 _ => m.shared.push(id.clone()),
             }
         }
-        let ids = targets.iter().map(|i| InstanceId::from_index(*i as u32));
+        let ids = targets.iter().map(|i| models[*i].id);
         steps.push(Step {
             difference,
             targets: ids.collect(),

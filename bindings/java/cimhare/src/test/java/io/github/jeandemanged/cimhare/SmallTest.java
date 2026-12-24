@@ -537,6 +537,43 @@ class SmallTest {
     }
 
     @Test
+    void removeAFile() {
+        try (var ds = read()) {
+            var eq = ds.instances().get(0);
+            var ssh = ds.newFile("SSH");
+            ssh.describe("_far", "Line").set("name", "far");
+            try (var start = ds.checkpoint("before")) {
+                ds.remove(ssh);
+                assertEquals(List.of(eq), ds.instances());
+                assertTrue(ssh.isRemoved());
+                assertFalse(eq.isRemoved());
+                assertNull(ds.get("_far"));
+                assertEquals("new-2-SSH.xml", ssh.name());
+                assertNotNull(ssh.header().id());
+                var changes = start.changes();
+                assertEquals(Change.Kind.REMOVE_FILE, changes.get(changes.size() - 1).kind());
+                assertEquals(ssh, changes.get(changes.size() - 1).file());
+                assertThrows(EditException.class, () -> ds.remove(ssh));
+                assertThrows(EditException.class, () -> ssh.describe("_far", "Line"));
+                assertThrows(EditException.class, () -> ssh.header().setVersion("2"));
+                assertNotEquals(ssh, ds.newFile("SSH"));
+                ds.undo();
+                ds.undo();
+            }
+            assertEquals(List.of(eq, ssh), ds.instances());
+            assertFalse(ssh.isRemoved());
+
+            // as part of an edit
+            try (var edit = ds.edit()) {
+                ds.get("_1").set("name", "alone");
+                edit.remove(ssh);
+                edit.commit();
+            }
+            assertEquals(List.of(eq), ds.instances());
+        }
+    }
+
+    @Test
     void headersAndWhatFilesSay() {
         try (var ds = read()) {
             var eq = ds.instances().get(0);

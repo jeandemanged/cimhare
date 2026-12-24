@@ -11,6 +11,10 @@ the C ABI and the binary format.
   `io.github.jeandemanged:cimhare-entsoe`, with the same packages.
 - `wrap` refuses a dataset that already has the classes of another typed package. Before, its objects lost their types in
   Python, or had the wrong ones in Java.
+- `ds.remove(file)` takes a file out of a dataset with all that it says, for example to replace the SSH of one hour by
+  the next. It is one commit, or part of an edit. `is_removed` (Java: `isRemoved`) tells whether a file still is in the
+  dataset. In C: `cimhare_edit_remove`, `cimhare_instance_is_removed`, and `cimhare_instances` for the ids of the files,
+  which are no longer `0` to the number minus 1.
 - Files by profile: `ds.instance("EQ")` gives the only file with a profile, and `ds.instances_of("EQ")` (Java:
   `instancesOf`) all of them. In C: `cimhare_instance_of`, `cimhare_instances_of`. The typed packages have the
   keywords as constants, such as `Profiles.EQ`.

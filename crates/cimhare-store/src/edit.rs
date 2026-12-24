@@ -409,6 +409,7 @@ impl<'d> Transaction<'d> {
         attribute: AttrId,
         value: Value<'_>,
     ) -> Result<(), EditError> {
+        self.check_here(instance)?;
         self.check(self.ds.object_by_id(object), attribute, value)?;
         let places = self.place_in(instance, object, PropertyId::Attribute(attribute));
         self.put(object, attribute, value, places)
@@ -465,6 +466,7 @@ impl<'d> Transaction<'d> {
         class: ClassId,
         iri: Option<&str>,
     ) -> Result<ObjectId, EditError> {
+        self.check_here(instance)?;
         if !self.ds.profiles.profiles().any(|p| p.defines(class)) {
             return Err(self.not_concrete(class));
         }
@@ -531,6 +533,30 @@ impl<'d> Transaction<'d> {
             .collect();
         Ok(self.ds.add_instance(&mut self.log, info, header))
     }
+    /// Removes an instance from the dataset, with all that it says. Files on disk are not touched.
+    ///
+    /// Objects that only this instance describes are gone. The others keep what other instances say.
+    /// References to objects that are gone stay, also mandatory ones, and are
+    /// [unresolved](Dataset::unresolved): the instance that replaces this one can describe them again.
+    pub fn remove_instance(&mut self, instance: InstanceId) -> Result<(), EditError> {
+        self.check_here(instance)?;
+        if !self.removed.is_empty() {
+            // what it lacked no longer counts
+            let fragments = self.ds.instance(instance).fragments();
+            let own: HashSet<_> = fragments.map(|f| f.object().id()).collect();
+            self.removed.retain(|(o, _)| !own.contains(o));
+        }
+        self.ds.remove_instance(&mut self.log, instance);
+        Ok(())
+    }
+    fn check_here(&self, instance: InstanceId) -> Result<(), EditError> {
+        if !self.ds.is_removed(instance) {
+            return Ok(());
+        }
+        let data = self.ds.instances.get(instance.index());
+        let name = data.map_or("", |d| &d.info.name).to_owned();
+        Err(EditError::Removed(name))
+    }
     /// Adds an object to an instance as `rdf:about`, without defining it. This is how an SSH file
     /// describes equipment that its EQ file defines, also when that EQ is not loaded. If the instance
     /// already describes the object, nothing changes.
@@ -558,6 +584,7 @@ impl<'d> Transaction<'d> {
         iri: &str,
         class: ClassId,
     ) -> Result<Option<ObjectId>, EditError> {
+        self.check_here(instance)?;
         let here = self.ds.instance(instance);
         let used = |p: cimhare_meta::Profile<'_>| p.class_usage(class);
         let mut usage = here.profiles().filter_map(used);
@@ -742,6 +769,7 @@ impl<'d> Transaction<'d> {
         end: EndId,
         target: ObjectId,
     ) -> Result<(), EditError> {
+        self.check_here(instance)?;
         self.link_to(Some(instance), object, end, target)
     }
     /// Removes a link from all instances. Returns whether there was one.
@@ -947,6 +975,9 @@ pub enum EditError {
     /// No instance defines the object, so a value cannot add it to another one.
     #[error("no file defines {0}, so it cannot be added to another one")]
     NotDefined(String),
+    /// The instance is no longer in the dataset.
+    #[error("the file {0} was removed from the dataset")]
+    Removed(String),
     /// The system gave no random number for a new identifier.
     #[error("cannot make a new identifier: {0}")]
     NoRandom(String),

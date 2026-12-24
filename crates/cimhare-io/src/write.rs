@@ -285,6 +285,9 @@ fn names(
         if !seen.insert(i) {
             continue;
         }
+        if dataset.is_removed(i) {
+            return Err(WriteError::Removed(dataset.instance(i).info().name.clone()));
+        }
         if let Some(p) = &options.profiles
             && !dataset
                 .instance(i)
@@ -691,6 +694,9 @@ pub enum WriteError {
     /// Two instances have the same file name.
     #[error("two instances are named {0}")]
     SameName(String),
+    /// The instance is no longer in the dataset.
+    #[error("the file {0} was removed from the dataset")]
+    Removed(String),
     /// References that neither their file nor a file it depends on defines, with [`Check::Fail`].
     #[error("{} references that the files written and their dependencies do not define", .0.len())]
     Missing(Vec<Missing>),

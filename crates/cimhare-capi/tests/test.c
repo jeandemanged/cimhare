@@ -587,6 +587,29 @@ int main(int argc, char **argv) {
   FAILS(cimhare_edit_set(e, far, r_id, &x, NONE), EDIT); /* r is in EQ, which does not define it */
   OK(cimhare_edit_commit(e));
 
+  /* a file taken out, in one commit; its id stays its own */
+  bool removed;
+  cimhare_checkpoint *with_ssh = NULL;
+  OK(cimhare_checkpoint_new(ds, none, &with_ssh));
+  OK(cimhare_edit_new(ds, &e));
+  FAILS(cimhare_edit_remove(e, 99), ARGUMENT);
+  OK(cimhare_edit_remove(e, ssh));
+  OK(cimhare_edit_commit(e));
+  OK(cimhare_edit_new(ds, &e));
+  FAILS(cimhare_edit_remove(e, ssh), EDIT);
+  OK(cimhare_edit_commit(e));
+  CHECK(cimhare_instance_count(ds) == 1);
+  OK(cimhare_instances(ds, &from));
+  CHECK(from.len == 1 && from.ptr[0] == 0);
+  OK(cimhare_instance_is_removed(ds, ssh, &removed));
+  CHECK(removed);
+  OK(cimhare_instance_describe(ds, ssh, &ii));
+  CHECK(is(ii.name, "ssh.xml"));
+  OK(cimhare_undo_to(with_ssh));
+  cimhare_checkpoint_free(with_ssh);
+  OK(cimhare_instance_is_removed(ds, ssh, &removed));
+  CHECK(!removed && cimhare_instance_count(ds) == 2);
+
   /* journal: messages, history, net effect, undo, listeners */
   cimhare_checkpoint *cp = NULL;
   OK(cimhare_checkpoint_new(ds, str("start"), &cp));

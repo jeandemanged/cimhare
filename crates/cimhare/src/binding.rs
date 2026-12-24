@@ -217,6 +217,8 @@ pub enum Change {
         objects: Vec<ObjectId>,
         cascade: bool,
     },
+    /// Removes a file with all it says: see [`Transaction::remove_instance`](cimhare_store::Transaction::remove_instance).
+    Remove { instance: InstanceId },
 }
 
 /// One thing files say about an object.
@@ -728,6 +730,7 @@ impl Model {
                     let values: Vec<&str> = values.iter().map(String::as_str).collect();
                     io::set_header_field(&mut t, *instance, *field, &values)?;
                 }
+                Change::Remove { instance } => t.remove_instance(*instance)?,
                 Change::Delete { objects, cascade } => {
                     let mode = match cascade {
                         true => DeleteMode::Cascade,

@@ -149,6 +149,9 @@ pub fn loaded(ds: &Dataset) -> Vec<Triples> {
         }
         out.push(t);
     }
+    // ids have gaps once a file was removed
+    let ids: Vec<_> = ds.instances().map(|i| i.id()).collect();
+    let at = |i: InstanceId| ids.iter().position(|x| *x == i).unwrap();
     for table in ds.tables() {
         for (row, o) in table.objects().iter().enumerate() {
             let f = table.fragment(row);
@@ -158,7 +161,7 @@ pub fn loaded(ds: &Dataset) -> Vec<Triples> {
                     .column(PropertyId::Attribute(a))
                     .and_then(|c| c.source_text(row))
             };
-            fragment(p, ds, f, &odd, &mut out[table.instance().id().index()]);
+            fragment(p, ds, f, &odd, &mut out[at(table.instance().id())]);
         }
     }
     for f in ds
@@ -166,7 +169,7 @@ pub fn loaded(ds: &Dataset) -> Vec<Triples> {
         .flat_map(|o| o.fragments())
         .filter(|f| f.class().is_none())
     {
-        fragment(p, ds, f, &|_| None, &mut out[f.instance().id().index()]);
+        fragment(p, ds, f, &|_| None, &mut out[at(f.instance().id())]);
     }
     out
 }

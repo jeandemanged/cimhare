@@ -120,7 +120,9 @@ final class Native {
     static final MethodHandle write_files = status("cimhare_write_files", ADDRESS, STR, ADDRESS, ADDRESS);
     static final MethodHandle write_arrow = status("cimhare_write_arrow", ADDRESS, STR, ADDRESS);
     static final MethodHandle edit_header = status("cimhare_edit_header", ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG);
-    static final MethodHandle instance_count = fn("cimhare_instance_count", JAVA_INT, ADDRESS);
+    static final MethodHandle instances = status("cimhare_instances", ADDRESS, ADDRESS);
+    static final MethodHandle instance_is_removed = status("cimhare_instance_is_removed", ADDRESS, JAVA_INT, ADDRESS);
+    static final MethodHandle edit_remove = status("cimhare_edit_remove", ADDRESS, JAVA_INT);
     static final MethodHandle instance_name = status("cimhare_instance_name", ADDRESS, JAVA_INT, ADDRESS);
     static final MethodHandle instance_of = status("cimhare_instance_of", ADDRESS, STR, ADDRESS);
     static final MethodHandle instances_of = status("cimhare_instances_of", ADDRESS, STR, ADDRESS);

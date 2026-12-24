@@ -7,7 +7,7 @@ use crate::*;
 use cimhare::binding::SaidValue;
 use cimhare::io::DifferenceConflict;
 use cimhare::meta::ProfileId;
-use cimhare::store::Object;
+use cimhare::store::{InstanceId, Object};
 
 /// A file, with its model header. Text of the header is as in the file.
 #[repr(C)]
@@ -88,6 +88,40 @@ pub unsafe extern "C" fn cimhare_instance_of(
         let (d, name, out) = unsafe { (get(dataset)?, text(profile)?, result(out)?) };
         d.with(|ds| {
             out.write(names::instance(ds, name)?.index() as u32);
+            Ok(())
+        })
+    })
+}
+/// All instances (files), in load order. An id stays the same as long as the dataset has the file, and is
+/// not given to another one after `cimhare_edit_remove`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_instances(
+    dataset: *const cimhare_dataset,
+    out: *mut cimhare_ids,
+) -> cimhare_status {
+    call(|keep| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (d, out) = unsafe { (get(dataset)?, result(out)?) };
+        d.with(|ds| {
+            out.write(keep.ids(ds.instances().map(|i| i.id().index() as u32).collect()));
+            Ok(())
+        })
+    })
+}
+/// Whether an instance is no longer in the dataset. It still has its name and header, but describes
+/// nothing, and changing or writing it fails.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_instance_is_removed(
+    dataset: *const cimhare_dataset,
+    instance: u32,
+    out: *mut bool,
+) -> cimhare_status {
+    call(|_| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (d, out) = unsafe { (get(dataset)?, result(out)?) };
+        d.with(|ds| {
+            // one whose addition was undone has no id any more
+            out.write(ds.is_removed(InstanceId::from_index(instance)));
             Ok(())
         })
     })
@@ -438,7 +472,7 @@ pub unsafe extern "C" fn cimhare_new_file(
                 .iter()
                 .map(|k| profiles_of(ds.profile_set(), k))
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok((ids.concat(), ds.instances().len()))
+            Ok((ids.concat(), ds.next_instance().index()))
         })?;
         let model = io::NewModel {
             name: one(o.name)?

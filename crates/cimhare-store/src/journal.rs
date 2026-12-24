@@ -45,9 +45,9 @@ pub enum Op {
         /// The new instance.
         instance: InstanceId,
     },
-    /// An instance was removed; only in the opposite of a change.
+    /// An instance was removed. It comes after the changes that removed what it said.
     RemoveInstance {
-        /// The instance, which was the last.
+        /// The instance.
         instance: InstanceId,
     },
     /// The model id or header of an instance changed. Both are read from the dataset.
@@ -368,6 +368,10 @@ impl Journal {
     /// The number the next commit will have.
     pub fn next_number(&self) -> u64 {
         self.next
+    }
+    /// Whether something can be undone or redone.
+    pub(crate) fn has_logs(&self) -> bool {
+        !self.commits.is_empty() || !self.undone.is_empty() || self.load.is_some()
     }
     pub(crate) fn shift_tables(&mut self, at: u32) {
         self.each_table(|t| *t += u32::from(*t >= at));
@@ -802,6 +806,15 @@ fn net(path: Vec<Op>) -> Vec<Op> {
             }
         }
     }
+    // nothing is left of an instance that was removed; one that was also added gives nothing
+    let (mut removed, mut instances): (Vec<_>, Vec<_>) = instances
+        .into_iter()
+        .partition(|(_, op)| matches!(op, Op::RemoveInstance { .. }));
+    let ids = |of: &[(usize, Op)]| -> HashSet<_> { of.iter().map(|x| x.1.instance()).collect() };
+    let (added, gone) = (ids(&instances), ids(&removed));
+    instances.retain(|x| !gone.contains(&x.1.instance()));
+    removed.retain(|x| !added.contains(&x.1.instance()));
+    headers.retain(|i| !gone.contains(i));
     let mut first: Vec<(usize, Op)> = instances;
     let mut middle: Vec<(usize, Op)> = vec![];
     let mut last: Vec<(usize, Op)> = vec![];
@@ -868,7 +881,7 @@ fn net(path: Vec<Op>) -> Vec<Op> {
         }
     }
     let mut out = vec![];
-    for mut part in [first, middle, last] {
+    for mut part in [first, middle, last, removed] {
         part.sort_by_key(|p| p.0);
         out.extend(part.into_iter().map(|p| p.1));
     }

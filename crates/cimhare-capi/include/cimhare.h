@@ -1537,7 +1537,7 @@ enum cimhare_status cimhare_edit_header(struct cimhare_edit *edit,
                                         size_t value_count);
 
 /**
- * Number of instances (files). Their ids are `0` to the number minus 1, in load order.
+ * Number of instances (files). `cimhare_instances` gives their ids.
  */
 uint32_t cimhare_instance_count(const struct cimhare_dataset *dataset);
 
@@ -1714,6 +1714,13 @@ enum cimhare_status cimhare_edit_delete(struct cimhare_edit *edit,
                                         bool cascade);
 
 /**
+ * Removes a file from the dataset with all that it says; the file on disk is not touched. Objects that
+ * only it describes are gone, and references to them from other files stay, unresolved.
+ */
+enum cimhare_status cimhare_edit_remove(struct cimhare_edit *edit,
+                                        uint32_t instance);
+
+/**
  * Applies all changes, or none if it fails, and frees the edit in both cases.
  */
 enum cimhare_status cimhare_edit_commit(struct cimhare_edit *edit);
@@ -1736,6 +1743,21 @@ enum cimhare_status cimhare_instance_describe(const struct cimhare_dataset *data
 enum cimhare_status cimhare_instance_of(const struct cimhare_dataset *dataset,
                                         struct cimhare_str profile,
                                         uint32_t *out);
+
+/**
+ * All instances (files), in load order. An id stays the same as long as the dataset has the file, and is
+ * not given to another one after `cimhare_edit_remove`.
+ */
+enum cimhare_status cimhare_instances(const struct cimhare_dataset *dataset,
+                                      struct cimhare_ids *out);
+
+/**
+ * Whether an instance is no longer in the dataset. It still has its name and header, but describes
+ * nothing, and changing or writing it fails.
+ */
+enum cimhare_status cimhare_instance_is_removed(const struct cimhare_dataset *dataset,
+                                                uint32_t instance,
+                                                bool *out);
 
 /**
  * The files that have a profile, given by URI or keyword (`EQ`), in load order.

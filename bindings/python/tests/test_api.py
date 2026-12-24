@@ -469,6 +469,54 @@ def test_new_file(ds):
         ds.new_file("XX")
 
 
+def test_remove(ds):
+    a, b = ds.instances
+    line = ds["_1"]
+    seen = []
+    start = ds.checkpoint()
+    with ds.subscribe(seen.append):
+        ds.remove(b)
+        assert ds.instances == [a] and b.is_removed and not a.is_removed
+        assert line.instances == [a] and [p.iri for p in line.Pins] == [ds["_p"].iri]
+        assert "_r" not in ds
+        # nothing refers to it any more
+        assert "_gone" not in [o.iri for o in ds.unresolved]
+        assert b.name == "input-2" and b.header.version == "001"
+        assert any(iri.endswith("_r") for iri in seen[0].deleted) and line.iri not in seen[0].deleted
+        assert seen[0][-1].kind == "remove_file" and seen[0][-1].instance == b
+        for refused in (
+            lambda: ds.remove(b),
+            lambda: b.describe("_1", "Line"),
+            lambda: line.set_in(b, "name", "x"),
+            lambda: setattr(b.header, "version", "2"),
+        ):
+            with pytest.raises(cimhare.EditError, match="input-2 was removed"):
+                refused()
+        # a file read later gets another name and does not become the old one
+        ds.add(B, record=True)
+        assert [i.name for i in ds.instances] == ["input-1", "input-3"] and b.is_removed
+        assert ds.instances[1] != b and ds["_r"].is_resolved
+        ds.remove(ds.instances[1])
+        ds.undo_to(start)
+    assert not b.is_removed and b in ds.instances
+
+
+def test_remove_in_a_block(ds):
+    a, b = ds.instances
+    with pytest.raises(ZeroDivisionError), ds.edit():
+        ds.remove(b)
+        raise ZeroDivisionError
+    assert ds.instances == [a, b]
+    with ds.edit("without b"):
+        ds["_1"].r = 9.0
+        ds.remove(b)
+        assert ds.instances == [a, b]       # reads give the old state until the end
+    assert ds.instances == [a] and ds["_1"].r == 9.0
+    other = cimhare.read(A, profiles=ds.profiles)
+    with pytest.raises(ValueError):
+        other.remove(a)
+
+
 def test_set(ds):
     lines = ds.objects("Line")
     lines.set("r", 3)

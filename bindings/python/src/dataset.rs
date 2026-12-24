@@ -245,7 +245,7 @@ impl Dataset {
             // differences took numbers too
             let names = ds.instances().map(|i| i.info().name.strip_prefix("input-"));
             let used = names.filter_map(|n| n?.parse::<usize>().ok()).max();
-            used.unwrap_or(0).max(ds.instances().len())
+            used.unwrap_or(0).max(ds.next_instance().index())
         })?;
         let inputs = self::inputs(inputs, last.saturating_add(1))?;
         let options = ReadOptions {
@@ -421,6 +421,12 @@ impl Dataset {
         let done = apply(&self.data, py, vec![change])?;
         Deletion::new(py, &self.data, done.first().unwrap_or(&plan))
     }
+    /// Removes a file with all that it says.
+    fn remove(&self, py: Python<'_>, instance: &Instance) -> PyResult<()> {
+        let instance = instance.id_in(&self.data)?;
+        apply(&self.data, py, vec![Change::Remove { instance }])?;
+        Ok(())
+    }
     /// Adds an empty file with its header, at once, also in a block.
     #[pyo3(signature = (
         profiles, *, name=None, id=None, depends_on=None, supersedes=None, scenario_time=None,
@@ -455,7 +461,7 @@ impl Dataset {
             }
             ids.extend(found);
         }
-        let files = self.data.with(py, |ds, _| ds.instances().len())?;
+        let files = self.data.with(py, |ds, _| ds.next_instance().index())?;
         let model = io::NewModel {
             name: name.unwrap_or_else(|| format!("new-{}-{}.xml", files + 1, keywords.join("-"))),
             profiles: ids,
@@ -738,6 +744,11 @@ impl Instance {
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<String> {
         self.with(py, |i| i.info().name.clone())
+    }
+    /// Whether it is no longer in the dataset.
+    #[getter]
+    fn is_removed(&self, py: Python<'_>) -> PyResult<bool> {
+        self.data.with(py, |ds, _| ds.is_removed(self.id))
     }
     /// Profiles named in the header.
     #[getter]
