@@ -166,10 +166,10 @@ ds = cgmes3.read("MicroGrid.zip")          # the CGMES 3.0 profiles come with th
 for line in ds.ac_line_segments():
     print(line.name, line.r, [t.connectivity_node for t in line.terminals])
 
-with ds.edit("New impedance of L1"):
-    ds.ac_line_segment("_L1").set_r(0.12)
+with ds.edit("New impedance"):
+    ds.ac_line_segment("17086487-56ba-4979-b8de-064025a6b4da").set_r(2.5)
 
-report = ds.write("out/", profiles=["SSH"])  # the edited SSH, with a new header
+report = ds.write("out/", profiles=["EQ"])  # the edited EQ, with a new header
 ```
 
 ## Java
