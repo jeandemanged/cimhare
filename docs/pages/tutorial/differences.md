@@ -1,6 +1,6 @@
 # 9. Difference models
 
-A difference model says what to remove from a model and what to add to it. cimhare reads both kinds:
+A difference model says what to remove from a model and what to add to it. cimhare reads and writes both kinds:
 `dm:DifferenceModel` of CGMES, and `dcatcim:DifferenceSet` of the Network Codes, in CIM/XML.
 
 ## Read them with the models
@@ -90,3 +90,64 @@ file to change, by its name or model id, which helps when the header of a differ
     ```
 
 `read` has the same options. It lists the conflicts it ignored in `ds.warnings`, as `DifferenceConflict`.
+
+## Write what you changed
+
+Write the differences since a [checkpoint](journal.md). Each file that changed gives one:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_differences.py:write-since"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "DifferencesTest.java:write-since"
+    ```
+
+- **The start** must be a model that others can have. A file that was already changed at the checkpoint, or that you
+  created, is refused: write it first, then make the checkpoint.
+- **The header:** the changed file gets a new model id, as when you write it in full, and the difference has the same
+  id. It supersedes the model at the checkpoint, so the next difference can follow this one.
+- **Files added or removed** since the checkpoint are refused, because a difference cannot say that. Leave them out with
+  the option for the files or profiles to write.
+
+To undo a difference at the receiver, go back and write from the later checkpoint:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_differences.py:inverse"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "DifferencesTest.java:inverse"
+    ```
+
+## Compare two datasets
+
+You can also start from another dataset with the same profiles, for example to send the next hour as a difference:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_differences.py:write-base"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "DifferencesTest.java:write-base"
+    ```
+
+- **Which files:** they are paired by their profiles and modeling authority set. A file that only one side has is
+  refused, unless you leave it out.
+- **What is the same:** objects with the same identifier, and numbers with the same value. The order does not matter.
+- **The header:** the difference has the id of the new file, so files that depend on it still find it.
+
+Numbers are written the shortest way: `380.0` in a file becomes `380` in its difference. cimhare compares values, but
+a program that compares the text can find that such a difference does not fit.

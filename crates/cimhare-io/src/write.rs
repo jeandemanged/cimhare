@@ -247,7 +247,7 @@ fn zip_files(
     })
 }
 
-fn io_error(path: &Path) -> impl Fn(io::Error) -> WriteError + '_ {
+pub(crate) fn io_error(path: &Path) -> impl Fn(io::Error) -> WriteError + '_ {
     |source| WriteError::Io {
         path: path.display().to_string(),
         source,
@@ -255,7 +255,7 @@ fn io_error(path: &Path) -> impl Fn(io::Error) -> WriteError + '_ {
 }
 
 /// Writes a new file. If that fails, no file is left.
-fn create(
+pub(crate) fn create(
     path: &Path,
     write: impl FnOnce(&mut dyn Write) -> Result<(), WriteError>,
 ) -> Result<(), WriteError> {
@@ -273,7 +273,7 @@ fn create(
 }
 
 /// The instances to write and their file names.
-fn names(
+pub(crate) fn names(
     dataset: &Dataset,
     options: &WriteOptions,
 ) -> Result<Vec<(InstanceId, String)>, WriteError> {
@@ -332,14 +332,14 @@ pub fn plan(dataset: &Dataset, options: &WriteOptions) -> Result<WriteReport, Wr
 }
 
 /// Header statements that do not borrow the dataset.
-type Statements = Vec<(String, OwnedValue)>;
+pub(crate) type Statements = Vec<(String, OwnedValue)>;
 
 /// The files to write, their new headers and the report.
-struct Plan {
-    files: Vec<(InstanceId, String)>,
+pub(crate) struct Plan {
+    pub files: Vec<(InstanceId, String)>,
     /// New headers: instance, model id, statements.
-    headers: Vec<(InstanceId, Option<String>, Statements)>,
-    report: WriteReport,
+    pub headers: Vec<(InstanceId, Option<String>, Statements)>,
+    pub report: WriteReport,
 }
 
 /// A header value that does not borrow the dataset.
@@ -400,16 +400,25 @@ impl Plan {
             return Err(WriteError::WholeDataset);
         }
         let files = names(ds, options)?;
-        let written: HashSet<InstanceId> = files.iter().map(|f| f.0).collect();
         let renew = |i: InstanceId| {
             let inst = ds.instance(i);
-            inst.info().model.is_some()
-                && match options.headers {
-                    Headers::Auto => inst.is_changed() || !inst.is_published(),
-                    Headers::New => true,
-                    Headers::Keep => false,
-                }
+            match options.headers {
+                Headers::Auto => inst.is_changed() || !inst.is_published(),
+                Headers::New => true,
+                Headers::Keep => false,
+            }
         };
+        Plan::of(ds, files, options.check, &renew)
+    }
+    /// For these files. `renew` tells which ones get a new header, if they have one.
+    pub fn of(
+        ds: &Dataset,
+        files: Vec<(InstanceId, String)>,
+        checked: Check,
+        renew: &dyn Fn(InstanceId) -> bool,
+    ) -> Result<Plan, WriteError> {
+        let written: HashSet<InstanceId> = files.iter().map(|f| f.0).collect();
+        let renew = |i: InstanceId| ds.instance(i).info().model.is_some() && renew(i);
         // the model id of each instance after the write; new ids first, as dependencies refer to them
         let mut after: HashMap<InstanceId, String> = HashMap::new();
         for inst in ds.instances() {
@@ -457,7 +466,7 @@ impl Plan {
                 report.stale.push(inst.id());
             }
         }
-        if options.check != Check::Off {
+        if checked != Check::Off {
             check(ds, &files, &models, &mut report);
         }
         Ok(Plan {
@@ -697,6 +706,17 @@ pub enum WriteError {
     /// The instance is no longer in the dataset.
     #[error("the file {0} was removed from the dataset")]
     Removed(String),
+    /// [`write_differences`](crate::write_differences) cannot use the checkpoint, the base or an option.
+    #[error("{0}")]
+    Unsuitable(String),
+    /// A difference model has no model to start from, or cannot say what changed.
+    #[error("{file}: {message}")]
+    Difference {
+        /// Name of the file.
+        file: String,
+        /// Why.
+        message: String,
+    },
     /// References that neither their file nor a file it depends on defines, with [`Check::Fail`].
     #[error("{} references that the files written and their dependencies do not define", .0.len())]
     Missing(Vec<Missing>),

@@ -9,7 +9,7 @@
 | Binary, `.chb` | yes | yes | cache, only for cimhare |
 | Arrow | no | yes | analysis, see [chapter 4](columns.md#arrow) |
 
-Difference models are read from CIM/XML only: see [chapter 9](differences.md).
+Difference models are read and written in CIM/XML only: see [chapter 9](differences.md).
 
 ## TriG and Turtle
 

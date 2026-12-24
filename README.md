@@ -80,6 +80,8 @@ other profile published as RDFS. One engine written in Rust, with Python, Java a
   look like their sources, or have a canonical form.
 - **Formats.** CIM/XML, Turtle, N-Triples and TriG; `md:FullModel` and DCAT headers; a binary format of
   cimhare, about ten times faster than CIM/XML, for caching.
+- **Difference models.** Read them with the models they change, or write them: for your edits since a checkpoint, or
+  from one dataset to another.
 - **Typed classes.** Generated per profile set: `line.r`, `line.has_r()`, `line.set_r(0.1)`, `ds.ac_line_segments()` in Python,
   `line.r()`, `line.hasR()`, `ds.acLineSegments()` in Java. One ready-made package for CGMES 2.4.15,
   CGMES 3.0 and NC 2.5.
@@ -197,9 +199,8 @@ Run with `--enable-native-access=ALL-UNNAMED`.
 
 In rough order; nothing here is promised for a date.
 
-- **Difference models and merging:** export the changes since a checkpoint as a difference model, invert
-  difference models (applying them already works), and assemble individual grid models with their boundary into a common grid model,
-  with a conflict report; `cimhare diff` and `cimhare merge`.
+- **Merging:** assemble individual grid models with their boundary into a common grid model, with a conflict report;
+  `cimhare merge`, and `cimhare diff` for the difference models that the library already writes.
 - **More languages:** a Julia binding, and typed classes for Julia, C++ and Rust.
 - **Conversion between profile versions:** compare profile sets, a mapping format and engine, and a curated
   CGMES 2.4.15 to 3.0 conversion; `cimhare convert`.

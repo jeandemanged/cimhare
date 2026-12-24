@@ -20,6 +20,7 @@
 
 mod cimxml;
 mod difference;
+mod export;
 mod fill;
 mod format;
 mod header;
@@ -32,6 +33,7 @@ mod xml_write;
 
 pub use cimhare_store::{Misfit, MisfitKind};
 pub use difference::{Applied, DifferenceConflict, DifferenceOptions, OnConflict, apply};
+pub use export::{Base, write_differences};
 pub use format::Format;
 pub use header::{Header, HeaderField, NewModel, add_model, peek, set_header_field};
 pub use read::{

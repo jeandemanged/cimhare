@@ -744,4 +744,32 @@ class SmallTest {
             assertEquals(1, ds.instances().size());
         }
     }
+
+    @Test
+    void writeDifferences(@TempDir Path dir) {
+        var model = Input.of("a.xml", XML.formatted("""
+                <md:FullModel rdf:about="urn:uuid:a"><md:Model.profile>http://example.org/EQ/1.2</md:Model.profile>
+                </md:FullModel><c:Line rdf:ID="_1"><c:Line.r>1.5</c:Line.r></c:Line>""").getBytes(UTF_8));
+        var defaults = ReadOptions.defaults();
+        try (var ds = Dataset.read(List.of(profiles), defaults, List.of(model));
+                var old = Dataset.read(List.of(profiles), defaults, List.of(model));
+                var before = ds.checkpoint("before")) {
+            ds.get("_1").set("r", 2.5);
+            var file = ds.writeDifferences(dir.resolve("since"), before).files().get(0);
+            assertEquals("a_diff.xml", file.name());
+            assertEquals("urn:uuid:a", file.supersedes());
+            assertEquals(ds.instances().get(0).header().id(), file.id());
+
+            var other = ds.writeDifferences(dir.resolve("base.zip"), old).files().get(0);
+            assertEquals(file.id(), other.id());
+            old.apply(dir.resolve("base.zip"));
+            assertEquals(2.5, old.get("_1").getDouble("r", 0));
+            assertEquals(List.of(), ds.writeDifferences(dir.resolve("none"), old).files());
+
+            assertThrows(IllegalArgumentException.class, () -> old.writeDifferences(dir.resolve("x"), before));
+            assertThrows(FormatException.class, () -> ds.writeDifferences(dir.resolve("x"), ds));
+            var turtle = WriteOptions.defaults().withFormat(WriteOptions.Format.TURTLE);
+            assertThrows(FormatException.class, () -> ds.writeDifferences(dir.resolve("x"), before, turtle));
+        }
+    }
 }

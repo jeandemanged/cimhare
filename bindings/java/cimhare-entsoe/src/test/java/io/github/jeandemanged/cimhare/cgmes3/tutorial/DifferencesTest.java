@@ -64,4 +64,59 @@ class DifferencesTest extends MicroGrid {
             before.close();
         }
     }
+
+    @Test
+    void writeSince() {
+        // --8<-- [start:write-since]
+        try (var ds = Cgmes3Dataset.read(folder.resolve("MicroGrid-NL-MAS"), folder.resolve("MicroGrid-BD-MAS"));
+                Checkpoint before = ds.checkpoint("before")) {
+            ACLineSegment line = ds.acLineSegments().get(0);
+            line.setR(0.5);
+
+            WriteReport report = ds.writeDifferences(out, before);
+
+            assertEquals(1, report.files().size()); // only EQ changed
+            var file = report.files().get(0);
+            assertEquals("20210325T1530Z_1D_NL_EQ_001_diff.xml", file.name());
+            assertEquals("urn:uuid:87da6373-3b6c-47a2-9493-1918a8d9df61", file.supersedes());
+            assertEquals(ds.instance(Profiles.EQ).header().id(), file.id()); // a new one
+
+            try (var other = Cgmes3Dataset.read(folder.resolve("MicroGrid-NL-MAS"),
+                    folder.resolve("MicroGrid-BD-MAS"), out)) {
+                assertEquals(0.5, other.acLineSegment(line.iri()).r());
+                // --8<-- [end:write-since]
+
+                // --8<-- [start:inverse]
+                Checkpoint after = ds.checkpoint("after");
+                ds.undoTo(before);
+
+                ds.writeDifferences(out.resolve("back"), after);
+
+                other.apply(out.resolve("back"));
+                assertEquals(line.r(), other.acLineSegment(line.iri()).r());
+                // --8<-- [end:inverse]
+                assertNotEquals(0.5, line.r());
+                after.close();
+            }
+        }
+    }
+
+    @Test
+    void writeBase() {
+        // --8<-- [start:write-base]
+        var day = folder.resolveSibling("MicroGrid-Type3").resolve("IGMs");
+        try (var old = Cgmes3Dataset.read(day.resolve("20210423T0830Z_1D_BE_SSH_001.xml"));
+                var ds = Cgmes3Dataset.read(day.resolve("20210423T0930Z_1D_BE_SSH_001.xml"))) {
+            var options = WriteOptions.defaults().withCheck(WriteOptions.Check.OFF); // SSH alone refers to EQ
+            WriteReport report = ds.writeDifferences(out, old, options);
+
+            Instance ssh = ds.instance(Profiles.SSH);
+            assertEquals(ssh.header().id(), report.files().get(0).id()); // it leads to exactly this file
+
+            old.apply(out);
+            assertEquals(ssh.header().id(), old.instance(Profiles.SSH).header().id());
+            assertEquals(195, old.conformLoad("cb459405-cc14-4215-a45c-416789205904").p()); // was 200
+        }
+        // --8<-- [end:write-base]
+    }
 }

@@ -7,7 +7,7 @@ mod common;
 use cimhare_io::*;
 use cimhare_meta::*;
 use cimhare_store::*;
-use common::{compare, exact};
+use common::{compare, exact, temp};
 
 const NS: &str = "http://example.org/cim#";
 const U: &str = "17086487-56ba-4979-b8de-064025a6b4da";
@@ -358,11 +358,6 @@ fn a_dataset_made_without_a_file() {
     }
 }
 
-fn temp(name: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("cimhare-write-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    d
-}
 fn list(dir: &std::path::Path) -> Vec<String> {
     let mut v: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
@@ -500,4 +495,504 @@ fn reference_check() {
     let report = write_dir(&mut ds, dir.join("both"), &both).unwrap();
     assert!(report.missing.is_empty() && report.files.iter().all(|f| f.id.is_none()));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// --- difference models
+
+const M: &str = "urn:uuid:aaaaaaaa-56ba-4979-b8de-064025a6b4da";
+const BODY: &str = r##"  <c:Line rdf:ID="_a"><c:Thing.name>A</c:Thing.name><c:Line.r>1.50</c:Line.r><x:note>old</x:note></c:Line>
+  <c:Line rdf:ID="_b"><c:Thing.name>B</c:Thing.name><c:Line.address><c:Address><c:Thing.name>street</c:Thing.name></c:Address></c:Line.address></c:Line>
+  <c:Pin rdf:ID="_p"><c:Pin.Line rdf:resource="#_b"/><x:see rdf:resource="#_a"/></c:Pin>
+  <x:Odd rdf:ID="_o"><x:note>1</x:note></x:Odd>
+"##;
+fn attribute(ds: &Dataset, name: &str) -> AttrId {
+    let mut all = ds.profile_set().attributes();
+    all.find(|a| a.local_name() == name).unwrap().id()
+}
+fn class(ds: &Dataset, name: &str) -> ClassId {
+    let mut all = ds.profile_set().classes();
+    all.find(|a| a.local_name() == name).unwrap().id()
+}
+fn set_r(ds: &mut Dataset, object: &str, r: f64) {
+    let (o, a) = (ds.object(object).unwrap().id(), attribute(ds, "Line.r"));
+    let mut t = ds.edit();
+    t.set(o, a, Value::Float(r)).unwrap();
+    t.commit().unwrap();
+}
+fn same_objects(a: &Dataset, b: &Dataset) {
+    let plain = |ds: &Dataset| -> Vec<_> {
+        let all = common::loaded(ds).into_iter();
+        let objects = |t: common::Triples| -> Vec<_> {
+            let mut all: Vec<_> = t.into_iter().collect();
+            all.retain(|x| {
+                !x.0.1.contains("ModelDescription") && !x.0.2.contains("ModelDescription")
+            });
+            all.sort();
+            all
+        };
+        all.map(objects).collect()
+    };
+    assert_eq!(plain(a), plain(b));
+}
+/// Writes the differences, applies them to the base, and compares. Returns the text of the first.
+fn round(ds: &mut Dataset, from: Base<'_>, base: &mut Dataset) -> (String, WriteReport) {
+    let dir = temp("round");
+    let report = write_differences(ds, from, &dir, &WriteOptions::default()).unwrap();
+    let paths: Vec<_> = report.files.iter().map(|f| dir.join(&f.name)).collect();
+    let text = std::fs::read_to_string(&paths[0]).unwrap();
+    let inputs: Vec<_> = paths.into_iter().map(Input::Path).collect();
+    apply(base, &inputs, &ReadOptions::default()).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    same_objects(ds, base);
+    std::fs::remove_dir_all(&dir).unwrap();
+    (text, report)
+}
+
+#[test]
+fn a_difference_byte_for_byte() {
+    let _alone = lock();
+    let f = file(BODY);
+    let mut ds = load(&[("in/eq.xml", &f)]);
+    let c = ds.checkpoint(None);
+    set_r(&mut ds, "_a", 9.0);
+    set_r(&mut ds, "_a", 2.0);
+    let [a, b, p] = ["_a", "_b", "_p"].map(|o| ds.object(o).unwrap().id());
+    let name = attribute(&ds, "Thing.name");
+    let pin = class(&ds, "Pin");
+    let end = ds
+        .profile_set()
+        .ends()
+        .find(|e| e.local_name() == "Pin.Line");
+    let end = end.unwrap().id();
+    let mut t = ds.edit();
+    let new = t.create(pin, Some("_n")).unwrap();
+    t.set(new, name, Value::Text("N")).unwrap();
+    t.link(new, end, a).unwrap();
+    t.delete(&[p], DeleteMode::Refuse);
+    t.set(b, name, Value::Text("changed")).unwrap();
+    t.commit().unwrap();
+    let mut t = ds.edit();
+    t.set(b, name, Value::Text("B")).unwrap();
+    t.commit().unwrap();
+
+    let (text, report) = round(&mut ds, Base::Since(c), &mut load(&[("eq.xml", &f)]));
+    let file = &report.files[0];
+    let id = file.id.clone().unwrap();
+    assert!(file.new_header && id != M);
+    assert_eq!(
+        (&*file.name, file.supersedes.as_deref()),
+        ("eq_diff.xml", Some(M))
+    );
+    let at = text.find("<md:Model.created>").unwrap();
+    let end = text[at..].find('\n').unwrap();
+    let text = format!("{}NOW{}", &text[..at], &text[at + end..]);
+    assert_eq!(
+        text,
+        format!(
+            r##"<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="{NS}" xmlns:x="http://example.org/ext#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#" xmlns:dm="http://iec.ch/TC57/61970-552/DifferenceModel/1#">
+  <dm:DifferenceModel rdf:about="{id}">
+    NOW
+    <md:Model.version>002</md:Model.version>
+    <md:Model.profile>http://example.org/EQ/1.2</md:Model.profile>
+    <md:Model.DependentOn rdf:resource="urn:uuid:b"/>
+    <md:Model.Supersedes rdf:resource="{M}"/>
+    <dm:reverseDifferences rdf:parseType="Statements">
+      <rdf:Description rdf:about="#_a">
+        <c:Line.r>1.5</c:Line.r>
+      </rdf:Description>
+      <c:Pin rdf:ID="_p">
+        <c:Pin.Line rdf:resource="#_b"/>
+        <x:see rdf:resource="#_a"/>
+      </c:Pin>
+    </dm:reverseDifferences>
+    <dm:forwardDifferences rdf:parseType="Statements">
+      <rdf:Description rdf:about="#_a">
+        <c:Line.r>2</c:Line.r>
+      </rdf:Description>
+      <c:Pin rdf:ID="_n">
+        <c:Thing.name>N</c:Thing.name>
+        <c:Pin.Line rdf:resource="#_a"/>
+      </c:Pin>
+    </dm:forwardDifferences>
+  </dm:DifferenceModel>
+</rdf:RDF>
+"##
+        )
+    );
+    // the dataset now is that model
+    let eq = ds.instances().next().unwrap();
+    assert_eq!(eq.info().model.as_ref(), Some(&id));
+    assert!(!eq.is_changed() && eq.is_published());
+}
+
+/// Tests that use the directory of `round` one after the other.
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[test]
+fn differences_in_a_row_and_back() {
+    let _alone = lock();
+    let f = file(BODY);
+    let mut ds = load(&[("eq.xml", &f)]);
+    let mut other = load(&[("eq.xml", &f)]);
+    let start = ds.checkpoint(None);
+    set_r(&mut ds, "_a", 2.0);
+    let (_, one) = round(&mut ds, Base::Since(start), &mut other);
+    let middle = ds.checkpoint(None);
+    // nothing changed since
+    let none = write_differences(
+        &mut ds,
+        Base::Since(middle),
+        temp("none"),
+        &WriteOptions::default(),
+    );
+    assert!(none.unwrap().files.is_empty());
+    set_r(&mut ds, "_a", 3.0);
+    let (_, two) = round(&mut ds, Base::Since(middle), &mut other);
+    assert_eq!(two.files[0].supersedes, one.files[0].id);
+    // both in one
+    let (_, all) = round(&mut ds, Base::Since(start), &mut load(&[("eq.xml", &f)]));
+    assert_eq!(all.files[0].supersedes.as_deref(), Some(M));
+    // unchanged since the second, so the same model
+    assert_eq!(all.files[0].id, two.files[0].id);
+    assert!(!all.files[0].new_header);
+
+    let last = ds.checkpoint(None);
+    ds.undo_to(start).unwrap();
+    let (text, back) = round(&mut ds, Base::Since(last), &mut other);
+    assert!(text.contains("<c:Line.r>3<") && text.contains("<c:Line.r>1.5<"));
+    let file = &back.files[0];
+    assert_eq!(file.supersedes, two.files[0].id);
+    // not the id of the first file again: programs that had it would take the difference as known
+    assert!(file.new_header && file.id.as_deref() != Some(M));
+    same_objects(&other, &load(&[("eq.xml", &f)]));
+}
+
+#[test]
+fn differences_that_only_apply_makes() {
+    let _alone = lock();
+    let f = file(BODY);
+    let part = |name: &str, body: &str| {
+        format!("<dm:{name}Differences rdf:parseType=\"Statements\">{body}</dm:{name}Differences>")
+    };
+    let about = |o: &str, body: &str| {
+        format!("<rdf:Description rdf:about=\"#_{o}\">{body}</rdf:Description>")
+    };
+    // undeclared statements, classes that the profiles do not have, another class, a compound value
+    let cases = [
+        (
+            about("a", "<x:note>old</x:note>"),
+            about("a", "<x:note>new</x:note><x:more>1</x:more>"),
+        ),
+        (
+            "<x:Odd rdf:ID=\"_o\"><x:note>1</x:note></x:Odd>".into(),
+            "<x:New rdf:ID=\"_q\"><x:note>2</x:note></x:New>".into(),
+        ),
+        (
+            "<c:Line rdf:about=\"#_a\"/>".into(),
+            "<c:Pin rdf:about=\"#_a\"/>".into(),
+        ),
+        (
+            about(
+                "b",
+                "<c:Line.address><c:Address><c:Thing.name>street</c:Thing.name></c:Address></c:Line.address>",
+            ),
+            about(
+                "b",
+                "<c:Line.address><c:Address><c:Thing.name>road</c:Thing.name></c:Address></c:Line.address>",
+            ),
+        ),
+    ];
+    for (i, (reverse, forward)) in cases.iter().enumerate() {
+        let d = format!(
+            r##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="{NS}" xmlns:x="http://example.org/ext#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#" xmlns:dm="http://iec.ch/TC57/61970-552/DifferenceModel/1#">
+            <dm:DifferenceModel rdf:about="urn:uuid:d"><md:Model.Supersedes rdf:resource="{M}"/>{}{}</dm:DifferenceModel></rdf:RDF>"##,
+            part("reverse", reverse),
+            part("forward", forward),
+        );
+        let input = Input::Bytes {
+            name: "d.xml".into(),
+            data: d.into_bytes(),
+        };
+        let mut ds = load(&[("eq.xml", &f)]);
+        let c = ds.checkpoint(None);
+        apply(&mut ds, &[input], &ReadOptions::default()).unwrap();
+        let (text, _) = round(&mut ds, Base::Since(c), &mut load(&[("eq.xml", &f)]));
+        let old = load(&[("eq.xml", &f)]);
+        let (between, _) = round(&mut ds, Base::Dataset(&old), &mut load(&[("eq.xml", &f)]));
+        let sorted = |t: &str| {
+            let mut all: Vec<_> = t.lines().map(str::to_owned).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(sorted(&text), sorted(&between), "{i}");
+        // and back
+        let after = ds.checkpoint(None);
+        ds.undo_to(c).unwrap();
+        let mut other = load(&[("eq.xml", &f)]);
+        let undone = apply(
+            &mut other,
+            &[Input::Bytes {
+                name: "d.xml".into(),
+                data: text.into_bytes(),
+            }],
+            &ReadOptions::default(),
+        );
+        undone.unwrap();
+        round(&mut ds, Base::Since(after), &mut other);
+    }
+}
+
+#[test]
+fn between_two_datasets() {
+    let _alone = lock();
+    let f = file(BODY);
+    // another order, spelling and prefix, and another model
+    let id = "urn:uuid:bbbbbbbb-56ba-4979-b8de-064025a6b4da";
+    let mut lines: Vec<_> = BODY.lines().collect();
+    lines.reverse();
+    let g = file(&(lines.join("\n") + "\n"))
+        .replace(M, id)
+        .replace("1.50", "1.5e0");
+    let g = g
+        .replace("xmlns:c=", "xmlns:k=")
+        .replace("<c:", "<k:")
+        .replace("</c:", "</k:");
+    let old = load(&[("eq.xml", &f)]);
+    let options = WriteOptions::default();
+    let same = write_differences(
+        &mut load(&[("x.xml", &g)]),
+        Base::Dataset(&old),
+        temp("same"),
+        &options,
+    );
+    assert!(same.unwrap().files.is_empty());
+
+    let g = g.replace("1.5e0", "7");
+    let mut new = load(&[("x.xml", &g)]);
+    let (text, report) = round(&mut new, Base::Dataset(&old), &mut load(&[("eq.xml", &f)]));
+    // it is the difference to exactly that model
+    let one = &report.files[0];
+    assert_eq!(
+        (one.id.as_deref(), one.supersedes.as_deref()),
+        (Some(id), Some(M))
+    );
+    assert!(!one.new_header && one.name == "x_diff.xml");
+    assert!(text.contains("<md:Model.version>001<"));
+    let i = new.instances().next().unwrap();
+    assert!(Header::of(i).unwrap().supersedes.is_empty());
+
+    // changed since it was read: a new model
+    set_r(&mut new, "_a", 8.0);
+    let (_, report) = round(&mut new, Base::Dataset(&old), &mut load(&[("eq.xml", &f)]));
+    let one = &report.files[0];
+    assert!(one.new_header && one.id.as_deref() != Some(id));
+    assert_eq!(one.supersedes.as_deref(), Some(M));
+    let i = new.instances().next().unwrap();
+    assert_eq!(Header::of(i).unwrap().supersedes, [id]);
+}
+
+#[test]
+fn differences_that_are_refused() {
+    let f = file(BODY);
+    let g = f.replace(M, "urn:uuid:bbbbbbbb-56ba-4979-b8de-064025a6b4da");
+    let o = WriteOptions::default();
+    let fails = |ds: &mut Dataset, from: Base<'_>, o: &WriteOptions, why: &str| {
+        let dir = temp("refused");
+        let before = common::loaded(ds);
+        let e = write_differences(ds, from, &dir, o)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(why), "{e}");
+        assert!(!dir.exists() && common::loaded(ds) == before);
+    };
+    // changed before the checkpoint
+    let mut ds = load(&[("eq.xml", &f)]);
+    set_r(&mut ds, "_a", 2.0);
+    let c = ds.checkpoint(None);
+    set_r(&mut ds, "_a", 3.0);
+    fails(
+        &mut ds,
+        Base::Since(c),
+        &o,
+        "already changed at the checkpoint",
+    );
+    fails(
+        &mut load(&[("eq.xml", &g)]),
+        Base::Dataset(&ds),
+        &o,
+        "changed since it was read",
+    );
+    ds.release(c);
+    fails(&mut ds, Base::Since(c), &o, "checkpoint");
+
+    // files that come and go
+    let mut ds = load(&[("eq.xml", &f)]);
+    let c = ds.checkpoint(None);
+    set_r(&mut ds, "_a", 2.0);
+    let input = Input::Bytes {
+        name: "more.xml".into(),
+        data: g.clone().into_bytes(),
+    };
+    let mut ds = read_more(ds, &[input], &ReadOptions::default())
+        .unwrap()
+        .dataset;
+    fails(&mut ds, Base::Since(c), &o, "more.xml: it was added after");
+    let ids: Vec<_> = ds.instances().map(|i| i.id()).collect();
+    let only = |i: usize| WriteOptions {
+        instances: Some(vec![ids[i]]),
+        ..WriteOptions::default()
+    };
+    let p = temp("only");
+    let zip = p.with_extension("zip");
+    let _ = std::fs::remove_file(&zip);
+    let r = write_differences(&mut ds, Base::Since(c), &zip, &only(0)).unwrap();
+    assert_eq!(r.files.len(), 1);
+    // the zip is read as any other
+    let mut other = load(&[("eq.xml", &f)]);
+    apply(
+        &mut other,
+        &[Input::Path(zip.clone())],
+        &ReadOptions::default(),
+    )
+    .unwrap();
+    let e = write_differences(&mut ds, Base::Since(c), &zip, &only(0)).unwrap_err();
+    assert!(matches!(e, WriteError::Exists(_)));
+    std::fs::remove_file(&zip).unwrap();
+
+    let mut ds = load(&[("eq.xml", &f), ("more.xml", &g)]);
+    let c = ds.checkpoint(None);
+    let mut t = ds.edit();
+    t.remove_instance(ids[1]).unwrap();
+    t.commit().unwrap();
+    fails(
+        &mut ds,
+        Base::Since(c),
+        &o,
+        "more.xml: it was removed after",
+    );
+    let r = write_differences(&mut ds, Base::Since(c), temp("left"), &only(0)).unwrap();
+    assert!(r.files.is_empty());
+
+    // pairs
+    let two = load(&[("one.xml", &f), ("two.xml", &g)]);
+    let changed = |x: &str| x.replace("1.50", "4");
+    fails(
+        &mut load(&[("eq.xml", &changed(&g))]),
+        Base::Dataset(&two),
+        &o,
+        "several files of the base",
+    );
+    let mut both = load(&[("one.xml", &changed(&f)), ("two.xml", &g)]);
+    let one = load(&[("eq.xml", &f)]);
+    fails(
+        &mut both,
+        Base::Dataset(&one),
+        &o,
+        "another file has the same profiles",
+    );
+    let by = |who: &str, x: &str| {
+        x.replace("<md:Model.version>", &format!("<md:Model.modelingAuthoritySet>{who}</md:Model.modelingAuthoritySet><md:Model.version>"))
+    };
+    let old = load(&[("a.xml", &by("A", &f)), ("b.xml", &by("B", &g))]);
+    let mut new = load(&[("b.xml", &by("B", &changed(&g)))]);
+    fails(
+        &mut new,
+        Base::Dataset(&old),
+        &o,
+        "a.xml: only the base has such a file",
+    );
+    fails(
+        &mut load(&[("c.xml", &by("C", &f))]),
+        Base::Dataset(&old),
+        &o,
+        "no file of the base",
+    );
+    let dir = temp("pair");
+    let r = write_differences(&mut new, Base::Dataset(&old), &dir, &only(0)).unwrap();
+    // the model id is that of the base, so there has to be a new one
+    assert!(r.files[0].new_header);
+    std::fs::remove_dir_all(dir).unwrap();
+
+    // no header
+    let bare = |r: &str| {
+        let (start, end) = (
+            f.find("  <md:FullModel").unwrap(),
+            f.find("</md:FullModel>\n").unwrap(),
+        );
+        format!("{}{}", &f[..start], &f[end + 16..]).replace("1.50", r)
+    };
+    fails(
+        &mut load(&[("eq.xml", &bare("2"))]),
+        Base::Dataset(&load(&[("eq.xml", &bare("1"))])),
+        &o,
+        "no model id",
+    );
+}
+
+#[test]
+fn a_difference_set() {
+    let _alone = lock();
+    let dcat = |id: &str, r: &str| {
+        format!(
+            r##"<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="{NS}" xmlns:dcat="http://www.w3.org/ns/dcat#" xmlns:dcterms="http://purl.org/dc/terms/">
+  <dcat:Dataset rdf:about="{id}">
+    <dcterms:conformsTo rdf:resource="http://example.org/EQ/1.2"/>
+    <dcterms:identifier>{}</dcterms:identifier>
+    <dcat:previousVersion rdf:resource="urn:uuid:zero"/>
+  </dcat:Dataset>
+  <c:Line rdf:about="urn:uuid:{U}"><c:Line.r>{r}</c:Line.r></c:Line>
+  <c:Pin rdf:about="urn:uuid:27086487-56ba-4979-b8de-064025a6b4da"><c:Pin.Line rdf:resource="urn:uuid:{U}"/></c:Pin>
+</rdf:RDF>
+"##,
+            &id[9..]
+        )
+    };
+    let f = dcat(M, "1");
+    let mut ds = load(&[("ra.xml", &f)]);
+    let c = ds.checkpoint(None);
+    set_r(&mut ds, U, 2.0);
+    let (text, report) = round(&mut ds, Base::Since(c), &mut load(&[("ra.xml", &f)]));
+    let id = report.files[0].id.clone().unwrap();
+    for part in [
+        &format!("<dcatcim:DifferenceSet rdf:about=\"{id}\">"),
+        &format!("<dcterms:identifier>{}</dcterms:identifier>", &id[9..]),
+        &format!("<dcterms:replaces rdf:resource=\"{M}\"/>"),
+        "<dcatcim:reverseDifference rdf:parseType=\"Statements\">",
+        "<dcatcim:forwardDifference rdf:parseType=\"Statements\">",
+        &format!("<rdf:Description rdf:about=\"urn:uuid:{U}\">"),
+        "xmlns:dcatcim=\"https://cim4.eu/ns/dcatcim#\"",
+    ] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    assert!(!text.contains("zero") && !text.contains("http://iec.ch"));
+}
+
+#[test]
+fn canonical_differences() {
+    let f = file(BODY);
+    let write = |f: &str, name: &str| {
+        let old = load(&[("eq.xml", f)]);
+        let g = f
+            .replace(M, "urn:uuid:n")
+            .replace("1.50", "3")
+            .replace(">B<", ">C<");
+        let dir = temp(name);
+        let o = WriteOptions {
+            style: Style::Canonical,
+            ..WriteOptions::default()
+        };
+        write_differences(&mut load(&[("eq.xml", &g)]), Base::Dataset(&old), &dir, &o).unwrap();
+        let text = std::fs::read_to_string(dir.join("eq_diff.xml")).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        text
+    };
+    let mut lines: Vec<_> = BODY.lines().collect();
+    lines.reverse();
+    let g = file(&(lines.join("\n") + "\n"));
+    assert_eq!(write(&f, "canonical-1"), write(&g, "canonical-2"));
 }

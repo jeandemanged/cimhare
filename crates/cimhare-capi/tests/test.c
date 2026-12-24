@@ -813,6 +813,35 @@ int main(int argc, char **argv) {
   CHECK(is(applied.conflicts->object, "_1"));
   OK(cimhare_get(ds, line_1, r_id, &v));
   CHECK(v.number == 8);
+
+  /* written differences: from a file to the changed dataset, and since a checkpoint */
+  cimhare_dataset *old;
+  cimhare_write_options one = {.check = CIMHARE_CHECK_OFF};
+  cimhare_write_report made;
+  char dir[4100], back[4200];
+  OK(cimhare_read(sets, 1, &(cimhare_input){.name = out}, 1, NULL, &old));
+  snprintf(dir, sizeof dir, "%s-diff", argv[3]);
+  OK(cimhare_write_differences(ds, str(dir), NULL, old, &one, &made));
+  CHECK(made.file_count == 1 && made.files[0].supersedes.ptr != NULL);
+  snprintf(back, sizeof back, "%s/%.*s", dir, (int)made.files[0].name.len, made.files[0].name.ptr);
+  change = (cimhare_input){.name = str(back)};
+  OK(cimhare_apply(old, &change, 1, NULL, &applied));
+  OK(cimhare_object_find(old, str("_1"), &line_1));
+  OK(cimhare_get(old, line_1, r_id, &v));
+  CHECK(v.number == 8);
+  cimhare_checkpoint *since;
+  OK(cimhare_checkpoint_new(ds, none, &since));
+  snprintf(dir, sizeof dir, "%s-diff2", argv[3]);
+  OK(cimhare_write_differences(ds, str(dir), since, NULL, &one, &made));
+  CHECK(made.file_count == 0); /* nothing changed */
+  FAILS(cimhare_write_differences(ds, str(dir), since, old, &one, &made), FORMAT);
+  FAILS(cimhare_write_differences(ds, str(dir), NULL, NULL, NULL, NULL), FORMAT);
+  FAILS(cimhare_write_differences(ds, str(dir), NULL, ds, NULL, NULL), FORMAT);
+  FAILS(cimhare_write_differences(old, str(dir), since, NULL, NULL, NULL), ARGUMENT);
+  one.format = CIMHARE_FORMAT_TURTLE;
+  FAILS(cimhare_write_differences(ds, str(dir), since, NULL, &one, NULL), FORMAT);
+  cimhare_checkpoint_free(since);
+  cimhare_dataset_free(old);
   free(name);
   cimhare_dataset_free(ds);
   cimhare_profiles_free(p);

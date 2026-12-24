@@ -17,7 +17,7 @@ use crate::store::{
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock, TryLockError};
+use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard, TryLockError};
 use std::time::SystemTime;
 
 /// Imports files, or all `.rdf` files of directories. `name` is the first path by default.
@@ -416,6 +416,58 @@ impl Model {
             }?;
             (report, self.committed(ds, before))
         };
+        self.deliver(events);
+        Ok(report)
+    }
+
+    /// Writes difference models since a checkpoint: see [`write_differences`](io::write_differences).
+    pub fn write_differences_since(
+        &self,
+        checkpoint: Checkpoint,
+        path: &Path,
+        options: &WriteOptions,
+    ) -> Result<WriteReport, ModelError> {
+        let state = self.state.write().map_err(|_| ModelError::Broken)?;
+        self.write_differences(state, io::Base::Since(checkpoint), path, options)
+    }
+    /// The same from the files of another model.
+    pub fn write_differences_from(
+        &self,
+        base: &Model,
+        path: &Path,
+        options: &WriteOptions,
+    ) -> Result<WriteReport, ModelError> {
+        if std::ptr::eq(self, base) {
+            let message =
+                "the base is the dataset itself: read it a second time, or use a checkpoint";
+            return Err(WriteError::Unsuitable(message.into()).into());
+        }
+        // always in the same order: another thread can do the opposite
+        let first = std::ptr::from_ref(self) < std::ptr::from_ref(base);
+        let own = || self.state.write().map_err(|_| ModelError::Broken);
+        let other = || base.state.read().map_err(|_| ModelError::Broken);
+        let (state, old) = if first {
+            let state = own()?;
+            (state, other()?)
+        } else {
+            let old = other()?;
+            (own()?, old)
+        };
+        let from = old.dataset.as_ref().ok_or(ModelError::Broken)?;
+        self.write_differences(state, io::Base::Dataset(from), path, options)
+    }
+    fn write_differences(
+        &self,
+        mut state: RwLockWriteGuard<'_, State>,
+        base: io::Base<'_>,
+        path: &Path,
+        options: &WriteOptions,
+    ) -> Result<WriteReport, ModelError> {
+        let ds = state.dataset.as_mut().ok_or(ModelError::Broken)?;
+        let before = ds.journal().next_number();
+        let report = io::write_differences(ds, base, path, options)?;
+        let events = self.committed(ds, before);
+        drop(state);
         self.deliver(events);
         Ok(report)
     }

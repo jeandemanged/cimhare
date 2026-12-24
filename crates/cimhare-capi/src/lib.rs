@@ -751,6 +751,52 @@ pub unsafe extern "C" fn cimhare_write_files(
     options: *const cimhare_write_options,
     report: *mut cimhare_write_report,
 ) -> cimhare_status {
+    // SAFETY: the caller follows the rules at the top of the header
+    unsafe { write_with(dataset, path, options, report, Model::write) }
+}
+/// Writes a CIM/XML difference model for each file that changed: since a checkpoint of `dataset`, or from
+/// the files of the dataset `base`. The other one of the two is NULL. The path is that of a new zip if it
+/// ends in `.zip`, otherwise of a directory. `EQ.xml` gives `EQ_diff.xml`.
+///
+/// Each difference supersedes the model that it starts from, which must be as read or written. It has the
+/// model id and header of the file, renewed first if the file changed since it was read or written.
+/// Files of `base` are paired by their profiles and modeling authority set. A file without counterpart is
+/// an error, unless `instances` or `profiles` of the options leave it out. `headers` and `format` of the
+/// options must be 0. In the report, `supersedes` is the model that the difference starts from.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_write_differences(
+    dataset: *const cimhare_dataset,
+    path: cimhare_str,
+    checkpoint: *const cimhare_checkpoint,
+    base: *const cimhare_dataset,
+    options: *const cimhare_write_options,
+    report: *mut cimhare_write_report,
+) -> cimhare_status {
+    // SAFETY: the caller follows the rules at the top of the header; NULL means the other one
+    let (since, from) = unsafe { (checkpoint.as_ref(), base.as_ref()) };
+    let write = |model: &Model, path: &Path, options: &io::WriteOptions| match (since, from) {
+        (Some(c), None) => model.write_differences_since(c.id, path, options),
+        (None, Some(b)) => model.write_differences_from(&b.model, path, options),
+        _ => Err(ModelError::Write(io::WriteError::Unsuitable(
+            "either a checkpoint or a base".into(),
+        ))),
+    };
+    // SAFETY: as above
+    if let (Some(c), Some(d)) = (since, unsafe { dataset.as_ref() })
+        && !std::sync::Arc::ptr_eq(&c.model, &d.model)
+    {
+        return call(|_| Err(argument("the checkpoint is of another dataset")));
+    }
+    // SAFETY: as above
+    unsafe { write_with(dataset, path, options, report, write) }
+}
+unsafe fn write_with(
+    dataset: *const cimhare_dataset,
+    path: cimhare_str,
+    options: *const cimhare_write_options,
+    report: *mut cimhare_write_report,
+    write: impl FnOnce(&Model, &Path, &io::WriteOptions) -> Result<io::WriteReport, ModelError>,
+) -> cimhare_status {
     call(|keep| {
         // SAFETY: the caller follows the rules at the top of the header
         let (d, path) = unsafe { (get(dataset)?, text(path)?) };
@@ -842,7 +888,7 @@ pub unsafe extern "C" fn cimhare_write_files(
         };
         // SAFETY: as above; NULL means no report
         let out = unsafe { report.as_mut() };
-        match d.model.write(Path::new(path), &w) {
+        match write(&d.model, Path::new(path), &w) {
             Ok(r) => {
                 if let Some(out) = out {
                     *out = fill(keep, &r.files, &r.missing, &r.stale, &r.not_loaded);

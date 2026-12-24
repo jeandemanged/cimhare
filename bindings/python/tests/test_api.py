@@ -954,6 +954,35 @@ def test_differences(ds, profiles):
     assert [w.kind for w in read.warnings][-1] == "DifferenceConflict"
 
 
+def test_write_differences(profiles, tmp_path):
+    ds, old = cimhare.read(A, profiles=profiles), cimhare.read(A, profiles=profiles)
+    base = old.instances[0].header.id
+    cp = ds.checkpoint()
+    ds["_1"].r = 2.5
+    report = ds.write_differences(tmp_path / "since", since=cp, check="off")
+    (file,) = report.files
+    assert file.supersedes == base and file.id == ds.instances[0].header.id != base
+    again = cimhare.read(A, tmp_path / "since", profiles=profiles)
+    assert again["_1"].r == 2.5 and again.instances[0].header.id == file.id
+
+    # from another dataset: the same difference, and no other id
+    (other,) = ds.write_differences(tmp_path / "base.zip", base=old, check="off").files
+    assert (other.id, other.supersedes) == (file.id, base)
+    old.apply(tmp_path / "base.zip")
+    assert old["_1"].r == 2.5
+    assert ds.write_differences(tmp_path / "none", base=old).files == []
+
+    for wrong in ({}, {"since": cp, "base": old}):
+        with pytest.raises(TypeError, match="either since or base"):
+            ds.write_differences(tmp_path / "x", **wrong)
+    with pytest.raises(cimhare.WriteError, match="itself"):
+        ds.write_differences(tmp_path / "x", base=ds)
+    with pytest.raises(ValueError, match="another dataset"):
+        old.write_differences(tmp_path / "x", since=cp)
+    with pytest.raises(FileExistsError):
+        ds.write_differences(tmp_path / "since", since=cp, check="off")
+
+
 def test_instances_by_profile(ds: cimhare.Dataset) -> None:
     keyword = ds.instances[0].profiles[0].keyword
     assert keyword is not None

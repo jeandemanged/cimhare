@@ -20,7 +20,8 @@ public record WriteReport(List<Written> files, List<Missing> missing, List<Strin
      * @param file the file of the dataset
      * @param name its name in the directory or zip
      * @param id model id written; null without a header
-     * @param supersedes the model id it replaces, if it got a new header; otherwise null
+     * @param supersedes the model id it replaces, if it got a new header; otherwise null. For a difference model, the
+     *     one that it starts from
      * @param newHeader whether it got a new header
      */
     public record Written(Instance file, String name, String id, String supersedes, boolean newHeader) {}
