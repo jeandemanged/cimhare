@@ -6,7 +6,6 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -41,7 +40,7 @@ public class Dataset implements AutoCloseable {
         final Map<Long, WeakReference<Checkpoint>> checkpoints = new ConcurrentHashMap<>();
 
         Shared(MemorySegment pointer, List<ProfileSet> from) {
-            this.handle = Handle.of(this, pointer, Native.dataset_free);
+            this.handle = new Handle(pointer, Native.dataset_free);
             try (var arena = Arena.ofConfined()) {
                 var out = arena.allocate(ADDRESS);
                 Native.invoke(Native.dataset_profiles, pointer, out);
@@ -495,13 +494,9 @@ public class Dataset implements AutoCloseable {
      * {@link WriteOptions#withFiles(Instance...)} leave it out. The format and headers of the options keep their defaults.
      */
     public WriteReport writeDifferences(Path path, Checkpoint since, WriteOptions options) {
-        try {
-            return write((arena, report) -> Native.call(Native.write_differences, pointer(),
-                    Native.str(arena, path.toString()), since.pointer(), MemorySegment.NULL,
-                    options.segment(arena, this), report));
-        } finally {
-            Reference.reachabilityFence(since); // the cleaner must not free it during the call
-        }
+        return write((arena, report) -> Native.call(Native.write_differences, pointer(),
+                Native.str(arena, path.toString()), since.pointer(), MemorySegment.NULL,
+                options.segment(arena, this), report));
     }
     /** The same with default options. */
     public WriteReport writeDifferences(Path path, Checkpoint since) {
@@ -522,13 +517,9 @@ public class Dataset implements AutoCloseable {
      * Objects are the same if their identifiers are, numbers if their values are. {@code base} is never changed.
      */
     public WriteReport writeDifferences(Path path, Dataset base, WriteOptions options) {
-        try {
-            return write((arena, report) -> Native.call(Native.write_differences, pointer(),
-                    Native.str(arena, path.toString()), MemorySegment.NULL, base.pointer(),
-                    options.segment(arena, this), report));
-        } finally {
-            Reference.reachabilityFence(base); // the cleaner must not free it during the call
-        }
+        return write((arena, report) -> Native.call(Native.write_differences, pointer(),
+                Native.str(arena, path.toString()), MemorySegment.NULL, base.pointer(),
+                options.segment(arena, this), report));
     }
     /** The same with default options. */
     public WriteReport writeDifferences(Path path, Dataset base) {

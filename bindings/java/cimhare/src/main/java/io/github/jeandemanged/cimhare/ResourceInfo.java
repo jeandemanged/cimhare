@@ -3,6 +3,7 @@
 package io.github.jeandemanged.cimhare;
 
 import java.lang.foreign.Arena;
+import java.lang.ref.Reference;
 import java.util.Arrays;
 import java.util.List;
 
@@ -33,6 +34,8 @@ public final class ResourceInfo {
             label = Native.textAt(out, 88);
             description = Native.textAt(out, 104);
             profiles = Native.idsAt(out, 120);
+        } finally {
+            Reference.reachabilityFence(set); // the texts are in its memory
         }
     }
 

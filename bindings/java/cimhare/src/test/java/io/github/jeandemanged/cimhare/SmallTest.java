@@ -486,6 +486,29 @@ class SmallTest {
         }
     }
 
+    /** A call holds the pointer, not the object that it came from. */
+    @Test
+    void aPointerInUseIsNotFreed() throws Exception {
+        try (var ds = read()) {
+            var pointer = forgottenCheckpoint(ds);
+            for (int i = 0; i < 10; i++) {
+                System.gc();
+                Thread.sleep(20);
+            }
+            assertEquals(1, ds.held().size());
+            java.lang.ref.Reference.reachabilityFence(pointer);
+            pointer = null;
+            for (int i = 0; i < 100 && !ds.held().isEmpty(); i++) {
+                System.gc();
+                Thread.sleep(20);
+            }
+            assertEquals(0, ds.held().size());
+        }
+    }
+    @SuppressWarnings("resource") // on purpose
+    private static java.lang.foreign.MemorySegment forgottenCheckpoint(Dataset ds) {
+        return ds.checkpoint("forgotten").pointer();
+    }
     @Test
     void aForgottenEditEnds() throws Exception {
         try (var ds = read()) {

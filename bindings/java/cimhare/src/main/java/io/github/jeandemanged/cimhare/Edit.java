@@ -28,7 +28,7 @@ public final class Edit implements AutoCloseable {
 
     Edit(Dataset dataset, MemorySegment pointer) {
         this.dataset = dataset;
-        this.handle = Handle.of(this, pointer, Native.edit_free);
+        this.handle = new Handle(pointer, Native.edit_free);
     }
     MemorySegment pointer() {
         return handle.get();

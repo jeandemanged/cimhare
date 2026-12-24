@@ -3,6 +3,7 @@
 package io.github.jeandemanged.cimhare;
 
 import java.lang.foreign.Arena;
+import java.lang.ref.Reference;
 import java.util.List;
 
 import static java.lang.foreign.ValueLayout.JAVA_BOOLEAN;
@@ -34,6 +35,8 @@ public final class ClassInfo {
             stereotypes = Native.textsAt(out, 136);
             directSuperclasses = Native.idsAt(out, 152);
             directSubclasses = Native.idsAt(out, 168);
+        } finally {
+            Reference.reachabilityFence(set); // the texts are in its memory
         }
     }
 

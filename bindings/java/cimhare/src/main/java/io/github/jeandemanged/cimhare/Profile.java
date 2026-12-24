@@ -3,6 +3,7 @@
 package io.github.jeandemanged.cimhare;
 
 import java.lang.foreign.Arena;
+import java.lang.ref.Reference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -41,6 +42,8 @@ public final class Profile {
             fields = List.copyOf(all);
             resources = Native.idsAt(out, 176);
             vocabularies = Native.idsAt(out, 192);
+        } finally {
+            Reference.reachabilityFence(set); // the texts are in its memory
         }
     }
 
