@@ -36,9 +36,7 @@
 
   <modules>
     <module>cimhare</module>
-    <module>cimhare-cgmes24</module>
-    <module>cimhare-cgmes3</module>
-    <module>cimhare-nc25</module>
+    <module>cimhare-entsoe</module>
   </modules>
 
   <properties>

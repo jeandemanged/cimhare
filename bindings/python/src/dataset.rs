@@ -9,7 +9,7 @@ use crate::profiles::{Profile, ProfileSet, Property, class_id};
 use crate::shared::{Data, Member, Shared};
 use cimhare::binding::{self, Change, Model, ModelError, Notice};
 use cimhare::io::{self, Input, Mode, ReadOptions};
-use cimhare::meta::ProfileId;
+use cimhare::meta::{ClassId, ProfileId};
 use cimhare::names;
 use cimhare::store::{self, InstanceId, ObjectId};
 use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError, PyValueError};
@@ -186,6 +186,14 @@ impl Dataset {
             .types
             .lock()
             .map_err(|_| PyRuntimeError::new_err("broken"))?;
+        let same = |(c, ty): (&ClassId, &Py<pyo3::types::PyType>)| {
+            t.given.get(c).is_some_and(|old| old.is(ty))
+        };
+        if !t.given.is_empty() && !(t.given.len() == given.len() && given.iter().all(same)) {
+            return Err(PyValueError::new_err(
+                "the dataset already has the classes of another typed package",
+            ));
+        }
         t.given = given;
         t.found.clear();
         Ok(())

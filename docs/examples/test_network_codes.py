@@ -3,9 +3,10 @@
 """Tutorial, chapter 13: docs/pages/tutorial/network-codes.md."""
 
 import cimhare
+import pytest
 
 # --8<-- [start:imports]
-import cimhare_nc25 as nc25
+from cimhare_entsoe import nc25
 # --8<-- [end:imports]
 from conftest import data
 
@@ -40,3 +41,13 @@ def test_with_grid() -> None:
     assert lost["CO3"] == "BO-G2"
     assert lost["CO4_BO_Line_2"] == "BO-Line_2"
     # --8<-- [end:grid]
+
+    # the limits that the page tells
+    line = ds.objects("http://iec.ch/TC57/CIM100#ACLineSegment")[0]
+    element = ds.objects("ContingencyEquipment")[0]
+    links = sum(len(c["ContingencyElement"]) for c in ds.objects("Contingency"))
+    assert sum("ContingencyEquipment.Equipment" in w.message for w in ds.warnings) == links
+    with pytest.raises(cimhare.EditError):
+        element["Equipment"] = line
+    with pytest.raises(ValueError, match="not unique"):
+        ds.objects("ACLineSegment")

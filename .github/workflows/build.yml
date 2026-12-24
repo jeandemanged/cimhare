@@ -6,7 +6,7 @@ name: Build
 # What every release publishes, built for each platform and kept as artifacts of the run:
 #   archive-<platform>  the C library, its header and the program
 #   native-<platform>   the C library alone, for the Java jar
-#   wheels-*            the core wheels (one per platform), its sdist, and the typed packages' wheels
+#   wheels-*            the core wheels (one per platform), its sdist, and the typed package
 # Called by release.yml and prerelease.yml. With dev-number, the Python packages get a numbered
 # development version (0.1.0-dev becomes 0.1.0.devN), so each pre-release can be uploaded.
 on:
@@ -114,7 +114,7 @@ jobs:
         run: python3 scripts/set-version.py --dev ${{ inputs.dev-number }}
       - uses: astral-sh/setup-uv@v10.4.2
       - name: Build
-        run: for d in bindings/python/packages/cimhare-*/; do uv build --out-dir dist "$d"; done
+        run: uv build --out-dir dist bindings/python/packages/cimhare-entsoe
       - uses: actions/upload-artifact@v7
         with:
           name: wheels-typed

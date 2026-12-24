@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.jeandemanged.cimhare.nc25;
 
+import io.github.jeandemanged.cimhare.Dataset;
+import io.github.jeandemanged.cimhare.ProfileSet;
+import io.github.jeandemanged.cimhare.cgmes3.ACLineSegment;
+import io.github.jeandemanged.cimhare.cgmes3.Cgmes3Dataset;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
@@ -43,6 +47,21 @@ class Nc25Test {
         Assumptions.assumeTrue(Files.exists(CO), "no test data: run ENTSOE/fetch");
         try (var ds = Nc25Dataset.read(CO)) {
             assertFalse(ds.contingencies().isEmpty());
+        }
+    }
+
+    /** A dataset has the classes of one package: a second one is refused, and changes nothing. */
+    @Test
+    void onePackagePerDataset() {
+        Assumptions.assumeTrue(Files.exists(CO), "no test data: run ENTSOE/fetch");
+        Path profiles = Path.of(System.getProperty("entsoe"), "profiles"), codes = profiles.resolve("ncp-2.5.0/NCP");
+        try (var both = ProfileSet.load(profiles.resolve("cgmes-3.0/CGMES/RDFS"), codes.resolve("RDFS"),
+                codes.resolve("PROF"));
+             var ds = Dataset.read(both, CO.resolve("../../../Grid/cimxml").normalize(), CO)) {
+            var typed = Cgmes3Dataset.wrap(ds);
+            Cgmes3Dataset.wrap(ds); // the same one again
+            assertThrows(IllegalStateException.class, () -> Nc25Dataset.wrap(ds));
+            assertInstanceOf(ACLineSegment.class, ds.get(typed.acLineSegments().get(0).iri()));
         }
     }
 }

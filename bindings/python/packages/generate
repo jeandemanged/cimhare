@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
-# Generates the typed Python packages of the ENTSO-E profile sets with the cimhare program, from the
-# profiles that ENTSOE/fetch fetches. Then `python -m build packages/<dist>` builds each one.
+# Generates the modules of the typed Python package cimhare-entsoe, one for each ENTSO-E profile set, with the
+# cimhare program, from the profiles that ENTSOE/fetch fetches. Then `python -m build packages/cimhare-entsoe`
+# builds it.
 # CIMHARE_PROGRAM: the program, by default the one of `cargo build --release -p cimhare-cli`.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,17 +13,13 @@ e="$root/ENTSOE/profiles"
 # that joins the NC folders: give the program Windows paths
 if command -v cygpath >/dev/null; then e="$(cygpath -m "$e")"; fi
 program="${CIMHARE_PROGRAM:-$root/target/release/cimhare}"
-gen() { # dist package release-dir profiles
-  "$program" --no-cache --profiles "$4" codegen --name "$2" --lang python --out "$here/$1"
-  cp "$root/LICENSE" "$root/NOTICE" "$here/$1/"
-  # the profiles are a work of ENTSO-E under Apache-2.0: its NOTICE goes with them
-  { echo "This package contains profiles (RDFS and PROF files) of the ENTSO-E Application Profiles Library,"
-    echo "https://github.com/entsoe/application-profiles-library, under the Apache License 2.0 (see LICENSE),"
-    echo "and code and documentation generated from them. Its NOTICE follows."
-    echo
-    cat "$e/$3/NOTICE.txt"; } > "$here/$1/NOTICE-ENTSOE"
+dist="$here/cimhare-entsoe"
+gen() { # module profiles
+  "$program" --no-cache --profiles "$2" codegen --name "$1" --lang python --out "$dist/build/codegen"
+  mkdir -p "$dist/python/cimhare_entsoe/$1"
+  cp -R "$dist/build/codegen/python/$1/." "$dist/python/cimhare_entsoe/$1/"
 }
-gen cimhare-cgmes24 cimhare_cgmes24 cgmes-2.4.15 "$e/cgmes-2.4.15/CGMES/Original/RDFS"
+gen cgmes24 "$e/cgmes-2.4.15/CGMES/Original/RDFS"
 # the folder also has an older header profile and drafts of the next edition: only the current files, as in the
 # pom.xml of the Java package
 cgmes3=""
@@ -30,5 +27,16 @@ for p in DiagramLayout Dynamics Equipment EquipmentBoundary GeographicalLocation
   StateVariables SteadyStateHypothesis Topology; do
   cgmes3+="${cgmes3:++}$e/cgmes-3.0/CGMES/RDFS/61970-600-2_$p-AP-Voc-RDFS2020.rdf"
 done
-gen cimhare-cgmes3 cimhare_cgmes3 cgmes-3.0 "$cgmes3"
-gen cimhare-nc25 cimhare_nc25 ncp-2.5.0 "$e/ncp-2.5.0/NCP/RDFS+$e/ncp-2.5.0/NCP/PROF"
+gen cgmes3 "$cgmes3"
+gen nc25 "$e/ncp-2.5.0/NCP/RDFS+$e/ncp-2.5.0/NCP/PROF"
+
+cp "$root/LICENSE" "$root/NOTICE" "$dist/"
+# the profiles are a work of ENTSO-E under Apache-2.0: its NOTICE goes with them. It is the same for all sets
+for p in cgmes-2.4.15 cgmes-3.0; do
+  cmp "$e/$p/NOTICE.txt" "$e/ncp-2.5.0/NOTICE.txt"
+done
+{ echo "This package contains profiles (RDFS and PROF files) of the ENTSO-E Application Profiles Library,"
+  echo "https://github.com/entsoe/application-profiles-library, under the Apache License 2.0 (see LICENSE),"
+  echo "and code and documentation generated from them. Its NOTICE follows."
+  echo
+  cat "$e/ncp-2.5.0/NOTICE.txt"; } > "$dist/NOTICE-ENTSOE"

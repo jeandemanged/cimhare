@@ -154,6 +154,9 @@ public final class GeneratedCode {
             properties = resolved.toArray(PropertyInfo[]::new);
         }
 
+        boolean isOf(GeneratedCode other) {
+            return code == other;
+        }
         /** The object as the generated class of its class, or of the nearest superclass that has one. */
         CimObject type(CimObject plain, int c) {
             if (c == Native.NONE) return plain;

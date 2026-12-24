@@ -1,6 +1,6 @@
 # 12. CGMES 2.4.15
 
-Everything in this tutorial works in the same way with CGMES 2.4.15. Only the package is another one:
+Everything in this tutorial works in the same way with CGMES 2.4.15. Only the module is another one:
 
 === "Python"
 

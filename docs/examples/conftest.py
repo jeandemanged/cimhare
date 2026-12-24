@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
-"""What the examples of the documentation share. Run with pytest, once the typed packages are installed."""
+"""What the examples of the documentation share. Run with pytest, once the typed package is installed."""
 
 from pathlib import Path
 
-import cimhare_cgmes3 as cgmes3
+from cimhare_entsoe import cgmes3
 import pytest
 
 ENTSOE = Path(__file__).resolve().parents[2] / "ENTSOE"
