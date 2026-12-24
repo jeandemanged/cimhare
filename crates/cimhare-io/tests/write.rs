@@ -668,6 +668,8 @@ fn differences_in_a_row_and_back() {
     assert!(text.contains("<c:Line.r>3<") && text.contains("<c:Line.r>1.5<"));
     let file = &back.files[0];
     assert_eq!(file.supersedes, two.files[0].id);
+    // 001 again after the undo, but it comes after two others
+    assert!(text.contains("<md:Model.version>004<"), "{text}");
     // not the id of the first file again: programs that had it would take the difference as known
     assert!(file.new_header && file.id.as_deref() != Some(M));
     same_objects(&other, &load(&[("eq.xml", &f)]));

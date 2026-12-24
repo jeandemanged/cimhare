@@ -63,12 +63,14 @@ pub struct Part<'d> {
 }
 
 /// What an instance was at a checkpoint.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Start<'d> {
     /// IRI of the model.
     pub model: Option<&'d str>,
     /// IRIs that the model had before.
     pub earlier: &'d [String],
+    /// The header, without the model IRI.
+    pub header: Vec<Statement<'d>>,
     /// Whether it differed from what was read or written.
     pub is_changed: bool,
     /// Whether its model id had been read from a file or written to one.
@@ -264,16 +266,18 @@ impl Dataset {
                 instance: i,
                 model,
                 earlier,
+                header,
                 ..
-            } if *i == instance.0 => Some((model.as_deref(), earlier.as_slice())),
+            } if *i == instance.0 => Some((model, earlier, header)),
             _ => None,
         });
         let state = state.unwrap_or(data.state);
-        let (model, earlier) =
-            header.unwrap_or((data.info.model.as_deref(), data.info.earlier.as_slice()));
+        let (model, earlier, header) =
+            header.unwrap_or((&data.info.model, &data.info.earlier, &data.header));
         Ok(Start {
-            model,
+            model: model.as_deref(),
             earlier,
+            header: header.iter().map(|s| self.statement(s)).collect(),
             is_changed: state.changed,
             is_published: state.published,
         })

@@ -4,9 +4,12 @@
 
 use crate::difference::key;
 use crate::header::{Field, Header, Vocabulary};
-use crate::write::{OwnedValue, Plan, Renew, Statements, create, io_error, names};
+use crate::write::{OwnedValue, Plan, Renew, Statements, create, io_error, names, next_version};
 use crate::{Check, Format, Headers, Style, WriteError, WriteOptions, WriteReport, xml_write};
-use cimhare_store::{Checkpoint, Dataset, Difference, EditError, Instance, InstanceId, Unsayable};
+use cimhare_store::{
+    Checkpoint, Dataset, Difference, EditError, Instance, InstanceId, Statement, StatementValue,
+    Unsayable,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -26,6 +29,7 @@ pub enum Base<'d> {
 struct Start {
     id: String,
     earlier: Vec<String>,
+    version: Option<String>,
 }
 
 fn refuse(file: &str, message: impl Into<String>) -> WriteError {
@@ -116,6 +120,11 @@ pub fn write_differences(
     let mut plan = Plan::of(ds, files, options.check, &renew)?;
     if options.check == Check::Fail && !plan.report.missing.is_empty() {
         return Err(WriteError::Missing(plan.report.missing));
+    }
+    for (i, _, header) in &mut plan.headers {
+        if let Some(v) = all.get(i).and_then(|(s, _)| s.version.as_deref()) {
+            raise_version(header, v);
+        }
     }
     let new: HashMap<InstanceId, &Statements> = plan.headers.iter().map(|h| (h.0, &h.2)).collect();
     let mut documents = vec![];
@@ -216,6 +225,30 @@ fn remove(files: &[PathBuf]) {
     }
 }
 
+fn version<'s>(mut header: impl Iterator<Item = Statement<'s>>) -> Option<String> {
+    header.find_map(|s| match s.value {
+        StatementValue::Text { text, .. }
+            if Vocabulary::field(s.predicate) == Some(Field::Version) =>
+        {
+            Some(text.to_owned())
+        }
+        _ => None,
+    })
+}
+/// Makes the version of a new header higher than that of the model it supersedes. After an undo it is not.
+fn raise_version(header: &mut Statements, start: &str) {
+    let number = |v: &str| v.trim().parse::<u64>().ok();
+    for (p, value) in header {
+        if let OwnedValue::Text(own, ..) = value
+            && Vocabulary::field(p) == Some(Field::Version)
+            && let (Some(a), Some(b)) = (number(own), number(start))
+            && a <= b
+        {
+            *own = next_version(start);
+        }
+    }
+}
+
 /// The header with only this model as the one it supersedes.
 fn superseding(mut header: Statements, id: &str) -> Statements {
     let is = |s: &(String, OwnedValue)| Vocabulary::field(&s.0) == Some(Field::Supersedes);
@@ -286,6 +319,7 @@ fn since<'d>(
         let start = Start {
             id: from.to_owned(),
             earlier: start.earlier.to_vec(),
+            version: version(start.header.into_iter()),
         };
         out.insert(*i, (start, d));
     }
@@ -382,8 +416,12 @@ fn between<'d>(
         }
         let id = model(from.info().model.as_deref()).map(str::to_owned);
         let id = id.ok_or_else(|| refuse(base, "it has no model id, which a difference needs"))?;
-        let earlier = from.info().earlier.clone();
-        out.insert(*i, (Start { id, earlier }, d));
+        let start = Start {
+            id,
+            earlier: from.info().earlier.clone(),
+            version: version(from.header()),
+        };
+        out.insert(*i, (start, d));
     }
     let left = all.iter().map(|k| k.instance);
     let mut left = left.filter(|i| !taken.contains(&i.id()) && is_asked(*i, options));

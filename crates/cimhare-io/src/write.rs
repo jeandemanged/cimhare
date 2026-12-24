@@ -606,7 +606,7 @@ fn new_statements(
 }
 
 /// `001` gives `002`; text that is not a whole number stays.
-fn next_version(v: &str) -> String {
+pub(crate) fn next_version(v: &str) -> String {
     let t = v.trim();
     match t.parse::<u64>() {
         Ok(n) if t.bytes().all(|b| b.is_ascii_digit()) => format!("{:0w$}", n + 1, w = t.len()),
