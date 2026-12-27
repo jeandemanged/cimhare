@@ -8,11 +8,11 @@
 //! use `$this` without selecting it. For what a query sees of other files, see [`crate::wide`].
 
 use crate::check::Check;
-use crate::term::{TYPE, Term};
+use crate::term::{SUB_CLASS_OF, TYPE, Term};
 use crate::triples::{Node, Sees, Triples};
 use crate::view::{About, BASE};
 use crate::walk::{inside, names_of_groups, within, within_mut};
-use crate::wide::widen;
+use crate::wide::{is_header, widen};
 use crate::{QueryError, failed, limit, stack, unsupported};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::{NamedNode, Variable};
@@ -60,6 +60,8 @@ impl<'d> Focus<'d> {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Select {
     query: Query,
+    /// The query for nodes that something refers to, if it is another one.
+    reached: Option<Box<Query>>,
     /// Of the rows of each node, those to leave out and to take.
     slice: (usize, Option<usize>),
     /// It has to run for each node by itself.
@@ -169,18 +171,21 @@ impl Select {
         }
         Ok(Select {
             query,
+            reached: None,
             slice,
             single,
             is_target,
         })
     }
-    /// The classes and properties that it looks for, but `rdf:type`.
+    /// The classes and properties that it looks for, but for those that every dataset has.
     pub fn names(&self) -> Vec<&str> {
         let mut out = vec![];
         if let Query::Select { pattern, .. } = &self.query {
             names(pattern, &mut out);
         }
-        out.retain(|n| *n != TYPE && *n != FOCUS);
+        // everything has these
+        let general = |n: &str| [TYPE, SUB_CLASS_OF].contains(&n) || is_header(n);
+        out.retain(|n| !general(n) && *n != FOCUS);
         out
     }
 }
@@ -249,12 +254,27 @@ fn names<'q>(g: &'q GraphPattern, out: &mut Vec<&'q str>) {
                     continue;
                 };
                 out.push(p.as_str());
-                if let (TYPE, TermPattern::NamedNode(c)) = (p.as_str(), &t.object) {
+                if let (TYPE | SUB_CLASS_OF, TermPattern::NamedNode(c)) = (p.as_str(), &t.object) {
                     out.push(c.as_str());
                 }
             }
         }
-        GraphPattern::Path { path, .. } => names_in(path, out),
+        GraphPattern::Path {
+            subject,
+            path,
+            object,
+        } => {
+            let before = out.len();
+            names_in(path, out);
+            let is_class = |n: &&str| [TYPE, SUB_CLASS_OF].contains(n);
+            if out[before..].iter().any(is_class) {
+                for end in [subject, object] {
+                    if let TermPattern::NamedNode(c) = end {
+                        out.push(c.as_str());
+                    }
+                }
+            }
+        }
         _ => {}
     }
     let (patterns, expressions) = inside(g);
@@ -454,8 +474,9 @@ impl Prepare<'_> {
             }
             G::Slice { inner, .. } => {
                 // so many for each node
-                *self.single |= uses(inner, &v);
-                self.pattern(inner, need)?;
+                let own = uses(inner, &v);
+                *self.single |= own;
+                self.pattern(inner, need && own)?;
             }
             G::Group {
                 inner,
@@ -524,7 +545,17 @@ impl<'d> Triples<'d> {
             )?;
             // a target finds its nodes in the files that the shape is for
             if !out.is_target {
-                widen(pattern);
+                let mut reached = pattern.clone();
+                widen(&mut reached, true);
+                widen(pattern, false);
+                let other = reached != *pattern;
+                out.reached = other.then(|| {
+                    let mut query = out.query.clone();
+                    if let Query::Select { pattern, .. } = &mut query {
+                        *pattern = reached;
+                    }
+                    query.into()
+                });
             }
         }
         Ok(out)
@@ -564,6 +595,10 @@ impl<'d> Triples<'d> {
         sees: Sees<'_>,
         token: &CancellationToken,
     ) -> Result<Vec<Solution<'d>>, QueryEvaluationError> {
+        let query = match &select.reached {
+            Some(q) if sees.reached => q,
+            _ => &select.query,
+        };
         let focus = focus.map(Rc::new);
         let view = self.view.about(About {
             scope: sees.part.0.clone(),
@@ -572,8 +607,7 @@ impl<'d> Triples<'d> {
             nodes: focus.clone(),
         });
         let evaluator = QueryEvaluator::new().with_cancellation_token(token.clone());
-        let QueryResults::Solutions(solutions) = evaluator.prepare(&select.query).execute(view)?
-        else {
+        let QueryResults::Solutions(solutions) = evaluator.prepare(query).execute(view)? else {
             return Ok(vec![]);
         };
         let variables = solutions.variables().to_vec();

@@ -360,6 +360,13 @@ fn validate() {
             .unwrap()
             .starts_with("of ")
     );
+    // each result with its own message
+    let (_, out, _) = cli(&args);
+    for r in j["results"].as_array().unwrap() {
+        let message = r["message"].as_str().unwrap();
+        assert_eq!(out.matches(message).count(), 1, "{message}: {out}");
+    }
+    assert!(j["results"].as_array().unwrap().len() > 1);
     assert_eq!(cli(&format!("{args} --timeout -1")).0, 2);
     assert_eq!(cli("validate MODELS --shapes OUT").0, 2);
     assert_eq!(cli("validate MODELS").0, 2);

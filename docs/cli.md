@@ -114,7 +114,7 @@ Exit code 1 if there is a result that is worse than a warning. What could not be
 | `--shapes PATH` | SHACL files in Turtle, or directories and zips with them. Can be repeated. |
 | `--scope instance` | Run all shapes on each file alone, whatever they are for. |
 | `--scope together` | Run all shapes on all files as one model. |
-| `--timeout SECONDS` | Longest time for each query in a shape. One that takes longer is listed as not checked. |
+| `--timeout SECONDS` | Longest time for each query in a shape, for all objects together. One that takes longer is listed as not checked. |
 | `--examples N` | Objects to list for each shape. Default: 3. |
 
 ## `cimhare roundtrip`

@@ -3,12 +3,12 @@
 //! Checks shapes on nodes.
 
 use crate::shape::{Compiled, Path, Rule, ShapeId, Sparql, Target};
-use cimhare_query::{Node, NodeKind, Part, Sees, Select, Solution, Triples};
+use cimhare_query::{Node, NodeKind, Part, QueryError, Sees, Select, Solution, Triples};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::Term;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Something that does not conform.
 pub(crate) struct Raw<'d> {
@@ -37,6 +37,34 @@ pub(crate) struct Bound<'d> {
     targets: Vec<(ShapeId, Vec<Target<Node<'d>>>)>,
     /// The queries of shapes, by their place, ready for the dataset.
     queries: HashMap<(ShapeId, usize), Result<Select, String>>,
+    queried: Vec<Queried>,
+}
+/// Whether a shape has queries.
+#[derive(Clone, Copy, Default)]
+struct Queried {
+    /// Itself, or one that it refers to.
+    any: bool,
+    /// Where only matters whether something conforms.
+    nested: bool,
+}
+fn queried(c: &Compiled, id: ShapeId, known: &mut Vec<Option<Queried>>) -> Queried {
+    if let Some(q) = known[id as usize] {
+        return q;
+    }
+    let mut out = Queried::default();
+    for r in &c.shapes[id as usize].rules {
+        out.any |= matches!(r, Rule::Sparql(_));
+        for s in r.shapes() {
+            let q = queried(c, s, known);
+            out.any |= q.any;
+            out.nested |= match r {
+                Rule::Property(_) => q.nested,
+                _ => q.any,
+            };
+        }
+    }
+    known[id as usize] = Some(out);
+    out
 }
 impl<'d> Bound<'d> {
     /// `known` are the classes that have shapes of their own, so that they are not checked as their superclass.
@@ -74,6 +102,9 @@ impl<'d> Bound<'d> {
                 }
             }
         }
+        let mut has = vec![None; c.shapes.len()];
+        let all = 0..c.shapes.len() as ShapeId;
+        let queried = all.map(|id| queried(c, id, &mut has)).collect();
         let shapes = c.shapes.iter().map(|s| Ready {
             path: s.path.as_ref().map(|p| p.map(&mut node)),
             rules: s.rules.iter().map(|r| r.map(&mut node)).collect(),
@@ -97,6 +128,7 @@ impl<'d> Bound<'d> {
             shapes,
             targets,
             queries,
+            queried,
         }
     }
     pub fn roots(&self) -> usize {
@@ -118,6 +150,8 @@ pub(crate) struct Check<'c, 'd> {
     /// Longest time for a query.
     pub timeout: Option<Duration>,
 }
+/// A query by its shape and place there, for nodes to which a path led, or others.
+type Place = (ShapeId, usize, bool);
 /// Whether nodes conform to a shape. `None` if a query failed.
 type Conform<'d> = HashMap<Node<'d>, Option<bool>>;
 
@@ -130,8 +164,14 @@ pub(crate) struct Known<'d> {
     /// Those whose results are reported.
     reported: RefCell<HashMap<(ShapeId, bool), HashSet<Node<'d>>>>,
     /// The nodes for the queries, which run once for all of them.
-    waiting: RefCell<HashMap<(ShapeId, usize), Vec<Node<'d>>>>,
-    /// The queries that failed for one node, which do not run for others.
+    waiting: RefCell<HashMap<Place, Vec<Node<'d>>>>,
+    /// Whether nodes conform to the queries inside other shapes. `None` if a query says that it failed.
+    answers: RefCell<HashMap<Place, HashMap<Node<'d>, Option<bool>>>>,
+    /// The nodes that [`Check::ahead`] has seen.
+    ahead: RefCell<HashMap<(ShapeId, bool, bool), HashSet<Node<'d>>>>,
+    /// How long the queries took.
+    spent: RefCell<HashMap<(ShapeId, usize), Duration>>,
+    /// The queries that could not run, and do not run again.
     broken: RefCell<HashSet<(ShapeId, usize)>>,
     /// Whether what [`Check::conforms`] said depends on a query that failed.
     unsure: Cell<bool>,
@@ -157,6 +197,8 @@ struct At<'a, 'd> {
     /// Where the path of the shape leads to.
     values: &'a [Node<'d>],
     is_node_shape: bool,
+    /// Whether a path led to the node.
+    reached: bool,
     /// Whether a path led to the values.
     inner: bool,
     /// How many shapes this one is in.
@@ -194,6 +236,7 @@ impl<'d> Check<'_, 'd> {
                     }
                 }
             };
+            self.ahead(*id, &nodes, false, false);
             for focus in nodes {
                 if targets.len() == 1 && !matches!(target, Target::ObjectsOf(_) | Target::Select(_))
                     || seen.insert(focus.clone())
@@ -205,44 +248,123 @@ impl<'d> Check<'_, 'd> {
         let waiting = std::mem::take(&mut *self.known.waiting.borrow_mut());
         let mut waiting: Vec<_> = waiting.into_iter().collect();
         waiting.sort_unstable_by_key(|w| w.0);
-        for ((shape, n), nodes) in waiting {
+        for ((shape, n, inner), nodes) in waiting {
             if let Rule::Sparql(q) = &self.shapes.shapes[shape as usize].rules[n] {
-                self.query(shape, n, q, &nodes, found);
+                self.query((shape, n, inner), q, &nodes, found);
             }
         }
     }
-    /// Runs the query of a constraint, and returns whether it could.
-    fn query(
-        &self,
-        shape: ShapeId,
-        rule: usize,
-        q: &Sparql,
-        nodes: &[Node<'d>],
-        found: &mut Sink<'_, 'd>,
-    ) -> bool {
-        let t = self.triples;
-        let ready = match &self.shapes.queries[&(shape, rule)] {
+    /// Runs the queries inside other shapes for all nodes that these are checked for: one by one takes much longer.
+    /// With `quiet`, the shape itself is inside another one.
+    fn ahead(&self, id: ShapeId, nodes: &[Node<'d>], inner: bool, quiet: bool) {
+        let has = &self.shapes.queried[id as usize];
+        if !(if quiet { has.any } else { has.nested }) {
+            return;
+        }
+        let nodes: Vec<_> = {
+            let mut done = self.known.ahead.borrow_mut();
+            let done = done.entry((id, inner, quiet)).or_default();
+            let new = nodes.iter().filter(|n| done.insert((*n).clone()));
+            new.cloned().collect()
+        };
+        if nodes.is_empty() {
+            return;
+        }
+        let s = &self.shapes.shapes[id as usize];
+        let mut values = vec![];
+        if let Some(p) = &s.path {
+            nodes
+                .iter()
+                .for_each(|n| self.walk(p, n, inner, &mut values));
+            once(&mut values);
+        }
+        let values = if s.path.is_some() { &values } else { &nodes };
+        let to = inner || s.path.is_some();
+        for (n, r) in s.rules.iter().enumerate() {
+            match r {
+                Rule::Sparql(_) if quiet => self.answer((id, n, inner), &nodes),
+                Rule::Property(s) => self.ahead(*s, values, to, quiet),
+                r => r
+                    .shapes()
+                    .iter()
+                    .for_each(|s| self.ahead(*s, values, to, true)),
+            }
+        }
+    }
+    /// The solutions of the query of a constraint. `None` if it cannot run.
+    fn solutions(&self, at: Place, nodes: &[Node<'d>]) -> Option<Vec<Solution<'d>>> {
+        let (shape, rule, reached) = at;
+        if self.known.broken.borrow().contains(&(shape, rule)) {
+            return None;
+        }
+        let start = Instant::now();
+        let mut spent = self.known.spent.borrow_mut();
+        let spent = spent.entry((shape, rule)).or_default();
+        let sees = Sees {
+            part: self.part,
+            types: self.types,
+            all: self.all,
+            reached,
+        };
+        let all = match &self.shapes.queries[&(shape, rule)] {
             Ok(q) => {
-                let (part, types, all) = (self.part, self.types, self.all);
-                let all = t.select(q, nodes, Sees { part, types, all }, self.timeout);
-                all.map_err(|e| e.to_string())
+                // all together
+                let left = self.timeout.map(|t| t.saturating_sub(*spent));
+                let all = match left {
+                    Some(t) if t.is_zero() => Err(QueryError::Timeout(t)),
+                    _ => self.triples.select(q, nodes, sees, left),
+                };
+                all.map_err(|e| match (e, self.timeout) {
+                    (QueryError::Timeout(_), Some(t)) => QueryError::Timeout(t).to_string(),
+                    (e, _) => e.to_string(),
+                })
             }
             Err(e) => Err(e.clone()),
         };
-        let all = match ready {
-            Ok(all) => all,
-            Err(e) => {
-                self.known.fail(shape, format!("sh:sparql: {e}"));
-                return false;
-            }
+        *spent += start.elapsed();
+        match all {
+            Ok(all) => return Some(all),
+            Err(e) => self.known.fail(shape, format!("sh:sparql: {e}")),
+        }
+        self.known.broken.borrow_mut().insert((shape, rule));
+        None
+    }
+    fn says_failed(&self, shape: ShapeId, s: &Solution<'d>) -> bool {
+        let failed = s
+            .get("failure")
+            .is_some_and(|f| self.triples.text(f) == "true");
+        if failed {
+            let why = "sh:sparql: the query says that it failed";
+            self.known.fail(shape, why.into());
+        }
+        failed
+    }
+    /// Finds out whether nodes conform to a query.
+    fn answer(&self, at: Place, nodes: &[Node<'d>]) {
+        let Some(all) = self.solutions(at, nodes) else {
+            return;
         };
-        let mut done = true;
+        let mut known = self.known.answers.borrow_mut();
+        let known = known.entry(at).or_default();
+        known.extend(nodes.iter().map(|n| (n.clone(), Some(true))));
+        for s in all {
+            let failed = self.says_failed(at.0, &s);
+            let ok = known.entry(s.this).or_insert(None);
+            if !failed {
+                *ok = Some(false);
+            } else if *ok == Some(true) {
+                *ok = None;
+            }
+        }
+    }
+    /// Reports the solutions of the query of a constraint.
+    fn query(&self, at: Place, q: &Sparql, nodes: &[Node<'d>], found: &mut Sink<'_, 'd>) {
+        let (shape, rule, _) = at;
+        let t = self.triples;
+        let all = self.solutions(at, nodes).unwrap_or_default();
         let is_node_shape = self.shapes.shapes[shape as usize].path.is_none();
         for s in all {
-            if s.get("failure").is_some_and(|f| t.text(f) == "true") {
-                self.known
-                    .fail(shape, "sh:sparql: the query says that it failed".into());
-                done = false;
+            if self.says_failed(shape, &s) {
                 continue;
             }
             let message = match s.get("message") {
@@ -264,7 +386,6 @@ impl<'d> Check<'_, 'd> {
                 focus: s.this,
             });
         }
-        done
     }
     /// A message with the values of a solution in place of `{?name}` and `{$name}`.
     fn filled(&self, message: &str, s: &Solution<'d>) -> String {
@@ -395,6 +516,7 @@ impl<'d> Check<'_, 'd> {
             focus,
             values: &values,
             is_node_shape: s.path.is_none(),
+            reached: inner,
             inner: inner || s.path.is_some(),
             depth,
             quiet,
@@ -421,6 +543,7 @@ impl<'d> Check<'_, 'd> {
             focus,
             values,
             is_node_shape,
+            reached,
             inner,
             depth,
             quiet,
@@ -546,17 +669,26 @@ impl<'d> Check<'_, 'd> {
                     }
                 }
             }
-            R::Sparql(q) if quiet => {
-                let done = !self.known.broken.borrow().contains(&(shape, n))
-                    && self.query(shape, n, q, std::slice::from_ref(focus), found);
-                if !done {
-                    self.known.broken.borrow_mut().insert((shape, n));
-                    self.known.unsure.set(true);
+            R::Sparql(_) if quiet => {
+                let at = (shape, n, reached);
+                let known = || {
+                    let all = self.known.answers.borrow();
+                    all.get(&at).and_then(|k| k.get(focus).copied())
+                };
+                let ok = known().unwrap_or_else(|| {
+                    self.answer(at, std::slice::from_ref(focus));
+                    known().flatten()
+                });
+                match ok {
+                    Some(true) => {}
+                    Some(false) => found(raw(None)),
+                    None => unsure.set(true),
                 }
             }
             R::Sparql(_) => {
                 let mut waiting = self.known.waiting.borrow_mut();
-                waiting.entry((shape, n)).or_default().push(focus.clone());
+                let nodes = waiting.entry((shape, n, reached)).or_default();
+                nodes.push(focus.clone());
             }
             R::Closed(allowed) => {
                 for v in values.iter().filter(|v| v.kind() != NodeKind::Literal) {

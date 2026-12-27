@@ -1285,7 +1285,7 @@ impl<'d> QueryableDataset<'d> for View<'d> {
         names.into_iter()
     }
     fn contains_internal_graph_name(&self, name: &Term<'d>) -> Result<bool, Infallible> {
-        Ok(self.0.graphs.iter().any(|g| g.name == *name))
+        Ok(!self.graphs(Some(name)).is_empty())
     }
 
     fn internalize_term(&self, t: oxrdf::Term) -> Result<Term<'d>, Infallible> {

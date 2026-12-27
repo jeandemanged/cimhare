@@ -115,6 +115,10 @@ fn groups() {
         );
         assert_eq!(about(&q), "_1:2", "{having}");
     }
+    let exists = "SELECT $this { $this a c:Line FILTER NOT EXISTS { SELECT $this (COUNT(?p) AS ?n) { ?p c:Pin.Line $this } GROUP BY $this HAVING(?n > 1) } }";
+    assert_eq!(about(exists), "_2:- _3:-");
+    let values = "SELECT $this (COUNT(?p) AS ?n) { ?p c:Pin.Line $this } GROUP BY $this HAVING(?n > 1) VALUES ?x { 7 }";
+    assert_eq!(about(values), "_1:-");
     let sub = "SELECT $this ?x { $this c:Line.r ?r { SELECT $this (COUNT(?p) AS ?x) { OPTIONAL { ?p c:Pin.Line $this } } GROUP BY $this } }";
     assert_eq!(about(sub), "_1:2 _2:1");
     // about all nodes, and not `$this`
@@ -133,6 +137,11 @@ fn limits() {
     let sub =
         "SELECT $this ?x { { SELECT $this ?p { ?p c:Pin.Line $this } LIMIT 1 } BIND(1 AS ?x) }";
     assert_eq!(about(sub), "_1:1 _2:1");
+    // so many of all nodes, and then for each
+    let all = "SELECT $this ?x { { SELECT ?x { ?l c:Line.r ?x } ORDER BY DESC(?x) LIMIT 1 } OPTIONAL { $this c:Thing.name ?n } }";
+    assert_eq!(about(all), "_1:2 _2:2 _3:2");
+    let largest = "SELECT $this { { SELECT ?x { ?l c:Line.r ?x } ORDER BY DESC(?x) LIMIT 1 } FILTER NOT EXISTS { $this c:Line.r ?x } }";
+    assert_eq!(about(largest), "_1:- _3:-");
     let order = "SELECT $this ?x { $this ?p ?x FILTER(ISNUMERIC(?x)) } ORDER BY DESC(?x)";
     assert_eq!(about(order), "_1:1.5 _2:2");
 }
@@ -266,6 +275,7 @@ fn files() {
                     part: &part,
                     types: &everything,
                     all: &everything,
+                    reached: node == "_1",
                 };
                 let mut out = vec![];
                 for s in t.select(&q, &[t.iri(node)], sees, None).unwrap() {
@@ -302,6 +312,12 @@ fn files() {
             ] {
                 assert_eq!(run(2, "_p", q), "_1", "{q}");
             }
+            // its own class, if something refers to it
+            let own = "SELECT $this { FILTER NOT EXISTS { $this a c:Line } }";
+            assert_eq!([run(2, "_1", own), run(2, "_9", own)], ["", "-"]);
+            // a graph that is not there
+            let empty = "SELECT $this { $this a c:Pin . GRAPH <urn:uuid:m1> { } }";
+            assert_eq!(run(2, "_p", empty), "");
             // and not of others, nor its data
             let lines = "SELECT $this ?x { ?x a c:Line BIND($this AS ?t) }";
             assert_eq!([run(0, "_p", lines), run(2, "_p", lines)], ["_1", ""]);

@@ -21,8 +21,10 @@ use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 /// Variables and blank nodes, as text.
 type Ends = HashSet<String>;
 
-pub(crate) fn widen(g: &mut GraphPattern) {
-    pattern(g, &Ends::new());
+/// With `reached`, `$this` is at the end of a reference itself.
+pub(crate) fn widen(g: &mut GraphPattern, reached: bool) {
+    let this = reached.then(|| "?this".to_owned());
+    pattern(g, &this.into_iter().collect());
 }
 
 fn name(t: &TermPattern) -> Option<String> {
@@ -91,8 +93,7 @@ fn pattern(g: &mut GraphPattern, known: &Ends) {
             for t in patterns {
                 if let NamedNodePattern::NamedNode(p) = &mut t.predicate
                     && name(&t.subject).is_some_and(|s| all.contains(&s))
-                    && [TYPE].contains(&p.as_str())
-                        | [MD, DCAT, DCT].iter().any(|n| p.as_str().starts_with(n))
+                    && (p.as_str() == TYPE || is_header(p.as_str()))
                 {
                     *p = NamedNode::new_unchecked(format!("{WIDE}{}", p.as_str()));
                 }
@@ -145,4 +146,8 @@ fn expression(e: &mut Expression, known: &Ends) {
     let (patterns, expressions) = within_mut(e);
     patterns.into_iter().for_each(|g| pattern(g, known));
     expressions.into_iter().for_each(|e| expression(e, known));
+}
+/// Whether a property is one of headers.
+pub(crate) fn is_header(iri: &str) -> bool {
+    [MD, DCAT, DCT].iter().any(|n| iri.starts_with(n))
 }

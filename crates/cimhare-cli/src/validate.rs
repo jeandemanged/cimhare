@@ -92,7 +92,11 @@ fn text(ds: &Dataset, r: &Report, examples: usize, out: &mut dyn Write) -> Resul
         let x = all[0];
         let (severity, name, n) = (x.severity().name(), x.shape().name(), number(all.len()));
         writeln!(out, "{severity}: {name} ({n})")?;
-        writeln!(out, "  {}", x.message())?;
+        // those of queries can have the values of each result
+        let is_same = all.iter().all(|o| o.message() == x.message());
+        if is_same {
+            writeln!(out, "  {}", x.message())?;
+        }
         writeln!(out, "  in {}", x.file().name())?;
         let line = |x: &ValidationResult<'_>| {
             let place = match x.class() {
@@ -102,7 +106,7 @@ fn text(ds: &Dataset, r: &Report, examples: usize, out: &mut dyn Write) -> Resul
             let what = [x.property(), x.value().map(|v| v.text(ds))];
             let what: Vec<_> = what.into_iter().flatten().collect();
             let mut line = vec![place, what.join(" ")];
-            line.push(x.expected());
+            line.push(if is_same { x.expected() } else { x.message() });
             line.push(file(ds, x.instance()).unwrap_or_default().to_owned());
             line
         };

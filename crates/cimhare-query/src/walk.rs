@@ -120,15 +120,13 @@ pub(crate) fn inside_mut(g: &mut GraphPattern) -> Vec<&mut GraphPattern> {
 
 /// Lets `HAVING` use the names that `SELECT` gives, as in `SELECT (COUNT(?x) AS ?n) … HAVING (?n > 1)`. In the standard
 /// they have no value yet there, so that nothing would be found; but others allow it, and ENTSO-E's shapes use it.
-/// Does not look into `EXISTS`.
 pub(crate) fn names_of_groups(g: &mut GraphPattern) {
-    // the names are only needed if there is a HAVING at the end
     let mut end = &*g;
     while let GraphPattern::Extend { inner, .. } = end {
         end = inner;
     }
-    let having = matches!(end, GraphPattern::Filter { inner, .. }
-        if matches!(**inner, GraphPattern::Group { .. }));
+    // the names are only needed if there is a HAVING at the end
+    let has_having = is_having(end);
     let mut names: Vec<(Variable, Expression)> = vec![];
     let mut at = g;
     while let GraphPattern::Extend {
@@ -137,15 +135,13 @@ pub(crate) fn names_of_groups(g: &mut GraphPattern) {
         expression,
     } = at
     {
-        if having {
+        if has_having {
             names.push((variable.clone(), expression.clone()));
         }
+        within_exists(expression);
         at = inner;
     }
-    if having
-        && let GraphPattern::Filter { expr, inner } = at
-        && let GraphPattern::Group { variables, .. } = &**inner
-    {
+    if has_having && let Some((expr, variables)) = having(at) {
         names.retain(|n| !variables.contains(&n.0));
         // a name can use those before it
         let mut known = HashMap::new();
@@ -157,7 +153,44 @@ pub(crate) fn names_of_groups(g: &mut GraphPattern) {
         }
         replace(expr, &known, &mut left);
     }
+    match at {
+        GraphPattern::Filter { expr, .. }
+        | GraphPattern::LeftJoin {
+            expression: Some(expr),
+            ..
+        } => within_exists(expr),
+        _ => {}
+    }
     inside_mut(at).into_iter().for_each(names_of_groups);
+}
+fn is_having(g: &GraphPattern) -> bool {
+    match g {
+        GraphPattern::Filter { inner, .. } => matches!(**inner, GraphPattern::Group { .. }),
+        // VALUES after it
+        GraphPattern::Join { left, right } => {
+            matches!(**right, GraphPattern::Values { .. }) && is_having(left)
+        }
+        _ => false,
+    }
+}
+/// The condition, and what is grouped by.
+fn having(g: &mut GraphPattern) -> Option<(&mut Expression, &[Variable])> {
+    match g {
+        GraphPattern::Filter { expr, inner } => match &**inner {
+            GraphPattern::Group { variables, .. } => Some((expr, variables)),
+            _ => None,
+        },
+        GraphPattern::Join { left, .. } => having(left),
+        _ => None,
+    }
+}
+fn within_exists(e: &mut Expression) {
+    let mut open = vec![e];
+    while let Some(e) = open.pop() {
+        let (patterns, expressions) = within_mut(e);
+        patterns.into_iter().for_each(names_of_groups);
+        open.extend(expressions);
+    }
 }
 /// Parts that this can add. Names that use others twice, which use others twice, would soon be too long.
 const MOST: usize = 10_000;

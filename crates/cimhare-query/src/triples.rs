@@ -37,12 +37,19 @@ pub struct Sees<'p> {
     pub types: &'p Part,
     /// Where the headers are looked up of the models that these refer to.
     pub all: &'p Part,
+    /// Whether something refers to the nodes, so that their own classes and headers are looked up there too.
+    pub reached: bool,
 }
 impl<'p> From<&'p Part> for Sees<'p> {
     /// Nothing else.
     fn from(part: &'p Part) -> Self {
         let (types, all) = (part, part);
-        Sees { part, types, all }
+        Sees {
+            part,
+            types,
+            all,
+            reached: false,
+        }
     }
 }
 
