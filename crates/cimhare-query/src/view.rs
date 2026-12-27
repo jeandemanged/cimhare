@@ -7,7 +7,7 @@
 //! - Only what the profile set declares is found through the columns and referrers of the store. The rest is
 //!   listed once, when a query first needs it: see [`Extra`].
 
-use crate::focus::{FOCUS, Focus};
+use crate::focus::{FOCUS, Focus, WIDE};
 use crate::term::*;
 use crate::{Cell, Values};
 use cimhare_meta::{AttrId, Class, ClassId, Datatype, Primitive, PropertyId};
@@ -25,9 +25,9 @@ use std::sync::Arc;
 /// Base of the IRIs in a query, so that `<#_x>` can be written. Only for the parser: in the view, identifiers
 /// that are not IRIs stay as they are.
 pub(crate) const BASE: &str = "http://cimhare.invalid/#";
-const MD: &str = "http://iec.ch/TC57/61970-552/ModelDescription/1#";
-const DCAT: &str = "http://www.w3.org/ns/dcat#";
-const DCT: &str = "http://purl.org/dc/terms/";
+pub(crate) const MD: &str = "http://iec.ch/TC57/61970-552/ModelDescription/1#";
+pub(crate) const DCAT: &str = "http://www.w3.org/ns/dcat#";
+pub(crate) const DCT: &str = "http://purl.org/dc/terms/";
 /// So many searches of one property by value, then its values are indexed.
 const SCANS: u32 = 4;
 
@@ -154,6 +154,8 @@ struct Inner<'d> {
     /// Classes, properties, literals and models that are also objects: the Network Codes refer to properties.
     /// Their term is that of the object.
     objects_too: HashMap<Term<'d>, ObjectId>,
+    /// The objects that are models.
+    model_objects: HashSet<ObjectId>,
     /// Models that files refer to as objects, but none describes as one.
     models_too: HashMap<ObjectId, u32>,
     /// The other way: what an object is in the profile set.
@@ -167,6 +169,9 @@ struct Inner<'d> {
     loose: OnceCell<Extra<'d>>,
     /// Values of enumerations that are objects instead.
     strays: OnceCell<Extra<'d>>,
+    /// What named graphs have of other scopes, by the key of these and the place of the graph. Kept, as these scopes
+    /// have keys too.
+    cuts: RefCell<HashMap<(usize, usize), Scope>>,
     /// By the instances they look in, see [`Scope::key`].
     searches: RefCell<HashMap<(usize, PropertyId), Search<'d>>>,
 }
@@ -176,9 +181,13 @@ struct Inner<'d> {
 pub(crate) struct View<'d>(Rc<Inner<'d>>, Option<Rc<About<'d>>>);
 
 /// What the query of a shape sees.
-struct About<'d> {
-    scope: Scope,
-    nodes: Option<Rc<Focus<'d>>>,
+pub(crate) struct About<'d> {
+    pub scope: Scope,
+    /// Where the classes of what these refer to are looked up.
+    pub types: Scope,
+    /// Where the headers are on which theirs depend.
+    pub all: Scope,
+    pub nodes: Option<Rc<Focus<'d>>>,
 }
 
 /// The same for all spellings of a model id.
@@ -206,6 +215,7 @@ impl<'d> View<'d> {
             model_ids: vec![],
             objects_too: HashMap::new(),
             roles: HashMap::new(),
+            model_objects: HashSet::new(),
             models_too: HashMap::new(),
             groups: HashMap::new(),
             has_undeclared: false,
@@ -213,6 +223,7 @@ impl<'d> View<'d> {
             headers: Extra::default(),
             loose: OnceCell::new(),
             strays: OnceCell::new(),
+            cuts: RefCell::default(),
             searches: RefCell::default(),
         };
         let set = ds.profile_set();
@@ -257,6 +268,7 @@ impl<'d> View<'d> {
             let name = Term::Model(n);
             if let Some(o) = ds.object(id) {
                 inner.objects_too.insert(name.clone(), o.id());
+                inner.model_objects.insert(o.id());
                 if !o.is_resolved() {
                     inner.models_too.insert(o.id(), n);
                 }
@@ -287,9 +299,55 @@ impl<'d> View<'d> {
     }
 
     /// Only some instances, and the nodes that a query is about.
-    pub fn about(&self, scope: &Scope, nodes: Option<Rc<Focus<'d>>>) -> View<'d> {
-        let scope = scope.clone();
-        View(self.0.clone(), Some(Rc::new(About { scope, nodes })))
+    pub fn about(&self, about: About<'d>) -> View<'d> {
+        View(self.0.clone(), Some(Rc::new(about)))
+    }
+    /// Whether a term is the model of an instance.
+    pub fn is_model(&self, t: &Term<'d>) -> bool {
+        match t {
+            Term::Model(_) => true,
+            Term::Object(o) => self.0.model_objects.contains(o),
+            _ => false,
+        }
+    }
+    /// The named graphs, with what they have of the scope.
+    fn graphs(&self, name: Option<&Term<'d>>) -> Vec<(Term<'d>, Scope)> {
+        let mut out = vec![];
+        for (n, g) in self.0.graphs.iter().enumerate() {
+            if name.is_some_and(|x| *x != g.name) {
+                continue;
+            }
+            let scope = match &self.1 {
+                Some(a) if !a.scope.meets(&g.scope) => continue,
+                Some(a) => self.cut(&a.scope, n, &g.scope),
+                None => g.scope.clone(),
+            };
+            out.push((g.name.clone(), scope));
+        }
+        out
+    }
+    fn cut(&self, scope: &Scope, graph: usize, of: &Scope) -> Scope {
+        let ids = || of.0.iter().flat_map(|s| s.iter().copied());
+        if ids().all(|i| scope.has(i)) {
+            return of.clone();
+        }
+        let mut cuts = self.0.cuts.borrow_mut();
+        let cut = cuts.entry((scope.key(), graph));
+        cut.or_insert_with(|| Scope::of(ids().filter(|i| scope.has(*i))))
+            .clone()
+    }
+    /// The triples for a predicate of [`WIDE`], which stands for this one.
+    fn find_wide(&self, w: Wanted<'_, 'd>, iri: &str, about: &About<'d>) -> Triples<'d> {
+        let p = self.0.intern_iri(iri);
+        let w = Wanted { p: Some(&p), ..w };
+        let scope = match iri {
+            TYPE => &about.types,
+            _ => &about.scope,
+        };
+        let mut out: Vec<_> = self.find(w, scope).collect();
+        out.extend(self.0.headers.find(&w, &about.all));
+        once(&mut out);
+        Box::new(out.into_iter())
     }
     pub fn dataset(&self) -> &'d Dataset {
         self.0.ds
@@ -1182,12 +1240,17 @@ impl<'d> QueryableDataset<'d> for View<'d> {
         let about = self.1.as_deref();
         let default = about.map_or(&self.0.default, |a| &a.scope);
         let find = |scope: &Scope| -> Triples<'d> {
-            if let (Some(p @ Term::Iri(i)), Some(a)) = (w.p, about)
-                && **i == *FOCUS
-            {
-                let nodes = a.nodes.iter().flat_map(|n| n.find(w.s));
-                let nodes: Vec<_> = nodes.map(|n| (n, p.clone(), p.clone())).collect();
-                return Box::new(nodes.into_iter());
+            if let (Some(p @ Term::Iri(i)), Some(a)) = (w.p, about) {
+                if **i == *FOCUS {
+                    let nodes = a.nodes.iter().flat_map(|n| n.find(w.o));
+                    let nodes: Vec<_> = nodes.map(|n| (p.clone(), p.clone(), n)).collect();
+                    return Box::new(nodes.into_iter());
+                }
+                if let Some(iri) = i.strip_prefix(WIDE) {
+                    let p = p.clone();
+                    let all = self.find_wide(w, iri, a);
+                    return Box::new(all.map(move |t| (t.0, p.clone(), t.2)));
+                }
             }
             self.find(w, scope)
         };
@@ -1204,11 +1267,9 @@ impl<'d> QueryableDataset<'d> for View<'d> {
         let all: Box<dyn Iterator<Item = _> + 'd> = match graph {
             Some(None) => Box::new(find(default).map(quad(None))),
             _ => {
-                let graphs = self.0.graphs.iter();
-                let graphs = graphs.filter(|g| graph.flatten().is_none_or(|n| *n == g.name));
-                let graphs = graphs.filter(|g| about.is_none_or(|a| a.scope.meets(&g.scope)));
+                let graphs = self.graphs(graph.flatten()).into_iter();
                 let parts: Vec<_> = graphs
-                    .map(|g| find(&g.scope).map(quad(Some(g.name.clone()))))
+                    .map(|(name, scope)| find(&scope).map(quad(Some(name))))
                     .collect();
                 Box::new(parts.into_iter().flatten())
             }
@@ -1219,9 +1280,8 @@ impl<'d> QueryableDataset<'d> for View<'d> {
     fn internal_named_graphs(
         &self,
     ) -> impl Iterator<Item = Result<Term<'d>, Infallible>> + use<'d> {
-        let there = |g: &&Graph<'d>| self.1.as_ref().is_none_or(|a| a.scope.meets(&g.scope));
-        let names = self.0.graphs.iter().filter(there);
-        let names: Vec<_> = names.map(|g| Ok(g.name.clone())).collect();
+        let names = self.graphs(None).into_iter();
+        let names: Vec<_> = names.map(|g| Ok(g.0)).collect();
         names.into_iter()
     }
     fn contains_internal_graph_name(&self, name: &Term<'d>) -> Result<bool, Infallible> {

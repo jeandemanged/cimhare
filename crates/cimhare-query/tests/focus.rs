@@ -161,6 +161,14 @@ fn refused() {
             "SELECT $this { $this a q:Line }",
             "the prefix q: is not declared",
         ),
+        (
+            "SELECT $this { $this a c:Line FILTER(isIRI($currentShape)) }",
+            "$currentShape",
+        ),
+        (
+            "SELECT $this { $this a c:Line { SELECT ?s { GRAPH $shapesGraph { ?s ?p ?o } } } }",
+            "$shapesGraph",
+        ),
         ("SELECT $this { ", "expected"),
     ] {
         let e = constraint(text).unwrap_err().to_string();
@@ -199,4 +207,140 @@ fn targets_and_time() {
         let e = t.select(&q, &lines, &part, Some(Duration::from_millis(50)));
         assert!(matches!(e, Err(QueryError::Timeout(_))));
     });
+}
+
+/// Files that depend on each other, two of them with the same model id.
+#[test]
+fn files() {
+    let file = |id: &str, header: &str, body: &str| {
+        format!(
+            r##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="http://example.org/cim#" xmlns:x="http://example.org/ext#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#">
+            <md:FullModel rdf:about="urn:uuid:{id}"><md:Model.profile>http://example.org/EQ/1.2</md:Model.profile>{header}</md:FullModel>{body}</rdf:RDF>"##
+        )
+    };
+    let on = |id: &str| format!(r##"<md:Model.DependentOn rdf:resource="urn:uuid:{id}"/>"##);
+    let line = |n: u8| format!(r##"<c:Line rdf:ID="_{n}"><c:Line.r>{n}</c:Line.r></c:Line>"##);
+    let mut all = vec![
+        file("m1", "", &line(1)),
+        file("m1", "", &line(2)),
+        file(
+            "m2",
+            &(on("m1") + &on("gone")),
+            r##"<c:Pin rdf:ID="_p"><c:Pin.Line rdf:resource="#_1"/><c:Pin.Line rdf:resource="#_9"/></c:Pin>"##,
+        ),
+    ];
+    // the second time, an object refers to the model
+    for _ in 0..2 {
+        let mut r = Registry::new();
+        let data = include_bytes!("../../../tests/data/rdfs/new-eq.rdf").to_vec();
+        r.load(
+            "test",
+            &[Source::Bytes {
+                name: "eq".into(),
+                data,
+            }],
+        )
+        .unwrap();
+        let input = |(n, data): (usize, &String)| Input::Bytes {
+            name: format!("f{n}"),
+            data: data.clone().into(),
+        };
+        let input: Vec<_> = all.iter().enumerate().map(input).collect();
+        let ds = read(&r, &input, &ReadOptions::default()).unwrap().dataset;
+        large(|| {
+            let t = Triples::new(&ds);
+            let ids: Vec<_> = ds.instances().map(|i| i.id()).collect();
+            let everything = t.part(&ids);
+            assert!(t.is_model(&t.iri("urn:uuid:m1")) && !t.is_model(&t.iri("_1")));
+            let mut names = prefixes();
+            names.push((
+                "md".into(),
+                "http://iec.ch/TC57/61970-552/ModelDescription/1#".into(),
+            ));
+            let run = |file: usize, node: &str, text: &str| {
+                let q = t
+                    .prepare(&Select::constraint(text, &names).unwrap())
+                    .unwrap();
+                let part = t.part(&[ids[file]]);
+                let sees = Sees {
+                    part: &part,
+                    types: &everything,
+                    all: &everything,
+                };
+                let mut out = vec![];
+                for s in t.select(&q, &[t.iri(node)], sees, None).unwrap() {
+                    out.push(s.get("x").map_or("-".into(), |x| t.text(x)));
+                }
+                out.sort();
+                out.join(" ")
+            };
+            // each has only its own part of the graph that they share
+            let graph = "SELECT $this ?x { GRAPH ?g { ?x c:Line.r ?r } BIND($this AS ?t) }";
+            assert_eq!(
+                [
+                    run(0, "_1", graph),
+                    run(1, "_1", graph),
+                    run(2, "_1", graph)
+                ],
+                ["_1", "_2", ""]
+            );
+            // the header of the model on which this one depends
+            let missing = "SELECT $this ?x { $this md:Model.DependentOn ?x FILTER NOT EXISTS { ?x md:Model.profile ?p } }";
+            assert_eq!(run(2, "urn:uuid:m2", missing), "urn:uuid:gone");
+            let optional = "SELECT $this ?x { $this md:Model.DependentOn ?x OPTIONAL { ?x a ?c } FILTER(!BOUND(?c)) }";
+            assert_eq!(run(2, "urn:uuid:m2", optional), "urn:uuid:gone");
+            // but not all headers
+            let headers = "SELECT $this ?x { ?x md:Model.profile ?p BIND($this AS ?t) }";
+            assert_eq!(run(2, "urn:uuid:m2", headers), "urn:uuid:m2");
+            // the class of what something refers to
+            let untyped = "SELECT $this ?x { $this c:Pin.Line ?x FILTER NOT EXISTS { ?x a ?c } }";
+            assert_eq!(run(2, "_p", untyped), "_9");
+            for q in [
+                "SELECT $this ?x { ?x a c:Line . $this c:Pin.Line ?x }",
+                "SELECT $this ?x { { $this c:Pin.Line ?x } { SELECT ?x { ?x a c:Line } } }",
+                "SELECT $this ?x { $this c:Pin.Line ?x . ?x a/<http://www.w3.org/2000/01/rdf-schema#subClassOf>* c:Thing }",
+            ] {
+                assert_eq!(run(2, "_p", q), "_1", "{q}");
+            }
+            // and not of others, nor its data
+            let lines = "SELECT $this ?x { ?x a c:Line BIND($this AS ?t) }";
+            assert_eq!([run(0, "_p", lines), run(2, "_p", lines)], ["_1", ""]);
+            assert_eq!(
+                run(
+                    2,
+                    "_p",
+                    "SELECT $this ?x { $this c:Pin.Line ?l OPTIONAL { ?x a c:Line } }"
+                ),
+                "- -"
+            );
+            assert_eq!(
+                run(
+                    2,
+                    "_p",
+                    "SELECT $this ?x { $this c:Pin.Line ?l . ?l c:Line.r ?x }"
+                ),
+                ""
+            );
+        });
+        all.push(file(
+            "m3",
+            "",
+            r##"<x:New rdf:ID="_n"><x:New.to rdf:resource="urn:uuid:m1"/></x:New>"##,
+        ));
+    }
+}
+
+/// Many values in a row, and with a limit on the time.
+#[test]
+fn long_queries() {
+    let ds = dataset();
+    let binds: String = (0..6_000).map(|n| format!("BIND({n} AS ?a{n}) ")).collect();
+    let start = std::time::Instant::now();
+    let out = query(
+        &ds,
+        &format!("SELECT ?a0 {{ {binds} }}"),
+        &QueryOptions::default(),
+    );
+    assert!(out.is_ok() || start.elapsed().as_secs() < 5);
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 }

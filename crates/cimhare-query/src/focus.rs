@@ -5,13 +5,14 @@
 //! SHACL runs such a query once for each node, with `$this` replaced by it. Here it runs once for many: `$this` stays a
 //! variable, and wherever its value matters before a pattern gives it one, a triple that only the nodes have is
 //! added. What SHACL forbids in these queries is also what could make a difference: `MINUS`, and subqueries that
-//! use `$this` without selecting it.
+//! use `$this` without selecting it. For what a query sees of other files, see [`crate::wide`].
 
 use crate::check::Check;
 use crate::term::{TYPE, Term};
-use crate::triples::{Node, Part, Triples};
-use crate::view::BASE;
+use crate::triples::{Node, Sees, Triples};
+use crate::view::{About, BASE};
 use crate::walk::{inside, names_of_groups, within, within_mut};
+use crate::wide::widen;
 use crate::{QueryError, failed, limit, stack, unsupported};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::{NamedNode, Variable};
@@ -24,8 +25,10 @@ use spargebra::{Query, SparqlParser};
 use std::rc::Rc;
 use std::time::Duration;
 
-/// The predicate, and the object, of the triple that only the nodes have.
+/// The subject, and the predicate, of the triple that only the nodes have.
 pub(crate) const FOCUS: &str = "http://cimhare.invalid/focus";
+/// Before the IRI of a predicate that is looked up in more files.
+pub(crate) const WIDE: &str = "http://cimhare.invalid/wide#";
 /// Parts of a query inside one another: much more than anyone writes, and little enough for [`STACK`].
 const PARTS: usize = 1_000;
 /// Stack that a thread needs for [`Triples::select`].
@@ -44,9 +47,9 @@ impl<'d> Focus<'d> {
         Focus { order, set }
     }
     /// Those that a pattern can mean.
-    pub fn find(&self, s: Option<&Term<'d>>) -> Vec<Term<'d>> {
-        match s {
-            Some(s) if self.set.contains(s) => vec![s.clone()],
+    pub fn find(&self, o: Option<&Term<'d>>) -> Vec<Term<'d>> {
+        match o {
+            Some(o) if self.set.contains(o) => vec![o.clone()],
             Some(_) => vec![],
             None => self.order.clone(),
         }
@@ -134,6 +137,11 @@ impl Select {
         };
         if dataset.is_some() {
             return unsupported("FROM in the query of a shape");
+        }
+        for name in ["currentShape", "shapesGraph"] {
+            if anywhere(pattern, &Variable::new_unchecked(name)) {
+                return unsupported(&format!("${name}"));
+            }
         }
         names_of_groups(pattern);
         let mut parts = 0;
@@ -305,6 +313,26 @@ fn uses(g: &GraphPattern, v: &Variable) -> bool {
         }
     }
 }
+/// Whether a variable of this name is used at all.
+fn anywhere(g: &GraphPattern, v: &Variable) -> bool {
+    fn within_any(e: &Expression, v: &Variable) -> bool {
+        let (patterns, expressions) = within(e);
+        matches!(e, Expression::Variable(x) | Expression::Bound(x) if x == v)
+            || patterns.into_iter().any(|g| anywhere(g, v))
+            || expressions.into_iter().any(|e| within_any(e, v))
+    }
+    let (patterns, expressions) = inside(g);
+    let own = match g {
+        GraphPattern::Bgp { .. }
+        | GraphPattern::Path { .. }
+        | GraphPattern::Values { .. }
+        | GraphPattern::Project { .. } => uses(g, v),
+        GraphPattern::Graph { name, .. } => is_name(name, v),
+        _ => false,
+    };
+    own || patterns.into_iter().any(|g| anywhere(g, v))
+        || expressions.into_iter().any(|e| within_any(e, v))
+}
 /// Whether all solutions of a pattern have a value for a variable.
 fn binds(g: &GraphPattern, v: &Variable) -> bool {
     use GraphPattern as G;
@@ -337,9 +365,10 @@ impl Prepare<'_> {
     fn focus(&self) -> TriplePattern {
         let node = NamedNode::new_unchecked(FOCUS);
         TriplePattern {
-            subject: self.this.clone().into(),
-            predicate: node.clone().into(),
-            object: node.into(),
+            // as an object it can be a literal, which the optimizer has to know
+            subject: node.clone().into(),
+            predicate: node.into(),
+            object: self.this.clone().into(),
         }
     }
     /// Adds the triple of the nodes where it is read first.
@@ -493,6 +522,10 @@ impl<'d> Triples<'d> {
                 &[],
                 pattern,
             )?;
+            // a target finds its nodes in the files that the shape is for
+            if !out.is_target {
+                widen(pattern);
+            }
         }
         Ok(out)
     }
@@ -501,24 +534,25 @@ impl<'d> Triples<'d> {
     ///
     /// # Errors
     /// If it takes too long or cannot be evaluated.
-    pub fn select(
+    pub fn select<'p>(
         &self,
         select: &Select,
         nodes: &[Node<'d>],
-        part: &Part,
+        sees: impl Into<Sees<'p>>,
         timeout: Option<Duration>,
     ) -> Result<Vec<Solution<'d>>, QueryError> {
+        let sees = sees.into();
         limit::within(timeout, |token| {
             if select.is_target {
-                return self.run(select, None, part, &token);
+                return self.run(select, None, sees, &token);
             }
             if !select.single {
-                return self.run(select, Some(Focus::of(nodes)), part, &token);
+                return self.run(select, Some(Focus::of(nodes)), sees, &token);
             }
             let mut out = vec![];
             for n in nodes {
                 let one = Focus::of(std::slice::from_ref(n));
-                out.append(&mut self.run(select, Some(one), part, &token)?);
+                out.append(&mut self.run(select, Some(one), sees, &token)?);
             }
             Ok(out)
         })
@@ -527,11 +561,16 @@ impl<'d> Triples<'d> {
         &self,
         select: &Select,
         focus: Option<Focus<'d>>,
-        part: &Part,
+        sees: Sees<'_>,
         token: &CancellationToken,
     ) -> Result<Vec<Solution<'d>>, QueryEvaluationError> {
         let focus = focus.map(Rc::new);
-        let view = self.view.about(&part.0, focus.clone());
+        let view = self.view.about(About {
+            scope: sees.part.0.clone(),
+            types: sees.types.0.clone(),
+            all: sees.all.0.clone(),
+            nodes: focus.clone(),
+        });
         let evaluator = QueryEvaluator::new().with_cancellation_token(token.clone());
         let QueryResults::Solutions(solutions) = evaluator.prepare(&select.query).execute(view)?
         else {

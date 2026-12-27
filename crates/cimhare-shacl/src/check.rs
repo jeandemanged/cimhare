@@ -3,7 +3,7 @@
 //! Checks shapes on nodes.
 
 use crate::shape::{Compiled, Path, Rule, ShapeId, Sparql, Target};
-use cimhare_query::{Node, NodeKind, Part, Select, Solution, Triples};
+use cimhare_query::{Node, NodeKind, Part, Sees, Select, Solution, Triples};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::Term;
 use std::cell::{Cell, RefCell};
@@ -223,7 +223,8 @@ impl<'d> Check<'_, 'd> {
         let t = self.triples;
         let ready = match &self.shapes.queries[&(shape, rule)] {
             Ok(q) => {
-                let all = t.select(q, nodes, self.part, self.timeout);
+                let (part, types, all) = (self.part, self.types, self.all);
+                let all = t.select(q, nodes, Sees { part, types, all }, self.timeout);
                 all.map_err(|e| e.to_string())
             }
             Err(e) => Err(e.clone()),
@@ -327,9 +328,9 @@ impl<'d> Check<'_, 'd> {
         match path {
             Path::Property(p) => {
                 let part = match inner {
-                    true if self.triples.is_type(p) => self.types,
                     // the header of another file, on which this one depends
                     true if self.triples.is_model(from) => self.all,
+                    true if self.triples.is_type(p) => self.types,
                     _ => self.part,
                 };
                 if from.kind() != NodeKind::Literal {
@@ -435,18 +436,40 @@ impl<'d> Check<'_, 'd> {
             count: None,
             message: None,
         };
+        // what is not known of one value says nothing about the others
+        let unsure = &self.known.unsure;
         let mut each = |ok: &dyn Fn(&Node<'d>) -> bool| {
+            let mut any = false;
             for v in values {
+                unsure.set(false);
                 if !ok(v) {
                     found(raw(Some(v)));
                 }
+                any |= unsure.get();
             }
+            unsure.set(any);
+        };
+        // to how many of these shapes a value conforms, or may; stops when these are enough
+        let count = |all: &[ShapeId], v: &Node<'d>, enough: usize| {
+            let (mut yes, mut maybe) = (0, 0);
+            for s in all {
+                if yes == enough {
+                    break;
+                }
+                unsure.set(false);
+                match conforms(s, v) {
+                    _ if unsure.replace(false) => maybe += 1,
+                    true => yes += 1,
+                    false => {}
+                }
+            }
+            (yes, maybe)
         };
         // one shape that a value does not conform to is enough, whatever else is not known
         let all_of = |all: &[ShapeId], v: &Node<'d>| {
             let ok = all.iter().all(|s| conforms(s, v));
             if !ok {
-                self.known.unsure.set(false);
+                unsure.set(false);
             }
             ok
         };
@@ -499,8 +522,16 @@ impl<'d> Check<'_, 'd> {
                 each(&|v| others.iter().all(|x| is(v, x, orders)));
             }
             R::And(all) => each(&|v| all_of(all, v)),
-            R::Or(all) => each(&|v| all.iter().any(|s| conforms(s, v))),
-            R::Xone(all) => each(&|v| all.iter().filter(|s| conforms(s, v)).count() == 1),
+            R::Or(all) => each(&|v| {
+                let (yes, maybe) = count(all, v, 1);
+                unsure.set(yes == 0 && maybe > 0);
+                yes > 0
+            }),
+            R::Xone(all) => each(&|v| {
+                let (yes, maybe) = count(all, v, 2);
+                unsure.set(yes < 2 && maybe > 0);
+                yes == 1
+            }),
             R::Not(s) => each(&|v| !conforms(s, v)),
             R::Node(s) => each(&|v| all_of(&[*s], v)),
             R::Property(s) if quiet => {
@@ -540,18 +571,24 @@ impl<'d> Check<'_, 'd> {
                 }
             }
             R::Qualified { shape: s, min, max } => {
-                let n = values.iter().filter(|v| conforms(s, v)).count();
+                let each = values.iter().map(|v| count(&[*s], v, 1));
+                let (n, maybe) = each.fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
                 let of = |component| Raw {
                     component,
                     count: Some(n),
                     ..raw(None)
                 };
-                if min.is_some_and(|m| (n as u64) < m) {
+                if min.is_some_and(|m| ((n + maybe) as u64) < m) {
                     found(of("QualifiedMinCount"));
                 }
                 if max.is_some_and(|m| n as u64 > m) {
                     found(of("QualifiedMaxCount"));
                 }
+                let known =
+                    |m: &Option<u64>| m.is_none_or(|m| m <= n as u64 || m > (n + maybe) as u64);
+                let below =
+                    |m: &Option<u64>| m.is_none_or(|m| n as u64 > m || (n + maybe) as u64 <= m);
+                unsure.set(!known(min) || !below(max));
             }
         }
     }

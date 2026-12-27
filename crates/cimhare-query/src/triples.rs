@@ -28,6 +28,24 @@ type Parts = Rc<RefCell<HashMap<Vec<InstanceId>, Part>>>;
 #[derive(Clone, Debug)]
 pub struct Part(pub(crate) Scope);
 
+/// What the query of a shape sees.
+#[derive(Clone, Copy, Debug)]
+pub struct Sees<'p> {
+    /// The instances that it is for.
+    pub part: &'p Part,
+    /// Where the classes are looked up of what these refer to.
+    pub types: &'p Part,
+    /// Where the headers are looked up of the models that these refer to.
+    pub all: &'p Part,
+}
+impl<'p> From<&'p Part> for Sees<'p> {
+    /// Nothing else.
+    fn from(part: &'p Part) -> Self {
+        let (types, all) = (part, part);
+        Sees { part, types, all }
+    }
+}
+
 /// A node of the graph, equal exactly if it is the same RDF term.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Node<'d>(pub(crate) Term<'d>);
@@ -153,7 +171,7 @@ impl<'d> Triples<'d> {
     }
     /// Whether a node is the model of an instance.
     pub fn is_model(&self, n: &Node<'d>) -> bool {
-        matches!(n.0, Term::Model(_))
+        self.view.is_model(&n.0)
     }
     /// Whether a node is `rdf:type`.
     pub fn is_type(&self, n: &Node<'d>) -> bool {

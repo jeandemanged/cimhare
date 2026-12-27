@@ -144,14 +144,14 @@ fn cgmes24_and_network_codes() {
     let sum = |operator: &str| {
         let path = format!("models/relicapgrid/Instance/{operator}/NetworkCode/cimxml");
         let (mut found, _) = s.check(&[path]);
-        // references to the grid, which is not loaded, and how many objects each class has
+        // Espheim: two references to a remedial action name a file instead. And references to the grid, which is not loaded, and how many objects each class has
         let missing = found.remove("C:600:ALL:NA:FBOD4").unwrap_or(0);
         assert!(found.remove("ClassCount").is_some());
         (missing, found.values().sum::<usize>())
     };
     assert_eq!(
         ["Belgovia", "Espheim", "Galia", "Svedala"].map(sum),
-        [(138, 2), (490, 3), (56, 0), (355, 8)]
+        [(138, 2), (490, 5), (56, 0), (355, 8)]
     );
 }
 

@@ -137,6 +137,7 @@ To use another version, load its files as [your own rules](#your-own-rules).
   them. ENTSO-E lists each class with the shapes that are for it: those for a regulating control do not fit a tap changer
   control.
 - **In queries**, `MINUS`, `SERVICE` and `VALUES` for `$this` are not allowed, as in the standard. `HAVING` can use the names
-  that `SELECT` gives, as ENTSO-E's rules do.
+  that `SELECT` gives, as ENTSO-E's rules do. A query sees the files that the rule runs on, and, like paths, the class of
+  what these refer to in others.
 - **Numbers** are checked as cimhare reads them. A value that is no number is a wrong `sh:datatype`.
 - **References to files that are not loaded**, such as the boundary, can give results. Load them too.

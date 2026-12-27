@@ -97,7 +97,7 @@ pub(crate) fn within_mut(e: &mut Expression) -> (Vec<&mut GraphPattern>, Vec<&mu
 }
 
 /// The same, to change them.
-fn inside_mut(g: &mut GraphPattern) -> Vec<&mut GraphPattern> {
+pub(crate) fn inside_mut(g: &mut GraphPattern) -> Vec<&mut GraphPattern> {
     use GraphPattern as G;
     match g {
         G::Bgp { .. } | G::Path { .. } | G::Values { .. } => vec![],
@@ -122,18 +122,28 @@ fn inside_mut(g: &mut GraphPattern) -> Vec<&mut GraphPattern> {
 /// they have no value yet there, so that nothing would be found; but others allow it, and ENTSO-E's shapes use it.
 /// Does not look into `EXISTS`.
 pub(crate) fn names_of_groups(g: &mut GraphPattern) {
+    // the names are only needed if there is a HAVING at the end
+    let mut end = &*g;
+    while let GraphPattern::Extend { inner, .. } = end {
+        end = inner;
+    }
+    let having = matches!(end, GraphPattern::Filter { inner, .. }
+        if matches!(**inner, GraphPattern::Group { .. }));
     let mut names: Vec<(Variable, Expression)> = vec![];
-    let mut at = &mut *g;
+    let mut at = g;
     while let GraphPattern::Extend {
         inner,
         variable,
         expression,
     } = at
     {
-        names.push((variable.clone(), expression.clone()));
+        if having {
+            names.push((variable.clone(), expression.clone()));
+        }
         at = inner;
     }
-    if let GraphPattern::Filter { expr, inner } = at
+    if having
+        && let GraphPattern::Filter { expr, inner } = at
         && let GraphPattern::Group { variables, .. } = &**inner
     {
         names.retain(|n| !variables.contains(&n.0));
@@ -147,7 +157,7 @@ pub(crate) fn names_of_groups(g: &mut GraphPattern) {
         }
         replace(expr, &known, &mut left);
     }
-    inside_mut(g).into_iter().for_each(names_of_groups);
+    inside_mut(at).into_iter().for_each(names_of_groups);
 }
 /// Parts that this can add. Names that use others twice, which use others twice, would soon be too long.
 const MOST: usize = 10_000;

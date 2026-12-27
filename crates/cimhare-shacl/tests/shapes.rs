@@ -1014,3 +1014,96 @@ fn sparql_not_run() {
     // certain in any case
     assert_eq!(nested("sh:and (s:Q s:No)"), 3);
 }
+
+/// What is certain is reported, whatever a query that failed could have said about others.
+#[test]
+fn certain() {
+    let ds = dataset(&[("a", A), ("b", B)]);
+    let fails = "SELECT $this ?failure { $this a c:Pin . BIND(true AS ?failure) }";
+    // of the pins of line 1, `_p` may conform to s:F, and `_q` does not
+    let found = |of: &str, rule: &str| {
+        let body = format!(
+            "{DECLARE} s:F sh:in ({of}) ; sh:sparql [ sh:prefixes s:o ; sh:select '{fails}' ] . s:Z sh:nodeKind sh:BlankNode . s:I sh:nodeKind sh:IRI .
+             s:P a sh:PropertyShape ; sh:targetNode <#_1> ; sh:path [ sh:inversePath c:Pin.Line ] ; {rule} ."
+        );
+        let r = together(&ds, &shapes(&[("t.ttl", &body)]));
+        assert_eq!(r.not_run().count(), 1, "{rule}");
+        lines(&ds, &r)
+    };
+    let not = |s: &str, c: &str| {
+        let value = |l: &String| {
+            assert!(l.ends_with(c), "{l}");
+            l.split(' ').rev().nth(1).unwrap().to_owned()
+        };
+        [found("<#_p>", s), found("<#_q>", s)]
+            .map(|all| all.iter().map(value).collect::<Vec<_>>().join(" "))
+    };
+    assert_eq!(not("sh:or (s:Z s:F)", "Or"), ["_q", "_p"]);
+    assert_eq!(not("sh:or (s:F s:I)", "Or"), ["", ""]);
+    assert_eq!(not("sh:xone (s:Z s:F)", "Xone"), ["_q", "_p"]);
+    assert_eq!(not("sh:xone (s:I s:F s:I)", "Xone"), ["_p _q", "_p _q"]);
+    assert_eq!(not("sh:node s:F", "Node"), ["_q", "_p"]);
+    assert_eq!(not("sh:not s:F", "Not"), ["", ""]);
+    // one or none of the two
+    let count = |n: &str| found("<#_p>", &format!("sh:qualifiedValueShape s:F ; {n}")).len();
+    assert_eq!(count("sh:qualifiedMinCount 2"), 1);
+    assert_eq!(count("sh:qualifiedMinCount 1"), 0);
+    assert_eq!(count("sh:qualifiedMaxCount 0"), 0);
+}
+
+#[test]
+fn sparql_literals() {
+    let ds = dataset(&[("a", A)]);
+    for test in ["$this = -2.0", "$this = -2", "$this < 0"] {
+        let body = format!(
+            "{DECLARE} s:S a sh:NodeShape ; sh:targetObjectsOf c:Line.r ; sh:sparql [ sh:prefixes s:o ; sh:select 'SELECT $this {{ FILTER({test}) }}' ] ."
+        );
+        assert_eq!(check(&ds, &body), ["-2 - -2 SPARQL"], "{test}");
+    }
+}
+
+/// Queries see of other files what paths do: what something is that is referred to, and nothing else.
+#[test]
+fn sparql_other_files() {
+    let ds = dataset(&[
+        ("a", A),
+        ("b", B),
+        (
+            "c",
+            r##"<x:New rdf:ID="_n"><x:New.to rdf:resource="urn:uuid:a"/></x:New>"##,
+        ),
+    ]);
+    let ids: Vec<_> = ds.instances().map(|i| i.id()).collect();
+    let each = |body: &str| {
+        let options = ValidateOptions {
+            scope: Some(Scope::Instance),
+            instances: Some(vec![ids[1]]),
+            ..ValidateOptions::default()
+        };
+        let r = validate(
+            &ds,
+            &shapes(&[("t.ttl", &format!("{DECLARE}{body}"))]),
+            &options,
+        );
+        assert_eq!(
+            r.not_run().count(),
+            0,
+            "{:?}",
+            r.not_run().collect::<Vec<_>>()
+        );
+        lines(&ds, &r)
+    };
+    let rule = |select: &str| {
+        format!("s:o sh:declare [ sh:prefix 'md' ; sh:namespace 'http://iec.ch/TC57/61970-552/ModelDescription/1#' ] .
+            s:S a sh:NodeShape ; sh:targetClass c:Pin ; sh:sparql [ sh:prefixes s:o ; sh:select 'SELECT DISTINCT $this ?value {{ {select} }}' ] .")
+    };
+    // other data is not there, and the other lines are not either
+    assert_eq!(
+        each(&rule("$this c:Pin.Line ?l . ?l c:Line.r ?value")),
+        NONE
+    );
+    assert_eq!(
+        each(&rule("$this c:Pin.Line ?l . ?value a c:Line")),
+        ["_q - _1 SPARQL", "_s - _1 SPARQL"]
+    );
+}
