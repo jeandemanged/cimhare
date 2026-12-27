@@ -7,6 +7,7 @@ import gc
 import sys
 import threading
 from collections.abc import Sequence
+from pathlib import Path
 
 import cimhare
 import numpy as np
