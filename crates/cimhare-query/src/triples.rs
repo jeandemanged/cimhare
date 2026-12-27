@@ -217,6 +217,15 @@ fn fits(n: i128, name: &str) -> Option<bool> {
         _ => None,
     }
 }
+/// The same for text, which must be an integer.
+fn integer_fits(text: &str, name: &str) -> bool {
+    let text = text.trim();
+    let limit = match text.starts_with('-') {
+        true => i128::MIN,
+        false => i128::MAX,
+    };
+    valid(text, Primitive::Integer) && fits(text.parse().unwrap_or(limit), name) == Some(true)
+}
 /// The number of a literal of such a type.
 fn derived(t: &oxrdf::Term) -> Option<f64> {
     let oxrdf::Term::Literal(l) = t else {
@@ -265,17 +274,18 @@ impl Node<'_> {
                         && t.value.timezone_offset().is_some()
             }
             Term::Text(t, Primitive::Integer) if valid(t, Primitive::Integer) => {
-                let n = match t.trim().starts_with('-') {
-                    true => i128::MIN,
-                    false => i128::MAX,
-                };
-                let derived = |name| fits(t.trim().parse().unwrap_or(n), name) == Some(true);
+                let derived = |name| integer_fits(t, name);
                 named(Primitive::Integer) || iri.strip_prefix(XSD).is_some_and(derived)
             }
             Term::Text(t, p) => named(*p) && valid(t, *p),
             Term::Lang(..) => iri.strip_prefix(RDF) == Some("langString"),
             Term::Other(t) => {
-                matches!(&**t, oxrdf::Term::Literal(l) if l.datatype().as_str() == iri)
+                let oxrdf::Term::Literal(l) = &**t else {
+                    return false;
+                };
+                let name = iri.strip_prefix(XSD).unwrap_or_default();
+                l.datatype().as_str() == iri
+                    && (fits(0, name).is_none() || integer_fits(l.value(), name))
             }
             _ => false,
         }

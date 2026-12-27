@@ -69,7 +69,8 @@ and a dataset only conforms if there are none. So with the shapes of ENTSO-E, lo
 ## Your own rules
 
 Write shapes in Turtle, and load them from files, folders or zips. A file that another one imports (`owl:imports`) is
-found by its IRI or file name, next to that file first:
+found by its IRI or file name, next to that file first. If your file imports shapes for a profile and names none itself,
+it is for that profile too:
 
 ```turtle
 --8<-- "line-length.ttl"

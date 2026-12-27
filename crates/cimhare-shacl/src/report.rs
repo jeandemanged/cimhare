@@ -154,14 +154,10 @@ impl Report {
         let name = |n: NotRun| (n.file.map(|f| shapes.files[f].name.clone()), n);
         let mut all: Vec<_> = not_run.into_iter().map(name).collect();
         // of the shapes, only those that would have run
-        let used: HashSet<&str> = runs
-            .iter()
-            .map(|r| shapes.files[r.file].name.as_str())
-            .collect();
-        let kept: HashSet<&str> = shapes.files.iter().map(|f| f.name.as_str()).collect();
-        for p in &shapes.problems {
+        let used: HashSet<usize> = runs.iter().map(|r| r.file).collect();
+        for (p, file) in shapes.problems.iter().zip(&shapes.problem_files) {
             // a file that is not valid could have been for anything
-            if used.contains(p.file.as_str()) || !kept.contains(p.file.as_str()) {
+            if file.is_none_or(|f| used.contains(&f)) {
                 all.push((
                     Some(p.file.clone()),
                     NotRun {

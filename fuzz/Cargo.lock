@@ -271,6 +271,7 @@ dependencies = [
  "cimhare-store",
  "hashbrown",
  "oxrdf",
+ "oxsdatatypes",
  "oxttl",
  "thiserror",
 ]

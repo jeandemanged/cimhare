@@ -254,3 +254,129 @@ fn headers() {
         "{not:?}"
     );
 }
+
+/// Which files make a model, for several states of one operator and for merged models.
+#[test]
+fn states() {
+    let Some(root) = root() else { return };
+    let mut registry = Registry::new();
+    let rdfs = Source::dir(root.join("profiles/cgmes-3.0/CGMES/RDFS"));
+    registry.load("set", &[rdfs]).unwrap();
+    let ttl = "@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+        <http://s#P> a sh:PropertyShape ; sh:targetSubjectsOf rdf:type ; sh:path rdf:type ; sh:minCount 1 .";
+    let shapes = Input::Bytes {
+        name: "x-CrossProfile.ttl".into(),
+        data: ttl.into(),
+    };
+    let shapes = Arc::new(Shapes::load(&[shapes]).unwrap());
+    // name, what it depends on, what it supersedes, time
+    type File<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a str);
+    let models = |files: &[File<'_>]| {
+        let input = |(name, on, old, time): &File<'_>| {
+            let kind = name.split('_').next().unwrap();
+            let iri = match kind {
+                "EQ" => "CoreEquipment-EU/3.0",
+                "SSH" => "SteadyStateHypothesis-EU/3.0",
+                "TP" => "Topology-EU/3.0",
+                _ => "StateVariables-EU/3.0",
+            };
+            let refer = |tag: &str, all: &[&str]| -> String {
+                let one = |x: &&str| format!(r#"<md:Model.{tag} rdf:resource="urn:x:{x}"/>"#);
+                all.iter().map(one).collect()
+            };
+            let data = format!(
+                r##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:cim="http://iec.ch/TC57/CIM100#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#">
+                <md:FullModel rdf:about="urn:x:{name}"><md:Model.scenarioTime>{time}</md:Model.scenarioTime><md:Model.profile>http://iec.ch/TC57/ns/CIM/{iri}</md:Model.profile>{}{}</md:FullModel>
+                <cim:Terminal rdf:about="#_{name}"/></rdf:RDF>"##,
+                refer("DependentOn", on),
+                refer("Supersedes", old),
+            );
+            Input::Bytes {
+                name: format!("{name}.xml"),
+                data: data.into_bytes(),
+            }
+        };
+        let inputs: Vec<_> = files.iter().map(input).collect();
+        let ds = read(&registry, &inputs, &ReadOptions::default())
+            .unwrap()
+            .dataset;
+        let r = validate(&ds, &shapes, &ValidateOptions::default());
+        let name = |i: &cimhare_store::InstanceId| {
+            let place = ds.instances().position(|x| x.id() == *i).unwrap();
+            files[place].0
+        };
+        let run = |r: &Run| {
+            let mut all: Vec<_> = r.instances().iter().map(name).collect();
+            all.sort_unstable();
+            format!("{}: {}", r.scope().name(), all.join(" "))
+        };
+        let mut all: Vec<_> = r.runs().iter().map(run).collect();
+        all.sort();
+        all
+    };
+    const T: &str = "2030-01-01T15:30:00Z";
+    // the TP is of the first SSH, and the SV of the one that supersedes it
+    let one: [File<'_>; 5] = [
+        ("EQ_a", &[], &[], T),
+        ("SSH_1", &["EQ_a"], &[], T),
+        ("SSH_2", &["EQ_a"], &["SSH_1"], T),
+        ("TP_1", &["EQ_a", "SSH_1"], &[], T),
+        ("SV_2", &["TP_1", "SSH_2"], &[], T),
+    ];
+    let expected = ["model: EQ_a SSH_1 TP_1", "model: EQ_a SSH_2 SV_2 TP_1"];
+    assert_eq!(models(&one), expected);
+    // the solution is of the first one
+    let mut first = one;
+    first[4].1 = &["TP_1", "SSH_1"];
+    let expected = ["model: EQ_a SSH_1 SV_2 TP_1", "model: EQ_a SSH_2 TP_1"];
+    assert_eq!(models(&first), expected);
+
+    // two merged models that both supersede the SSH of an operator
+    let two: [File<'_>; 10] = [
+        ("EQ_a", &[], &[], T),
+        ("EQ_b", &[], &[], T),
+        ("SSH_a", &["EQ_a"], &[], T),
+        ("SSH_b", &["EQ_b"], &[], T),
+        ("SSH_a1", &["EQ_a"], &["SSH_a"], T),
+        ("SSH_a2", &["EQ_a"], &["SSH_a"], T),
+        ("TP_a", &["EQ_a", "SSH_a"], &[], T),
+        ("TP_b", &["EQ_b", "SSH_b"], &[], T),
+        ("SV_1", &["TP_a", "TP_b", "SSH_a1", "SSH_b"], &[], T),
+        ("SV_2", &["TP_a", "TP_b", "SSH_a2", "SSH_b"], &[], T),
+    ];
+    let merged = |files: &[File<'_>]| -> Vec<String> {
+        let all = models(files).into_iter();
+        all.filter(|m| m.starts_with("merged")).collect()
+    };
+    let expected = [
+        "merged: EQ_a EQ_b SSH_a1 SSH_b SV_1 TP_a TP_b",
+        "merged: EQ_a EQ_b SSH_a2 SSH_b SV_2 TP_a TP_b",
+    ];
+    assert_eq!(merged(&two), expected);
+    // the second one is of the original SSH
+    let mut original = two;
+    original[9].1 = &["TP_a", "TP_b", "SSH_b"];
+    let expected = [
+        "merged: EQ_a EQ_b SSH_a1 SSH_b SV_1 TP_a TP_b",
+        "merged: EQ_a EQ_b SSH_a2 SSH_b SV_2 TP_a TP_b",
+    ];
+    assert_eq!(merged(&original), expected);
+    let mut without: Vec<_> = original.to_vec();
+    without.remove(5);
+    let expected = [
+        "merged: EQ_a EQ_b SSH_a SSH_b SV_2 TP_a TP_b",
+        "merged: EQ_a EQ_b SSH_a1 SSH_b SV_1 TP_a TP_b",
+    ];
+    assert_eq!(merged(&without), expected);
+
+    // two hours whose TP only depend on the EQ, with times written in other ways
+    let hours: [File<'_>; 5] = [
+        ("EQ_a", &[], &[], T),
+        ("SSH_1", &["EQ_a"], &[], T),
+        ("SSH_2", &["EQ_a"], &[], "2030-01-01T16:30:00Z"),
+        ("TP_1", &["EQ_a"], &[], "2030-01-01T15:30:00.000Z"),
+        ("TP_2", &["EQ_a"], &[], "2030-01-01T17:30:00+01:00"),
+    ];
+    let expected = ["model: EQ_a SSH_1 TP_1", "model: EQ_a SSH_2 TP_2"];
+    assert_eq!(models(&hours), expected);
+}

@@ -576,3 +576,223 @@ fn class_in_another_file() {
         assert_eq!(lines(&ds, &r), NONE, "{ask}");
     }
 }
+
+/// What a file runs on that imports shapes for a profile.
+#[test]
+fn imports_for_a_profile() {
+    let ds = dataset(&[("a", A)]);
+    let main = "s:O a owl:Ontology ; owl:imports <eq.ttl> . s:S a sh:PropertyShape ; sh:targetClass c:Line ; sh:path x:extra ; sh:maxCount 0 .";
+    let part = |keyword: &str| {
+        format!(
+            "s:Part a owl:Ontology ; dcat:keyword '{keyword}' . s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Thing.name ; sh:minCount 1 ."
+        )
+    };
+    let run = |files: &[(&str, &str)]| {
+        let s = shapes(files);
+        assert_eq!(s.problems(), []);
+        let of = |f: &ShapeFile| format!("{} {}", f.name(), f.keyword().unwrap_or("-"));
+        let r = validate(&ds, &s, &ValidateOptions::default());
+        (s.files().iter().map(of).collect::<Vec<_>>(), lines(&ds, &r))
+    };
+    let (name, extra) = ("_2 Thing.name - MinCount", "_3 extra - MaxCount");
+    // one that names no profile is for that of what it imports
+    let (eq, ssh) = (part("EQ"), part("SSH"));
+    let all = run(&[("main.ttl", main), ("eq.ttl", &eq)]);
+    assert_eq!(
+        all,
+        (vec!["main.ttl EQ".into()], vec![name.into(), extra.into()])
+    );
+    let all = run(&[("main.ttl", main), ("eq.ttl", &ssh)]);
+    assert_eq!(all, (vec!["main.ttl SSH".into()], vec![]));
+    // one that is for another profile leaves it as it is
+    let own = main.replace("a owl:Ontology", "a owl:Ontology ; dcat:keyword 'EQ'");
+    let all = run(&[("main.ttl", &own), ("eq.ttl", &ssh)]);
+    let files = vec!["main.ttl EQ".into(), "eq.ttl SSH".into()];
+    assert_eq!(all, (files.clone(), vec![extra.into()]));
+    // two for different ones
+    let both = main.replace("<eq.ttl>", "<eq.ttl> , <ssh.ttl>");
+    let other = "s:Other a owl:Ontology ; dcat:keyword 'SSH' . s:Q a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:maxCount 0 .";
+    let all = run(&[("main.ttl", &both), ("eq.ttl", &eq), ("ssh.ttl", other)]);
+    let files = ["main.ttl EQ", "eq.ttl EQ", "ssh.ttl SSH"].map(String::from);
+    assert_eq!(all, (files.to_vec(), vec![name.into(), extra.into()]));
+    // it can still change what it imports
+    let off = format!("{own} s:P sh:deactivated true .");
+    let s = shapes(&[("main.ttl", &off), ("eq.ttl", &ssh)]);
+    assert_eq!(lines(&ds, &together(&ds, &s)), [extra]);
+}
+
+/// Nothing that is not checked may look as if it conformed.
+#[test]
+fn nothing_hidden() {
+    let ds = dataset(&[("a", A)]);
+    let ssh = "s:O a owl:Ontology ; dcat:keyword 'SSH' . s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Thing.name ; sh:minCount 1 .";
+    let run = |s: &Arc<Shapes>| validate(&ds, s, &ValidateOptions::default());
+    let reasons = |r: &Report| {
+        let all = r
+            .not_run()
+            .map(|(f, n)| (f.map(String::from), n.reason().to_owned()));
+        all.collect::<Vec<_>>()
+    };
+    // an instance without shapes
+    let r = run(&shapes(&[("x.ttl", ssh)]));
+    assert!(!r.conforms() && r.is_empty() && r.runs().is_empty());
+    assert_eq!(
+        reasons(&r),
+        [(None, "none of the shapes are for it".into())]
+    );
+    // a file that is not valid, with the name of one that did not run
+    let r = run(&shapes(&[("a/x.ttl", ssh), ("b/x.ttl", "s:x s:y")]));
+    let bad = |n: &(Option<String>, String)| n.1.contains("not valid Turtle");
+    assert!(reasons(&r).iter().any(bad), "{:?}", reasons(&r));
+
+    // an input of another kind
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    std::fs::write(path("ok.ttl"), PREFIXES).unwrap();
+    std::fs::write(path("other.rdf"), "<rdf:RDF/>").unwrap();
+    std::fs::create_dir(path("empty")).unwrap();
+    for other in ["other.rdf", "empty"] {
+        let e = Shapes::load(&[Input::path(path("ok.ttl")), Input::path(path(other))]);
+        let e = e.unwrap_err().to_string();
+        assert!(e.contains(other) && e.contains("no Turtle file"), "{e}");
+    }
+    // next to the others in a directory it does not matter
+    assert_eq!(
+        Shapes::load(&[Input::path(dir.path())])
+            .unwrap()
+            .files()
+            .len(),
+        1
+    );
+}
+
+/// Rules that have nothing to do with each other.
+#[test]
+fn unrelated_files() {
+    let ds = dataset(&[("a", A)]);
+    let file = |n: &str, class: &str| {
+        format!(
+            "s:O{n} a owl:Ontology ; owl:versionIRI <http://example.org/{n}/1> . s:{n} a sh:NodeShape ; sh:targetClass c:{class} ; sh:in ('never') ."
+        )
+    };
+    let (one, two) = (file("one", "Thing"), file("two", "Line"));
+    let count = |files: &[(&str, &str)]| {
+        let r = validate(&ds, &shapes(files), &ValidateOptions::default());
+        r.results().filter(|x| x.file().name() == "one.ttl").count()
+    };
+    assert_eq!(count(&[("one.ttl", &one)]), 4);
+    assert_eq!(count(&[("one.ttl", &one), ("two.ttl", &two)]), 4);
+    // for every object
+    let every = "s:S a sh:NodeShape ; sh:targetSubjectsOf rdf:type ; sh:property [ sh:path c:Thing.name ; sh:minCount 1 ] .";
+    let found = check(&ds, every);
+    assert!(
+        found.contains(&"_2 Thing.name - MinCount".to_owned()),
+        "{found:?}"
+    );
+}
+
+/// The text of a value must be valid also if the data gives its type.
+#[test]
+fn given_types() {
+    let data = |value: &str| {
+        let line =
+            r#"<c:Line rdf:ID="_1"><x:n rdf:datatype="http://www.w3.org/2001/XMLSchema#TYPE">"#;
+        let (text, ty) = value.split_once(' ').unwrap();
+        dataset(&[(
+            "a",
+            &format!("{}{text}</x:n></c:Line>", line.replace("TYPE", ty)),
+        )])
+    };
+    for (value, ok) in [
+        ("5 int", true),
+        ("abc int", false),
+        ("99999999999 int", false),
+        ("300 byte", false),
+        ("-1 nonNegativeInteger", false),
+        (
+            "99999999999999999999999999999999999999999999 positiveInteger",
+            true,
+        ),
+    ] {
+        let ty = value.split_once(' ').unwrap().1;
+        let found = check(
+            &data(value),
+            &format!(
+                "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path x:n ; sh:datatype xsd:{ty} ."
+            ),
+        );
+        assert_eq!(found.is_empty(), ok, "{value}: {found:?}");
+    }
+}
+
+/// Short files that would take forever, or too much of the stack.
+#[test]
+fn small_but_expensive() {
+    let ds = dataset(&[("a", A), ("b", B)]);
+    let start = std::time::Instant::now();
+    let end = "s:L45 a sh:NodeShape ; sh:property [ sh:path c:Thing.name ; sh:minCount 1 ] .";
+    for (link, results) in [
+        ("sh:and (s:L{} s:L{})", 1),
+        ("sh:not s:L{} ; sh:or (s:L{} s:L{})", 3),
+        (
+            "sh:property [ sh:path [ sh:inversePath c:Pin.Line ] ; sh:node s:L{} ] ; sh:node s:L{}",
+            4,
+        ),
+    ] {
+        let chain = |n: usize| {
+            let link = link.replace("{}", &(n + 1).to_string());
+            format!("s:L{n} a sh:NodeShape ; {link} .\n")
+        };
+        let body: String = (0..45).map(chain).collect();
+        let found = check(&ds, &format!("{body}{end} s:L0 sh:targetClass c:Line ."));
+        assert_eq!(found.len(), results, "{link}: {found:?}");
+    }
+    // the results of properties, there and back
+    let there = |n: usize| {
+        format!(
+            "s:P{n} a sh:PropertyShape ; sh:path [ sh:alternativePath (c:Pin.Line [ sh:inversePath c:Pin.Line ]) ] ; sh:property s:P{m} , s:Q{m} .
+             s:Q{n} a sh:PropertyShape ; sh:path [ sh:inversePath c:Pin.Line ] ; sh:property s:P{m} , s:Q{m} .\n",
+            m = n + 1
+        )
+    };
+    let body: String = (0..60).map(there).collect();
+    let end = "s:P60 a sh:PropertyShape ; sh:path c:Thing.name ; sh:maxCount 0 . s:Q60 a sh:PropertyShape ; sh:path x:extra ; sh:minCount 1 .";
+    let found = check(&ds, &format!("{body}{end} s:P0 sh:targetClass c:Pin ."));
+    assert!(
+        found.contains(&"_1 Thing.name - MaxCount".to_owned()),
+        "{found:?}"
+    );
+
+    let not = |body: &str| {
+        let r = together(&ds, &shapes(&[("t.ttl", body)]));
+        let all = r.not_run().map(|n| n.1.reason().to_owned());
+        all.collect::<Vec<_>>()
+    };
+    // the inner ones are compiled first
+    let chain = |n: usize| {
+        format!(
+            "s:D{n} a sh:NodeShape ; sh:targetClass c:Line ; sh:node s:D{} .\n",
+            n + 1
+        )
+    };
+    let last = "s:D20000 a sh:NodeShape ; sh:targetClass c:Line ; sh:nodeKind sh:IRI .\n";
+    let body: String = (0..20_000).rev().map(chain).collect();
+    let all = not(&format!("{last}{body}"));
+    assert!(all.iter().any(|n| n.contains("inside each other")));
+    // a path whose parts are used again and again
+    let part = |n: usize| {
+        format!(
+            "s:a{n} sh:alternativePath (_:b{n} _:b{n} _:b{n}) . _:b{n} sh:alternativePath (_:b{m} _:b{m} _:b{m}) .\n",
+            m = n + 1
+        )
+    };
+    let body: String = (0..18).map(part).collect();
+    let all = not(&format!(
+        "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path _:b0 ; sh:minCount 1 . {body} _:b18 sh:inversePath c:Pin.Line ."
+    ));
+    assert!(
+        all.iter().any(|n| n.contains("sh:path is too long")),
+        "{all:?}"
+    );
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}

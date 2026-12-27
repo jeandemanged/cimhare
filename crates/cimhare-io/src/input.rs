@@ -163,7 +163,7 @@ fn is_shadow(name: &str) -> bool {
 /// has no known extension are Turtle.
 ///
 /// # Errors
-/// If an input cannot be read, or is a file of another kind.
+/// If an input cannot be read, or has no Turtle file.
 pub fn turtle_files(inputs: &[Input]) -> Result<Vec<(String, Vec<u8>)>, ReadError> {
     fn find(dir: &Path, out: &mut Vec<Input>) -> io::Result<()> {
         let all: io::Result<Vec<_>> = std::fs::read_dir(dir)?.collect();
@@ -182,17 +182,35 @@ pub fn turtle_files(inputs: &[Input]) -> Result<Vec<(String, Vec<u8>)>, ReadErro
         }
         Ok(())
     }
-    let mut all = vec![];
+    let mut out = vec![];
+    // the first input without any
+    let mut without = None;
     for i in inputs {
+        let before = out.len();
+        let name = match i {
+            Input::Path(p) => p.display().to_string(),
+            Input::Bytes { name, .. } => name.clone(),
+        };
         match i {
             Input::Path(p) if p.is_dir() => {
-                find(p, &mut all).map_err(io_error(&p.display().to_string()))?;
+                let mut all = vec![];
+                find(p, &mut all).map_err(io_error(&name))?;
+                turtle(&all, &mut out)?;
             }
-            i => all.push(i.clone()),
+            i => turtle(std::slice::from_ref(i), &mut out)?,
+        }
+        if out.len() == before {
+            without.get_or_insert(name);
         }
     }
-    let mut out = vec![];
-    for i in &all {
+    match without {
+        _ if out.is_empty() => Err(ReadError::NoModel),
+        Some(name) => Err(ReadError::NoTurtle(name)),
+        None => Ok(out),
+    }
+}
+fn turtle(inputs: &[Input], out: &mut Vec<(String, Vec<u8>)>) -> Result<(), ReadError> {
+    for i in inputs {
         if let Input::Bytes { name, data } = i
             && Format::detect(name, &[]).is_none()
             && !is_zip(name, data)
@@ -212,10 +230,7 @@ pub fn turtle_files(inputs: &[Input]) -> Result<Vec<(String, Vec<u8>)>, ReadErro
             }
         }
     }
-    match out.is_empty() {
-        true => Err(ReadError::NoModel),
-        false => Ok(out),
-    }
+    Ok(())
 }
 
 /// All model files, in input order.

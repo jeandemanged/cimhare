@@ -6,6 +6,7 @@ use crate::shape::{Compiled, Path, Rule, ShapeId, Target};
 use cimhare_query::{Node, NodeKind, Part, Triples};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::Term;
+use std::cell::RefCell;
 use std::cmp::Ordering;
 
 /// Something that does not conform.
@@ -94,6 +95,16 @@ pub(crate) struct Check<'c, 'd> {
     pub types: &'c Part,
     /// Where those of `sh:class` are: everything, as another file often says what a value is.
     pub all: &'c Part,
+    pub known: Known<'d>,
+}
+/// What was found out about nodes, by shape, and whether a path led to them. Without it, shapes that refer to the same
+/// one more than once, or paths that lead back, would take twice as long with each level.
+#[derive(Default)]
+pub(crate) struct Known<'d> {
+    /// Whether they conform.
+    conform: RefCell<HashMap<(ShapeId, bool), HashMap<Node<'d>, bool>>>,
+    /// Those whose results are reported.
+    reported: RefCell<HashMap<(ShapeId, bool), HashSet<Node<'d>>>>,
 }
 
 /// A node with the shape that it is checked for.
@@ -105,6 +116,10 @@ struct At<'a, 'd> {
     is_node_shape: bool,
     /// Whether a path led to the values.
     inner: bool,
+    /// How many shapes this one is in.
+    depth: usize,
+    /// Only whether they conform matters.
+    quiet: bool,
 }
 
 type Sink<'s, 'd> = dyn FnMut(Raw<'d>) + 's;
@@ -129,16 +144,33 @@ impl<'d> Check<'_, 'd> {
                 if targets.len() == 1 && !matches!(target, Target::ObjectsOf(_))
                     || seen.insert(focus.clone())
                 {
-                    self.shape(*id, &focus, false, found);
+                    self.shape(*id, &focus, false, 0, false, found);
                 }
             }
         }
     }
     /// `inner` if a path led to the node, as in [`Self::walk`].
-    fn conforms(&self, id: ShapeId, n: &Node<'d>, inner: bool) -> bool {
+    fn conforms(&self, id: ShapeId, n: &Node<'d>, inner: bool, depth: usize) -> bool {
+        // most shapes are not deeper, and checked once
+        let keep = depth > 1;
+        if keep {
+            let known = self.known.conform.borrow();
+            if let Some(ok) = known.get(&(id, inner)).and_then(|k| k.get(n)) {
+                return *ok;
+            }
+        }
         let mut ok = true;
-        self.shape(id, n, inner, &mut |_| ok = false);
+        self.shape(id, n, inner, depth, true, &mut |_| ok = false);
+        if keep {
+            let mut known = self.known.conform.borrow_mut();
+            known.entry((id, inner)).or_default().insert(n.clone(), ok);
+        }
         ok
+    }
+    /// Whether the results for a node are not reported yet.
+    fn is_new(&self, id: ShapeId, n: &Node<'d>, inner: bool) -> bool {
+        let mut known = self.known.reported.borrow_mut();
+        known.entry((id, inner)).or_default().insert(n.clone())
     }
 
     /// `inner` if `from` is not what was checked, but a path led to it.
@@ -188,7 +220,15 @@ impl<'d> Check<'_, 'd> {
             }
         }
     }
-    fn shape(&self, id: ShapeId, focus: &Node<'d>, inner: bool, found: &mut Sink<'_, 'd>) {
+    fn shape(
+        &self,
+        id: ShapeId,
+        focus: &Node<'d>,
+        inner: bool,
+        depth: usize,
+        quiet: bool,
+        found: &mut Sink<'_, 'd>,
+    ) {
         let s = &self.shapes.shapes[id as usize];
         let mut values = vec![];
         match &s.path {
@@ -204,6 +244,8 @@ impl<'d> Check<'_, 'd> {
             values: &values,
             is_node_shape: s.path.is_none(),
             inner: inner || s.path.is_some(),
+            depth,
+            quiet,
         };
         for (n, r) in s.rules.iter().enumerate() {
             self.rule(n, r, &at, found);
@@ -218,7 +260,10 @@ impl<'d> Check<'_, 'd> {
             values,
             is_node_shape,
             inner,
+            depth,
+            quiet,
         } = *at;
+        let conforms = |s: &ShapeId, v: &Node<'d>| self.conforms(*s, v, inner, depth + 1);
         let raw = |value: Option<&Node<'d>>| Raw {
             shape,
             rule: n,
@@ -283,16 +328,21 @@ impl<'d> Check<'_, 'd> {
                 };
                 each(&|v| others.iter().all(|x| is(v, x, orders)));
             }
-            R::And(all) => each(&|v| all.iter().all(|s| self.conforms(*s, v, inner))),
-            R::Or(all) => each(&|v| all.iter().any(|s| self.conforms(*s, v, inner))),
-            R::Xone(all) => {
-                each(&|v| all.iter().filter(|s| self.conforms(**s, v, inner)).count() == 1)
+            R::And(all) => each(&|v| all.iter().all(|s| conforms(s, v))),
+            R::Or(all) => each(&|v| all.iter().any(|s| conforms(s, v))),
+            R::Xone(all) => each(&|v| all.iter().filter(|s| conforms(s, v)).count() == 1),
+            R::Not(s) => each(&|v| !conforms(s, v)),
+            R::Node(s) => each(&|v| conforms(s, v)),
+            R::Property(s) if quiet => {
+                if !values.iter().all(|v| conforms(s, v)) {
+                    found(raw(None));
+                }
             }
-            R::Not(s) => each(&|v| !self.conforms(*s, v, inner)),
-            R::Node(s) => each(&|v| self.conforms(*s, v, inner)),
             R::Property(s) => {
                 for v in values {
-                    self.shape(*s, v, inner, found);
+                    if depth == 0 || self.is_new(*s, v, inner) {
+                        self.shape(*s, v, inner, depth + 1, false, found);
+                    }
                 }
             }
             R::Closed(allowed) => {
@@ -308,10 +358,7 @@ impl<'d> Check<'_, 'd> {
                 }
             }
             R::Qualified { shape: s, min, max } => {
-                let n = values
-                    .iter()
-                    .filter(|v| self.conforms(*s, v, inner))
-                    .count();
+                let n = values.iter().filter(|v| conforms(s, v)).count();
                 let of = |component| Raw {
                     component,
                     count: Some(n),

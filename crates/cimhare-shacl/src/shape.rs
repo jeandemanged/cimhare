@@ -5,6 +5,7 @@
 use crate::graph::{Graph, SH, TYPE, iri, literal};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::Term;
+use std::cell::Cell;
 use std::hash::Hash;
 
 /// How serious a result is.
@@ -134,6 +135,16 @@ impl<T: Eq + Hash> Rule<T> {
             },
         }
     }
+    /// The shapes that it refers to.
+    pub fn shapes(&self) -> Vec<ShapeId> {
+        use Rule as R;
+        match self {
+            R::And(all) | R::Or(all) | R::Xone(all) => all.clone(),
+            R::Not(s) | R::Node(s) | R::Property(s) => vec![*s],
+            R::Qualified { shape, .. } => vec![*shape],
+            _ => vec![],
+        }
+    }
     /// The name of its constraint component in SHACL, without `ConstraintComponent`.
     pub fn component(&self) -> &'static str {
         use Rule as R;
@@ -245,7 +256,13 @@ struct Compiler<'g> {
     known: HashMap<Term, Option<Result<ShapeId, String>>>,
     /// How many shapes are being compiled, one inside the other.
     depth: usize,
+    /// For each shape, how many are inside each other in it, with itself.
+    heights: Vec<usize>,
+    /// Steps of the paths of the shape that is being compiled.
+    steps: Cell<usize>,
 }
+/// Parts of a path that refer to the same one more than once can make a short file very long.
+const LONGEST_PATH: usize = 1_000;
 /// Deeper than any real file; checking takes as many nested calls.
 const DEEPEST: usize = 100;
 const QUERIED: &str = "targets by SPARQL are not supported yet";
@@ -257,6 +274,8 @@ pub(crate) fn compile(graph: &Graph, elsewhere: &HashSet<Term>) -> Compiled {
         out: Compiled::default(),
         known: HashMap::new(),
         depth: 0,
+        heights: vec![],
+        steps: Cell::new(0),
     };
     for s in graph.subjects().filter(|s| !elsewhere.contains(*s)) {
         c.root(s);
@@ -264,6 +283,9 @@ pub(crate) fn compile(graph: &Graph, elsewhere: &HashSet<Term>) -> Compiled {
     c.out
 }
 
+fn too_deep() -> String {
+    format!("more than {DEEPEST} shapes inside each other")
+}
 /// The IRI, or the label of a blank node.
 fn label(t: &Term) -> String {
     match t {
@@ -343,12 +365,15 @@ impl Compiler<'_> {
     /// The shape for a node. An error means that nothing of it can be checked.
     fn shape(&mut self, s: &Term) -> Result<ShapeId, String> {
         match self.known.get(s) {
+            Some(Some(Ok(id))) if self.depth + self.heights[*id as usize] > DEEPEST => {
+                return Err(too_deep());
+            }
             Some(Some(known)) => return known.clone(),
             Some(None) => return Err(format!("{} refers to itself", local(&label(s)))),
             None => {}
         }
         if self.depth >= DEEPEST {
-            return Err(format!("more than {DEEPEST} shapes inside each other"));
+            return Err(too_deep());
         }
         self.known.insert(s.clone(), None);
         self.depth += 1;
@@ -365,6 +390,7 @@ impl Compiler<'_> {
         }
         // ENTSO-E's files for CGMES 2.4.15 define some shapes twice, with the same path
         let mut paths = vec![];
+        self.steps.set(0);
         for p in g.sh(s, "path") {
             let p = self.path(p, 0)?;
             if !paths.contains(&p) {
@@ -429,6 +455,9 @@ impl Compiler<'_> {
         for name in unclear {
             self.skip(s, format!("more than one sh:{name}, not the same"));
         }
+        let inside = shape.rules.iter().flat_map(Rule::shapes);
+        let inside = inside.map(|id| self.heights[id as usize]).max();
+        self.heights.push(1 + inside.unwrap_or(0));
         self.out.shapes.push(shape);
         Ok(self.out.shapes.len() as ShapeId - 1)
     }
@@ -588,12 +617,7 @@ impl Compiler<'_> {
                 continue;
             }
             for r in &shape.rules {
-                match r {
-                    Rule::And(all) | Rule::Or(all) | Rule::Xone(all) => open.extend(all),
-                    Rule::Not(s) | Rule::Node(s) | Rule::Property(s) => open.push(*s),
-                    Rule::Qualified { shape, .. } => open.push(*shape),
-                    _ => {}
-                }
+                open.extend(r.shapes());
             }
         }
         out
@@ -616,6 +640,10 @@ impl Compiler<'_> {
     fn path(&self, t: &Term, depth: usize) -> Result<Path<Term>, String> {
         if depth > 20 {
             return Err("sh:path is too deep".into());
+        }
+        self.steps.set(self.steps.get() + 1);
+        if self.steps.get() > LONGEST_PATH {
+            return Err("sh:path is too long".into());
         }
         if iri(t).is_some_and(|n| !n.as_str().ends_with("#nil")) {
             return Ok(Path::Property(t.clone()));

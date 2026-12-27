@@ -47,7 +47,7 @@ public final class Shapes implements AutoCloseable {
      *
      * <p>What cannot be read or checked is in {@link #problems}, and in {@link Report#notRun}.
      *
-     * @throws FormatException if there is no Turtle file
+     * @throws FormatException if an input has no Turtle file
      */
     public static Shapes load(List<Input> inputs) {
         try (var arena = Arena.ofConfined()) {

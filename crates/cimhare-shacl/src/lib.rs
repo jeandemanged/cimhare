@@ -52,7 +52,7 @@ pub use load::{Kind, ShapeFile, ShapeInfo, ShapeProblem, Shapes, ShapesError};
 pub use report::{NotRun, Report, Run, Scope, ValidateOptions, ValidationResult};
 pub use shape::Severity;
 
-use check::{Bound, Check, Raw};
+use check::{Bound, Check, Known, Raw};
 use cimhare_query::Triples;
 use cimhare_store::{Dataset, InstanceId, ObjectId};
 use hashbrown::{HashMap, HashSet};
@@ -72,6 +72,16 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
     };
     let (mut runs, mut not_run) = plan::plan(ds, shapes, &everything, options.scope);
     drop_foreign(ds, shapes, &mut runs, &mut not_run);
+    // an instance that nothing ran on would seem to conform
+    let mut told: HashSet<InstanceId> = runs.iter().flat_map(|r| &r.instances).copied().collect();
+    told.extend(not_run.iter().filter_map(|n| n.instance));
+    let left = everything.iter().filter(|i| !told.contains(*i));
+    not_run.extend(left.map(|i| NotRun {
+        file: None,
+        shape: None,
+        instance: Some(*i),
+        reason: "none of the shapes are for it".into(),
+    }));
     let threads = match options.threads {
         0 => std::thread::available_parallelism().map_or(1, usize::from),
         n => n,
@@ -104,6 +114,7 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
                     part: &triples.part(&r.instances),
                     types: &triples.part(&r.types),
                     all: &triples.part(&everything),
+                    known: Known::default(),
                 };
                 check.root(*root, &mut |raw| {
                     out.push(found(ds, triples, r, *run, raw));
@@ -185,15 +196,19 @@ fn drop_foreign(ds: &Dataset, shapes: &Shapes, runs: &mut Vec<Run>, not_run: &mu
 }
 fn knows_any(t: &Triples<'_>, c: &Compiled) -> bool {
     let known = |x: &Term, is: &dyn Fn(&str) -> bool| graph::iri(x).is_some_and(|n| is(n.as_str()));
-    let mut all = c.roots.iter().flat_map(|r| &r.1);
-    all.any(|target| match target {
-        Target::Class(c) => known(c, &|n| t.knows_class(n)),
-        // of all properties, `rdf:type` says nothing about the profiles
-        Target::SubjectsOf(p) | Target::ObjectsOf(p) => {
-            known(p, &|n| n != graph::TYPE && t.knows_property(n))
-        }
-        Target::Node(_) => true,
-    })
+    // `rdf:type`, for all objects, says nothing about the profiles
+    let general = |t: &&Target<Term>| match t {
+        Target::SubjectsOf(p) | Target::ObjectsOf(p) => known(p, &|n| n == graph::TYPE),
+        _ => false,
+    };
+    let all = c.roots.iter().flat_map(|r| &r.1);
+    let mut all = all.filter(|t| !general(t)).peekable();
+    all.peek().is_none()
+        || all.any(|target| match target {
+            Target::Class(c) => known(c, &|n| t.knows_class(n)),
+            Target::SubjectsOf(p) | Target::ObjectsOf(p) => known(p, &|n| t.knows_property(n)),
+            Target::Node(_) => true,
+        })
 }
 
 /// A path as SPARQL writes it, with the last part of each IRI.

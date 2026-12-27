@@ -19,6 +19,7 @@ cimhare-query = { path = "../cimhare-query" }
 cimhare-store = { path = "../cimhare-store" }
 hashbrown = "0.17"
 oxrdf = "0.3"
+oxsdatatypes = "0.2"
 oxttl = "0.2"
 thiserror = "2"
 

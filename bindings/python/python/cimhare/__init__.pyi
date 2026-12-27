@@ -1303,8 +1303,8 @@ def load_shapes(*inputs: Path | bytes) -> Shapes:
     """Reads SHACL shapes from Turtle files, or from directories and zips with them. Files that `owl:imports` refers
     to are found among the inputs.
 
-    What cannot be read or checked is in `Shapes.problems`, and in `Report.not_run`. Raises `ReadError` if there
-    is no Turtle file."""
+    What cannot be read or checked is in `Shapes.problems`, and in `Report.not_run`. Raises `ReadError` if an
+    input has no Turtle file."""
 
 @final
 class Shapes:

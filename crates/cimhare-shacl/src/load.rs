@@ -7,6 +7,7 @@ use crate::shape::{Compiled, Severity, Target, compile, local, targeted};
 use cimhare_io::{Input, ReadError, turtle_files};
 use hashbrown::HashSet;
 use oxrdf::Term;
+use std::collections::BTreeSet;
 
 /// Why shapes could not be loaded.
 #[derive(Debug, thiserror::Error)]
@@ -69,6 +70,7 @@ impl ShapeFile {
         std::ptr::eq(self, other)
             || self.authority().is_some()
                 && self.authority() == other.authority()
+                && self.keywords.is_some()
                 && self.keywords == other.keywords
     }
     /// Its target classes.
@@ -152,6 +154,8 @@ pub struct ShapeProblem {
 pub struct Shapes {
     pub(crate) files: Vec<ShapeFile>,
     pub(crate) problems: Vec<ShapeProblem>,
+    /// For each problem, the place of its file in `files`. `None` if it is not there.
+    pub(crate) problem_files: Vec<Option<usize>>,
 }
 
 struct Read {
@@ -187,11 +191,13 @@ impl Shapes {
     /// Reads SHACL files in Turtle, also from directories and zips.
     ///
     /// Each file is a set of shapes of its own, with the files that it imports (`owl:imports`), which are found by
-    /// their IRIs or file names among the others. Files that others import are not checked again by themselves. What
-    /// cannot be used, down to a whole file that is not valid Turtle, is in [`problems`](Shapes::problems).
+    /// their IRIs or file names among the others. Files that others import are not checked again by themselves, unless
+    /// they are for another profile than the file that imports them. A file that names no profile is for those of the
+    /// files it imports. What cannot be used, down to a whole file that is not valid Turtle, is in
+    /// [`problems`](Shapes::problems).
     ///
     /// # Errors
-    /// If an input cannot be read, or there is no Turtle file.
+    /// If an input cannot be read, or has no Turtle file.
     pub fn load(inputs: &[Input]) -> Result<Shapes, ShapesError> {
         let files = turtle_files(inputs).map_err(|e| match e {
             ReadError::NoModel => ShapesError::NoFiles,
@@ -200,16 +206,18 @@ impl Shapes {
         let threads = std::thread::available_parallelism().map_or(1, usize::from);
         let graphs = in_parallel(files.len(), threads, |n| Graph::read(&files[n].1, n));
         let mut out = Shapes::default();
+        // problems of files, by their place in `read`
+        let mut early = vec![];
         let mut read = vec![];
         for ((name, data), graph) in files.into_iter().zip(graphs) {
             match graph {
                 Ok(graph) => read.push(Read { name, data, graph }),
-                Err(e) => out.problem(&name, None, format!("not valid Turtle: {e}")),
+                Err(e) => out.problem(None, &name, None, format!("not valid Turtle: {e}")),
             }
         }
         let mut imported = HashSet::new();
         let mut parts = vec![];
-        for (n, r) in read.iter().enumerate() {
+        for n in 0..read.len() {
             let (mut all, mut open) = (vec![], vec![n]);
             while let Some(at) = open.pop() {
                 if all.contains(&at) {
@@ -223,7 +231,7 @@ impl Shapes {
                             open.push(m);
                         }
                         Err(e) if at == n => {
-                            out.problem(&r.name, None, format!("imports {import}, {e}"));
+                            early.push((n, format!("imports {import}, {e}")));
                         }
                         Err(_) => {}
                     }
@@ -237,15 +245,41 @@ impl Shapes {
                 .iter()
                 .any(|(by, m)| m == n && !imported.contains(&(*n, *by)))
         };
-        let alone: Vec<usize> = (0..read.len()).filter(|n| !by_others(n)).collect();
+        // in the order of the files
+        parts.iter_mut().for_each(|p| p.sort_unstable());
+        let own: Vec<Scoped> = read.iter().map(Scoped::of).collect();
+        let effective: Vec<Scoped> = (0..read.len())
+            .map(|n| own[n].with(parts[n].iter().filter(|p| **p != n).map(|p| &own[*p])))
+            .collect();
+        // imported ones that are for something else than what imports them
+        let apart: Vec<bool> = (0..read.len())
+            .map(|p| {
+                let mut by = imported.iter().filter(|(by, m)| *m == p && *by != p);
+                own[p].says_so() && by.any(|(by, _)| !effective[*by].is_same(&own[p]))
+            })
+            .collect();
+        let alone: Vec<usize> = (0..read.len())
+            .filter(|n| !by_others(n) || apart[*n])
+            .collect();
+        for (n, reason) in early {
+            let at = alone.iter().position(|a| *a == n);
+            out.problem(at, &read[n].name, None, reason);
+        }
         let compiled = in_parallel(alone.len(), threads, |i| {
             let n = alone[i];
+            // what imports it can change its shapes, such as deactivate them
+            let mut more = BTreeSet::new();
+            if apart[n] {
+                let by = imported.iter().filter(|(_, m)| *m == n);
+                more.extend(by.flat_map(|(by, _)| &parts[*by]).copied());
+            }
             let parts = &parts[n];
-            if parts.len() == 1 {
+            more.retain(|p| !parts.contains(p));
+            if parts.len() == 1 && more.is_empty() {
                 return compile(&read[n].graph, &HashSet::new());
             }
             let mut all = Graph::default();
-            for p in parts {
+            for p in parts.iter().chain(&more) {
                 all.merge(&read[*p].graph);
             }
             // files that import each other all have the same shapes: each runs its own, and the first one also those
@@ -258,42 +292,42 @@ impl Shapes {
                 for s in targeted(&read[*p].graph) {
                     let theirs = match circle(p) {
                         true => *p < n || !own.contains(s),
-                        false => !first && !own.contains(s),
+                        false => (!first || apart[*p]) && !own.contains(s),
                     };
                     if theirs {
                         elsewhere.insert(s.clone());
                     }
                 }
             }
+            let more = more.iter().flat_map(|p| targeted(&read[*p].graph));
+            elsewhere.extend(more.filter(|s| !own.contains(s)).cloned());
             compile(&all, &elsewhere)
         });
-        for (n, compiled) in alone.into_iter().zip(compiled) {
+        for (at, (n, compiled)) in alone.into_iter().zip(compiled).enumerate() {
             let r = &read[n];
             let name = file_name(&r.name).to_owned();
             for s in &compiled.skipped {
-                out.problem(&name, Some(s.shape.clone()), s.reason.clone());
+                out.problem(Some(at), &name, Some(s.shape.clone()), s.reason.clone());
             }
-            let iri = ontology_values(&r.graph, "versionIRI").next().and_then(iri);
-            let iri = iri.map(|n| n.as_str().to_owned());
-            let keyword = keyword(&r.graph);
             out.files.push(ShapeFile {
-                kind: kind(&name, iri.as_deref()),
-                keywords: keywords(&name, keyword.as_deref()),
+                kind: effective[n].kind,
+                keywords: effective[n].keywords.clone(),
                 name,
-                iri,
+                iri: version(&r.graph),
                 compiled,
             });
         }
         Ok(out)
     }
-    fn problem(&mut self, file: &str, shape: Option<String>, reason: String) {
+    fn problem(&mut self, at: Option<usize>, file: &str, shape: Option<String>, reason: String) {
+        self.problem_files.push(at);
         self.problems.push(ShapeProblem {
             file: file_name(file).to_owned(),
             shape,
             reason,
         });
     }
-    /// The files, without those that others import.
+    /// The files, without those that are only imported by others.
     pub fn files(&self) -> &[ShapeFile] {
         &self.files
     }
@@ -305,6 +339,64 @@ impl Shapes {
 
 fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// What a file is for.
+struct Scoped {
+    kind: Kind,
+    keywords: Option<Vec<String>>,
+    /// It has a keyword, even if that means all profiles.
+    given: bool,
+}
+impl Scoped {
+    fn of(r: &Read) -> Scoped {
+        let name = file_name(&r.name);
+        let keyword = keyword(&r.graph);
+        Scoped {
+            kind: kind(name, version(&r.graph).as_deref()),
+            keywords: keywords(name, keyword.as_deref()),
+            given: keyword.is_some(),
+        }
+    }
+    /// Whether it is for something else than any file by itself.
+    fn says_so(&self) -> bool {
+        self.keywords.is_some() || self.kind != Kind::Instance
+    }
+    fn is_same(&self, other: &Scoped) -> bool {
+        self.kind == other.kind && self.keywords == other.keywords
+    }
+    /// With the files that it imports: if it does not say what it is for, it is for the same as they are.
+    fn with<'a>(&self, imports: impl Iterator<Item = &'a Scoped>) -> Scoped {
+        let mut out = Scoped {
+            kind: self.kind,
+            keywords: self.keywords.clone(),
+            given: self.given,
+        };
+        if self.says_so() || self.given {
+            return out;
+        }
+        let all: Vec<_> = imports.filter(|s| s.says_so()).collect();
+        let Some(first) = all.first() else { return out };
+        if all.iter().any(|s| s.kind != first.kind) {
+            return out;
+        }
+        out.kind = first.kind;
+        let mut keywords: Vec<String> = vec![];
+        for s in &all {
+            let Some(more) = &s.keywords else { return out };
+            for k in more {
+                if !keywords.contains(k) {
+                    keywords.push(k.clone());
+                }
+            }
+        }
+        out.keywords = Some(keywords);
+        out
+    }
+}
+fn version(g: &Graph) -> Option<String> {
+    let version = ontology_values(g, "versionIRI").next().and_then(iri);
+    version.map(|n| n.as_str().to_owned())
 }
 
 /// Values that the ontology of a file has.

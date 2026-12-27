@@ -102,6 +102,20 @@ fn members<'d>(ds: &'d Dataset, among: &[InstanceId]) -> Vec<Member<'d>> {
         .collect()
 }
 
+/// Whether two times are the same, however they are written: `15:30:00Z` is `15:30:00.000Z`.
+fn same_time(a: Option<&str>, b: Option<&str>) -> bool {
+    let parsed = |t: &str| t.trim().parse::<oxsdatatypes::DateTime>().ok();
+    let same = |a: &str, b: &str| {
+        a.trim() == b.trim()
+            || matches!((parsed(a), parsed(b)), (Some(a), Some(b))
+                if a.partial_cmp(&b) == Some(std::cmp::Ordering::Equal))
+    };
+    match (a, b) {
+        (Some(a), Some(b)) => same(a, b),
+        (a, b) => a == b,
+    }
+}
+
 /// Everything that a file depends on, and itself.
 fn closure(all: &[Member<'_>], from: usize) -> BTreeSet<usize> {
     let (mut out, mut open) = (BTreeSet::new(), vec![from]);
@@ -118,7 +132,7 @@ fn closure(all: &[Member<'_>], from: usize) -> BTreeSet<usize> {
 /// - **One operator:** an EQ, what it depends on (boundary, and an EQ that several share), other files that only depend on it (OP, SC, DL, GL,
 ///   DY), and one state: an SV with the TP and SSH it depends on, or an SSH that no SV depends on, with its TP.
 /// - **Merged:** an SV that leads to several EQs, with all their files. Each SSH is replaced by the one that
-///   supersedes it.
+///   supersedes it: the one this SV depends on, if several do.
 ///
 /// An SSH that supersedes another one makes one more model of its operator. An SSH and the one that supersedes it are never in one model: their values would contradict each other.
 fn models(all: &[Member<'_>]) -> Vec<Model> {
@@ -130,16 +144,31 @@ fn models(all: &[Member<'_>]) -> Vec<Model> {
         let own: Vec<_> = of.iter().map(|m| **m).filter(|m| !shared(*m)).collect();
         own.into_iter()
     };
-    let newest = |n: usize| {
+    let solutions: Vec<_> = (0..all.len()).filter(|n| all[*n].is(&["SV"])).collect();
+    // The SSH that an SV means by one that it leads to. If it leads to one that supersedes that too, it is this one.
+    // Else, for a merged model, one that is loaded and that no other SV leads to.
+    let newest = |v: usize, n: usize, merged: bool| {
         let (mut at, mut seen) = (n, vec![n]);
-        while let Some(m) = (0..all.len()).find(|m| all[*m].supersedes.contains(&at)) {
-            if seen.contains(&m) {
-                break;
+        loop {
+            let of = |m: &usize| all[*m].supersedes.contains(&at) && !seen.contains(m);
+            let others = |m: &usize| solutions.iter().any(|o| *o != v && reach[*o].contains(m));
+            let own = reach[v].iter().copied().find(of);
+            let free = || (0..all.len()).find(|m| of(m) && !others(m));
+            match own.or_else(|| merged.then(free).flatten()) {
+                Some(m) => {
+                    seen.push(m);
+                    at = m;
+                }
+                None => return at,
             }
-            seen.push(m);
-            at = m;
         }
-        at
+    };
+    let state_of = |v: usize, merged: bool| -> BTreeSet<usize> {
+        let all = reach[v].iter().map(|m| match all[*m].is(&["SSH"]) {
+            true => newest(v, *m, merged),
+            false => *m,
+        });
+        all.collect()
     };
     let older = |n: usize| {
         let (mut out, mut open) = (vec![], vec![n]);
@@ -174,24 +203,16 @@ fn models(all: &[Member<'_>]) -> Vec<Model> {
         }
     };
     let mut solved = HashSet::new();
-    for v in (0..all.len()).filter(|n| all[*n].is(&["SV"])) {
+    for v in solutions.iter().copied() {
         let of: Vec<_> = eqs(v).collect();
         match of[..] {
             [] => {}
             [e] => {
-                solved.extend(reach[v].iter().copied());
-                add(&fixed(&[e]) | &reach[v], false);
+                let state = state_of(v, false);
+                solved.extend(state.iter().copied());
+                add(&fixed(&[e]) | &state, false);
             }
-            _ => {
-                let mut members = fixed(&of);
-                for m in reach[v].iter().copied() {
-                    match all[m].is(&["SSH"]) {
-                        true => members.insert(newest(m)),
-                        false => members.insert(m),
-                    };
-                }
-                add(members, true);
-            }
+            _ => add(&fixed(&of) | &state_of(v, true), true),
         }
     }
     let shared =
@@ -214,7 +235,7 @@ fn models(all: &[Member<'_>]) -> Vec<Model> {
                 let ssh = reach[**t].iter().filter(|m| all[**m].is(&["SSH"]));
                 let ssh: Vec<_> = ssh.copied().collect();
                 match ssh.is_empty() {
-                    true => topologies.len() == 1 || all[**t].scenario == all[*s].scenario,
+                    true => topologies.len() == 1 || same_time(all[**t].scenario, all[*s].scenario),
                     false => ssh.contains(s) || ssh.iter().any(|x| old.contains(x)),
                 }
             };
