@@ -69,6 +69,10 @@ impl Dataset {
         let used = (0..).zip(&self.core.tables).filter(|(_, t)| t.rows > 0);
         used.map(|(table, _)| Group { ds: self, table })
     }
+    /// Whether a compound value has properties that the profile set does not declare.
+    pub fn has_undeclared_in_compounds(&self) -> bool {
+        self.core.compounds.iter().any(|t| !t.undeclared.is_empty())
+    }
 }
 
 impl<'d> Fragment<'d> {

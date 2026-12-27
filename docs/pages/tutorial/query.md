@@ -92,7 +92,8 @@ SPARQL gives no error for a comparison that can never be true. Look at the warni
     ```
 
 Values have the types of the profiles, so numbers are compared with numbers. Most RDF tools do not know the profiles,
-and see the values of CIM/XML as text. Queries written for them can run with text values, as above.
+and see the values of CIM/XML as text. Queries written for them can run with text values, as above. Numbers then appear in their
+shortest form, `1.5` for `1.50`, as cimhare does not keep how a file writes them.
 
 ## What is supported
 

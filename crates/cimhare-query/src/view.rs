@@ -149,11 +149,15 @@ struct Inner<'d> {
     /// Classes, properties, literals and models that are also objects: the Network Codes refer to properties.
     /// Their term is that of the object.
     objects_too: HashMap<Term<'d>, ObjectId>,
+    /// Models that files refer to as objects, but none describes as one.
+    models_too: HashMap<ObjectId, u32>,
     /// The other way: what an object is in the profile set.
     roles: HashMap<ObjectId, Term<'d>>,
     /// Groups by the term of their class.
     groups: HashMap<Term<'d>, Vec<Group<'d>>>,
     has_undeclared: bool,
+    /// The same inside compounds.
+    has_undeclared_inside: bool,
     headers: Extra<'d>,
     loose: OnceCell<Extra<'d>>,
     /// Values of enumerations that are objects instead.
@@ -191,8 +195,10 @@ impl<'d> View<'d> {
             model_ids: vec![],
             objects_too: HashMap::new(),
             roles: HashMap::new(),
+            models_too: HashMap::new(),
             groups: HashMap::new(),
             has_undeclared: false,
+            has_undeclared_inside: ds.has_undeclared_in_compounds(),
             headers: Extra::default(),
             loose: OnceCell::new(),
             strays: OnceCell::new(),
@@ -240,6 +246,9 @@ impl<'d> View<'d> {
             let name = Term::Model(n);
             if let Some(o) = ds.object(id) {
                 inner.objects_too.insert(name.clone(), o.id());
+                if !o.is_resolved() {
+                    inner.models_too.insert(o.id(), n);
+                }
             }
             scopes.push((name, vec![i.id()]));
             inner.model_ids.push(id);
@@ -319,7 +328,7 @@ impl<'d> View<'d> {
             oxrdf::Literal::new_typed_literal(text, datatype).into()
         };
         match t {
-            Term::Object(o) => iri(&ds.object_by_id(*o).iri()),
+            Term::Object(o) => iri(&self.object_iri(*o)),
             Term::Model(n) => iri(self.0.model_ids[*n as usize]),
             Term::Type => iri(TYPE),
             Term::SubClassOf => iri(SUB_CLASS_OF),
@@ -349,6 +358,13 @@ impl<'d> View<'d> {
     pub fn term(&self, t: &Term<'d>) -> oxrdf::Term {
         self.term_with(t, str::to_owned)
     }
+    /// A model has the IRI of its header, not the spelling of a reference.
+    fn object_iri(&self, o: ObjectId) -> String {
+        match self.0.models_too.get(&o) {
+            Some(m) => self.0.model_ids[*m as usize].to_owned(),
+            None => self.0.ds.object_by_id(o).iri(),
+        }
+    }
     /// The value for a result.
     pub fn cell(&self, t: oxrdf::Term) -> Cell {
         let t = self.intern(t);
@@ -356,7 +372,13 @@ impl<'d> View<'d> {
             Term::Object(o) => match self.0.roles.get(o) {
                 // files also refer to it, as to an object
                 Some(Term::Literal(l)) => Cell::Literal(*l),
-                _ => Cell::Object(*o),
+                role => {
+                    let other = role.is_some() || self.0.models_too.contains_key(o);
+                    match other && !self.0.ds.object_by_id(*o).is_resolved() {
+                        true => Cell::Iri(self.object_iri(*o)),
+                        false => Cell::Object(*o),
+                    }
+                }
             },
             Term::Literal(l) => Cell::Literal(*l),
             Term::Float(x) => Cell::Float(x.0),
@@ -395,7 +417,7 @@ impl<'d> View<'d> {
             _ => {
                 inner.headers.by_predicate.contains_key(&t)
                     || [MD, DCAT, DCT].iter().any(|n| iri.starts_with(n))
-                    || inner.has_undeclared && self.loose().by_predicate.contains_key(&t)
+                    || inner.has_loose() && self.loose().by_predicate.contains_key(&t)
             }
         }
     }
@@ -406,7 +428,7 @@ impl<'d> View<'d> {
             || inner.groups.contains_key(&t)
             || inner.headers.by_object.contains_key(&t)
             || [MD, DCAT].iter().any(|n| iri.starts_with(n))
-            || inner.has_undeclared && self.loose().by_object.contains_key(&t)
+            || inner.has_loose() && self.loose().by_object.contains_key(&t)
     }
     /// Whether no object has exactly this class, but some have a subclass of it.
     pub fn has_only_subclasses(&self, iri: &str) -> bool {
@@ -523,7 +545,7 @@ impl<'d> View<'d> {
             }
             _ => false,
         };
-        if inner.has_undeclared || of_compound {
+        if inner.has_loose() || of_compound {
             let same = |t: &Triple<'d>| inner.is_declared(t, scope);
             let loose = self.loose().find(&w, scope);
             out.extend(loose.into_iter().filter(|t| !same(t)));
@@ -645,6 +667,10 @@ impl<'d> Inner<'d> {
         }
         self.objects_too.get(&t).map_or(t, |o| Term::Object(*o))
     }
+    /// Whether [`View::loose`] can have more than the values of compounds.
+    fn has_loose(&self) -> bool {
+        self.has_undeclared || self.has_undeclared_inside
+    }
     /// What the term is in the profile set, if it is something there.
     fn role(&self, t: &Term<'d>) -> Term<'d> {
         let role = match t {
@@ -713,6 +739,7 @@ impl<'d> Inner<'d> {
         };
         let text = |s: String| Term::Text(s.into(), Primitive::String);
         match v {
+            // as `text_of`
             Value::Float(x) if self.text => text(number(x)),
             Value::Float(x) => match Decimal::new(x).filter(|_| primitive == Primitive::Decimal) {
                 Some(d) => Term::Decimal(d),

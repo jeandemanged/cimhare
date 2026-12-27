@@ -13,12 +13,12 @@ const STACK: usize = 1 << 30;
 /// Parts of a query that can be inside one another. More would also take the optimizer minutes, which the time
 /// limit cannot stop.
 pub(crate) const PARTS: usize = 30_000;
-/// Operators for the parser; many have two characters.
-const OPERATORS: usize = 100_000;
-/// Brackets inside one another.
-const NESTED: usize = 1_000;
-/// Bytes of a query.
-const LENGTH: usize = 1 << 24;
+/// Opening brackets for the parser, which takes up to 8 KB of stack for one inside another.
+const BRACKETS: usize = 50_000;
+/// Characters of operators: up to 0.5 KB.
+const OPERATORS: usize = 1_000_000;
+/// Brackets after `!` inside one another. Each doubles the time of the parser.
+const NEGATED: usize = 10;
 
 pub(crate) fn too_large() -> QueryError {
     QueryError::Unsupported(
@@ -39,55 +39,30 @@ pub(crate) fn with<R: Send>(f: impl FnOnce() -> R + Send) -> Result<R, QueryErro
     })
 }
 
-/// What the parser can take.
+/// What the parser can take. Counts all brackets, also those in texts and IRIs, and as if they were inside one
+/// another: telling them apart is the work of the parser, and a mistake would end the process.
 pub(crate) fn check(text: &str) -> Result<(), QueryError> {
-    let (mut depth, mut operators) = (0_usize, 0);
-    let mut rest = text;
-    while let Some(c) = rest.chars().next() {
-        let mut skip = c.len_utf8();
+    let count = |set: &[u8]| text.bytes().filter(|b| set.contains(b)).count();
+    if count(b"({[") > BRACKETS || count(b"|&*/+-!^") > OPERATORS || negated(text) > NEGATED {
+        return Err(too_large());
+    }
+    Ok(())
+}
+/// How deep brackets after `!` are inside one another.
+fn negated(text: &str) -> usize {
+    let (mut open, mut depth, mut most, mut last) = (vec![], 0_usize, 0, ' ');
+    for c in text.chars().filter(|c| !c.is_whitespace()) {
         match c {
-            '(' | '{' | '[' => depth += 1,
-            ')' | '}' | ']' => depth = depth.saturating_sub(1),
-            '|' | '&' | '*' | '/' | '+' | '-' | '!' | '^' => operators += 1,
-            '#' => skip = rest.find(['\n', '\r']).unwrap_or(rest.len()),
-            '<' => {
-                // an IRI, or less than
-                let end = rest[1..].find(|c: char| c == '>' || c == '<' || c <= ' ');
-                if let Some(e) = end.filter(|e| rest.as_bytes()[e + 1] == b'>') {
-                    skip = e + 2;
-                }
+            '(' => {
+                let not = last == '!';
+                open.push(not);
+                depth += usize::from(not);
+                most = most.max(depth);
             }
-            '"' | '\'' => skip = string(rest, c),
+            ')' => depth -= usize::from(open.pop() == Some(true)),
             _ => {}
         }
-        if depth > NESTED || operators > OPERATORS {
-            return Err(too_large());
-        }
-        rest = &rest[skip..];
+        last = c;
     }
-    match text.len() > LENGTH {
-        true => Err(too_large()),
-        false => Ok(()),
-    }
-}
-/// Length of the string at the start.
-fn string(s: &str, quote: char) -> usize {
-    let long = quote.to_string().repeat(3);
-    let end = if s.starts_with(&long) {
-        &long
-    } else {
-        &long[..1]
-    };
-    let mut at = end.len();
-    while at < s.len() {
-        if s[at..].starts_with(end) {
-            return at + end.len();
-        }
-        let mut chars = s[at..].chars();
-        if chars.next() == Some('\\') {
-            chars.next();
-        }
-        at = s.len() - chars.as_str().len();
-    }
-    s.len()
+    most
 }

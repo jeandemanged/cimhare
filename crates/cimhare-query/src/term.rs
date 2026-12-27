@@ -336,6 +336,17 @@ pub(crate) fn str_of(text: &str, p: Primitive) -> Option<String> {
     })
 }
 
+/// How a number or Boolean appears if all values are text. `None` for other values.
+pub(crate) fn text_of(text: &str, p: Primitive) -> Option<String> {
+    Some(match Term::literal(Str::Ref(text), p) {
+        Term::Float(x) => number(x.0),
+        Term::Decimal(x) => number(x.value()),
+        Term::Integer(i) => i.to_string(),
+        Term::Boolean(b) => b.to_string(),
+        _ => return None,
+    })
+}
+
 impl<'d> Term<'d> {
     /// A literal of a primitive type. Text that is not valid for the type stays as it is.
     pub fn literal(text: Str<'d>, p: Primitive) -> Term<'d> {

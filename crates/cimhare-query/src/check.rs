@@ -3,7 +3,7 @@
 //! What a query says before it runs: refuses what the evaluator would get wrong or not do, warns of what is
 //! valid but surprising, and gives IRIs the spelling of the view.
 
-use crate::term::{RDF, SUB_CLASS_OF, TYPE, XSD, str_of, xsd};
+use crate::term::{RDF, SUB_CLASS_OF, TYPE, XSD, str_of, text_of, xsd};
 use crate::view::View;
 use crate::{QueryError, Values};
 use cimhare_meta::{Datatype, Primitive, ProfileSet, PropertyId};
@@ -33,6 +33,8 @@ pub(crate) struct Check<'v, 'd> {
     tags: BTreeSet<String>,
     /// Prefixes that the query uses but does not declare, and that stand for several namespaces.
     prefixes: &'v [Ambiguous],
+    /// Calls of `DATATYPE` so far.
+    datatypes: usize,
     parts: usize,
     warnings: Vec<String>,
 }
@@ -65,6 +67,10 @@ fn is_string(p: Primitive) -> bool {
     p != Primitive::LangString && xsd(p) == "string"
 }
 
+fn is_text(l: &Literal) -> bool {
+    l.datatype().as_str().strip_prefix(XSD) == Some("string")
+}
+
 fn unsupported<T>(what: impl Into<String>) -> Result<T, QueryError> {
     Err(QueryError::Unsupported(what.into()))
 }
@@ -95,6 +101,7 @@ impl<'v, 'd> Check<'v, 'd> {
             compared: vec![],
             tags: BTreeSet::new(),
             prefixes,
+            datatypes: 0,
             parts: 0,
             warnings: vec![],
         };
@@ -137,6 +144,19 @@ impl<'v, 'd> Check<'v, 'd> {
         };
         let Some(k) = kind(first) else { return };
         let name = self.name(*first);
+        if !self.typed {
+            if let Use::Equal(text) | Use::Str(text) = how
+                && let Some(given) = text_of(text, k)
+                && given != *text
+            {
+                self.warnings.push(format!(
+                    "{name} is {} {}, and as text ?{variable} is never \"{text}\": write \"{given}\"",
+                    article(xsd(k)),
+                    xsd(k)
+                ));
+            }
+            return;
+        }
         // what `STR` gives, not how a file or the query writes it
         let given = |text: &str| str_of(text, k).unwrap_or_else(|| text.to_owned());
         if let Use::Str(text) = how {
@@ -244,7 +264,7 @@ impl<'v, 'd> Check<'v, 'd> {
     }
 
     /// One triple of a pattern, with a property that is written there.
-    fn triple(&mut self, p: &NamedNode, object: &TermPattern) {
+    fn triple(&mut self, p: &NamedNode, object: &mut TermPattern) {
         self.known_property(p.as_str());
         if p.as_str() == TYPE {
             if let TermPattern::NamedNode(c) = object {
@@ -261,6 +281,13 @@ impl<'v, 'd> Check<'v, 'd> {
                 all.insert(property);
             }
             TermPattern::Literal(l) if self.typed => self.literal(property, l),
+            TermPattern::Literal(l) if is_text(l) => {
+                // how a file writes a number is not known
+                let kind = self.primitive(property);
+                if let Some(text) = kind.and_then(|k| text_of(l.value(), k)) {
+                    *l = Literal::new_simple_literal(text);
+                }
+            }
             _ => {}
         }
     }
@@ -325,7 +352,7 @@ impl<'v, 'd> Check<'v, 'd> {
                 for t in patterns {
                     self.part()?;
                     if let NamedNodePattern::NamedNode(p) = &t.predicate {
-                        self.triple(p, &t.object);
+                        self.triple(p, &mut t.object);
                     }
                     self.term(&mut t.subject);
                     self.term(&mut t.object);
@@ -443,7 +470,7 @@ impl<'v, 'd> Check<'v, 'd> {
     fn compare_with(&mut self, e: &Expression, l: &Literal) {
         match e {
             Expression::Variable(v) => self.compare(v, l),
-            Expression::FunctionCall(Function::Str, a) if self.typed => {
+            Expression::FunctionCall(Function::Str, a) => {
                 if let [Expression::Variable(v)] = &a[..] {
                     let how = Use::Str(l.value().to_owned());
                     self.compared.push((v.as_str().to_owned(), how));
@@ -453,7 +480,7 @@ impl<'v, 'd> Check<'v, 'd> {
         }
     }
     fn compare(&mut self, v: &Variable, l: &Literal) {
-        if self.typed && l.datatype().as_str().strip_prefix(XSD) == Some("string") {
+        if is_text(l) {
             let how = Use::Equal(l.value().to_owned());
             self.compared.push((v.as_str().to_owned(), how));
         }
@@ -562,10 +589,16 @@ impl<'v, 'd> Check<'v, 'd> {
                     let how = Use::Function(f.to_string());
                     self.compared.push((v.as_str().to_owned(), how));
                 }
+                let before = self.datatypes;
                 for x in all.iter_mut() {
                     self.expression(x)?;
                 }
-                if matches!(f, Function::Datatype) {
+                if !matches!(f, Function::Datatype) {
+                    return Ok(());
+                }
+                self.datatypes += 1;
+                // not one inside another: each time doubles the expression
+                if self.datatypes == before + 1 {
                     // the only place where the type shows
                     let named = |name| Box::new(E::NamedNode(xsd_name(name)));
                     let is_double = E::Equal(Box::new(e.clone()), named("double"));
@@ -582,7 +615,7 @@ impl<'v, 'd> Check<'v, 'd> {
         if all.iter().any(|e| self.is_tag(e)) {
             for e in &mut all {
                 if let Expression::Literal(l) = &mut **e
-                    && l.datatype().as_str().strip_prefix(XSD) == Some("string")
+                    && is_text(l)
                 {
                     *l = Literal::new_simple_literal(l.value().to_ascii_lowercase());
                 }

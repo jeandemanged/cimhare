@@ -104,7 +104,8 @@ pub enum QueryError {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Cell {
-    /// An object of the dataset, possibly unresolved.
+    /// An object of the dataset. Possibly unresolved, but not if it is something else that files only refer to: a
+    /// class, a property or a model.
     Object(ObjectId),
     /// A value of an enumeration.
     Literal(LiteralId),

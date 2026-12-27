@@ -450,7 +450,15 @@ fn long_queries() {
             let deep = [
                 or(100_000),
                 nested(100_000),
-                filter(&format!("{}?r", "! ".repeat(200_000))),
+                // no IRI, although it looks like one
+                filter(&format!(
+                    "?r<{}1>0{}",
+                    "(".repeat(100_000),
+                    ")".repeat(100_000)
+                )),
+                filter(&format!("ex:a\\'{}", "(".repeat(100_000))),
+                filter(&format!("{}?r{}", "!(".repeat(30), ")".repeat(30))),
+                filter(&format!("{}?r", "! ".repeat(1_100_000))),
                 format!("ASK {{ {} }}", "FILTER(1) ".repeat(100_000)),
                 format!("ASK {{ {} }}", "?l ex:Line.r ?r . ".repeat(100_000)),
                 format!("ASK {{ ?l {}ex:Line.r ?r }}", "ex:Line.r/".repeat(50_000)),
@@ -459,7 +467,13 @@ fn long_queries() {
                 let e = query(&ds, &q, &QueryOptions::default()).unwrap_err();
                 assert!(matches!(e, QueryError::Unsupported(_)), "{e}");
             }
-            // brackets in text and IRIs are none
+            let types = format!(
+                "SELECT ({}?r{} AS ?x) {{ ?l ex:Line.r ?r }}",
+                "DATATYPE(STR(".repeat(200),
+                "))".repeat(200)
+            );
+            assert_eq!(rows(&ds, &types).len(), 3);
+            // some brackets in text and IRIs do not matter
             let q = format!(
                 "ASK {{ BIND('{0}' AS ?a) BIND(<http://x/{0}> AS ?b) }} # {0}",
                 "((".repeat(2_000)
@@ -525,6 +539,36 @@ fn grid_and_network_codes() {
     }
 }
 
+/// Only an address has something that the profiles do not know.
+#[test]
+fn undeclared_in_a_compound() {
+    let ds = files(&[(
+        "a",
+        r##"<c:Line rdf:ID="_1"><c:Line.address><c:Address><x:Street>Main</x:Street></c:Address></c:Line.address></c:Line>"##,
+    )]);
+    let q = "SELECT ?s { ?l ex:Line.address ?a . ?a ext:Street ?s }";
+    assert_eq!(rows(&ds, q), ["'Main'"]);
+    assert_eq!(rows(&ds, "SELECT ?s { ?a ext:Street ?s }"), ["'Main'"]);
+}
+
+/// References do not change what a model, a class or a property is.
+#[test]
+fn kinds() {
+    let refer = r##"<x:Ref rdf:ID="_ref"><x:Ref.to rdf:resource="urn:uuid:a"/><x:Ref.to rdf:resource="http://example.org/cim#Line"/><x:Ref.to rdf:resource="http://example.org/cim#Line.r"/></x:Ref>"##;
+    let (plain, ds) = (dataset(), files(&[("a", A), ("b", B), ("c", refer)]));
+    for q in [
+        "SELECT ?m { GRAPH ?m { <#_2> a ex:Line } }",
+        "SELECT ?m { ?m a md:FullModel FILTER(?m = <urn:uuid:a>) }",
+        "SELECT ?m { ?m a md:FullModel FILTER(STR(?m) = 'urn:uuid:a') }",
+        "SELECT ?c { <#_2> a ?c }",
+        "SELECT ?p { <#_3> ?p ?r FILTER(isNumeric(?r)) }",
+    ] {
+        let want = rows(&plain, q);
+        assert!(want.len() == 1 && want[0].starts_with('<'), "{want:?}");
+        assert_eq!(rows(&ds, q), want, "{q}");
+    }
+}
+
 #[test]
 fn text_mode() {
     let ds = dataset();
@@ -536,6 +580,17 @@ fn text_mode() {
     assert_eq!((found, warnings), (vec!["_1".to_owned()], vec![]));
     let q = "SELECT ?l ?r { ?l ex:Line.r ?r FILTER(xsd:float(?r) > 1) }";
     assert_eq!(run(&ds, q, &options).0, ["_1 '1.5'"]);
+    // as the file writes it
+    let (found, warnings) = run(&ds, "SELECT ?l { ?l ex:Line.r '1.50' }", &options);
+    assert_eq!((found, warnings), (vec!["_1".to_owned()], vec![]));
+    for test in ["?r = '1.50'", "STR(?r) = '1.50'", "?r IN ('1.50')"] {
+        let q = format!("SELECT ?l {{ ?l ex:Line.r ?r FILTER({test}) }}");
+        let (found, warnings) = run(&ds, &q, &options);
+        assert_eq!((found.len(), warnings.len()), (0, 1), "{test}");
+        assert!(warnings[0].ends_with("write \"1.5\""), "{warnings:?}");
+        let (found, warnings) = run(&ds, &q.replace("1.50", "1.5"), &options);
+        assert_eq!((found.len(), warnings.len()), (1, 0), "{test}");
+    }
     let q = "SELECT ?c { ?l ext:Thing.color ?c }";
     assert_eq!(run(&ds, q, &options).0, ["Color.red"]);
 }
