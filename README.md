@@ -148,7 +148,7 @@ try (var ds = Cgmes3Dataset.read(Path.of("MicroGrid.zip"))) {
 }
 ```
 
-The [tutorial](https://cimhare.readthedocs.io/en/latest/tutorial/) goes on from here, step by step, in both languages.
+The [tutorial](https://cimhare.readthedocs.io/en/stable/tutorial/) goes on from here, step by step, in both languages.
 
 ## Install
 

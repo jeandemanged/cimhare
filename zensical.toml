@@ -8,6 +8,7 @@
 site_name = "cimhare"
 site_description = "Read, edit and write IEC CIM models (CGMES, NC and other profiles) in Python and Java"
 site_author = "Damien Jeandemange"
+# Read the Docs puts the address of the version that it builds here
 site_url = "https://cimhare.readthedocs.io/en/latest/"
 repo_url = "https://github.com/jeandemanged/cimhare"
 repo_name = "jeandemanged/cimhare"

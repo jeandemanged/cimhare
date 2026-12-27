@@ -27,8 +27,9 @@ published as RDFS. One engine written in Rust, with the same API in Python and J
 
 !!! note "Beta"
 
-    The API can still change between 0.x versions. These pages describe the development version, which can be
-    ahead of the last release.
+    The API can still change between 0.x versions, so read the pages of the version that you use:
+    [stable](https://cimhare.readthedocs.io/en/stable/) is the last release, and
+    [latest](https://cimhare.readthedocs.io/en/latest/) is the development version.
 
 Every Python and Java example on this site is part of a test that runs on Linux, Windows and macOS before each change is
 accepted.
