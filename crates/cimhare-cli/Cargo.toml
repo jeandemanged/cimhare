@@ -22,6 +22,7 @@ doc = false
 cimhare = { path = "../cimhare", features = ["arrow"] }
 cimhare-codegen = { path = "../cimhare-codegen" }
 clap = { version = "4", features = ["derive", "env"] }
+serde = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 zip = { version = "7", default-features = false, features = ["deflate"] }
 

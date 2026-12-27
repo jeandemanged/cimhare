@@ -133,11 +133,12 @@ To use another version, load its files as [your own rules](#your-own-rules).
 | Supported | Cardinality, datatype, node kind, class, lists of values, ranges, lengths, comparison of two properties, `sh:and`, `sh:or`, `sh:xone`, `sh:not`, `sh:node`, closed and qualified shapes; paths with `^`, `/` and `\|`; all targets of SHACL Core; rules and targets in SPARQL (`sh:sparql`, `sh:SPARQLTarget`) |
 | Listed as not run | `sh:pattern`, `sh:equals`, `sh:disjoint`, `sh:languageIn`, `sh:uniqueLang`, paths with `*`, `+` and `?` |
 
-- **Subclasses:** a shape for a class also checks its subclasses, unless the shapes for the same profile have others for
-  them. ENTSO-E lists each class with the shapes that are for it: those for a regulating control do not fit a tap changer
-  control.
+- **Subclasses:** a shape for a class also checks its subclasses, unless the same file has other shapes for them. ENTSO-E
+  repeats for each class what holds for it: the shapes for a regulating control do not fit a tap changer control. In your
+  own files, too, repeat for a subclass what should hold for both.
 - **In queries**, `MINUS`, `SERVICE` and `VALUES` for `$this` are not allowed, as in the standard. `HAVING` can use the names
   that `SELECT` gives, as ENTSO-E's rules do. A query sees the files that the rule runs on. Of what it
   follows from there to other files, it sees the class, as paths do; `?x a cim:Substation` alone lists only the own files.
 - **Numbers** are checked as cimhare reads them. A value that is no number is a wrong `sh:datatype`.
 - **References to files that are not loaded**, such as the boundary, can give results. Load them too.
+- **Other SHACL tools** can give other results for some rules: see [the differences, with examples](../howto/shacl-tools.md).

@@ -215,6 +215,10 @@ pub(crate) struct Compiled {
     pub shapes: Vec<Shape>,
     /// Shapes with targets.
     pub roots: Vec<(ShapeId, Vec<Target<Term>>)>,
+    /// For each root, the file that gives it its targets, by its place in `classes`.
+    pub sources: Vec<usize>,
+    /// The target classes of each file: its own, and those it imports.
+    pub classes: Vec<HashSet<Term>>,
     pub skipped: Vec<Skipped>,
 }
 impl Compiled {
@@ -312,6 +316,8 @@ fn declared(g: &Graph, s: &Term) -> Vec<(String, String)> {
 
 struct Compiler<'g> {
     graph: &'g Graph,
+    /// The files that it was put together from, the main one first.
+    files: &'g [&'g Graph],
     /// By all files: some of ENTSO-E use what only others declare.
     declared: &'g Declared,
     out: Compiled,
@@ -332,9 +338,16 @@ const LONGEST_PATH: usize = 1_000;
 const DEEPEST: usize = 100;
 
 /// Compiles the shapes with targets, but those of `elsewhere`, and all that they refer to.
-pub(crate) fn compile(graph: &Graph, elsewhere: &HashSet<Term>, declared: &Declared) -> Compiled {
+/// `files` are those that the graph was put together from.
+pub(crate) fn compile(
+    graph: &Graph,
+    files: &[&Graph],
+    elsewhere: &HashSet<Term>,
+    declared: &Declared,
+) -> Compiled {
     let mut c = Compiler {
         graph,
+        files,
         declared,
         out: Compiled::default(),
         known: HashMap::new(),
@@ -346,6 +359,7 @@ pub(crate) fn compile(graph: &Graph, elsewhere: &HashSet<Term>, declared: &Decla
     for s in graph.subjects().filter(|s| !elsewhere.contains(*s)) {
         c.root(s);
     }
+    c.out.classes = files.iter().map(|g| c.target_classes(g)).collect();
     for (shape, reason) in std::mem::take(&mut c.untargeted) {
         c.out.skipped.push(Skipped { shape, reason });
     }
@@ -394,11 +408,22 @@ fn targets(g: &Graph, s: &Term) -> Vec<Target<Term>> {
 }
 /// The shapes to which a graph gives targets.
 pub(crate) fn targeted(g: &Graph) -> impl Iterator<Item = &Term> {
-    g.subjects()
-        .filter(|s| !targets(g, s).is_empty() || g.sh(s, "target").next().is_some())
+    g.subjects().filter(|s| has_targets(g, s))
+}
+fn has_targets(g: &Graph, s: &Term) -> bool {
+    !targets(g, s).is_empty() || g.sh(s, "target").next().is_some()
 }
 
 impl Compiler<'_> {
+    /// Of the shapes in a file that are not switched off.
+    fn target_classes(&self, g: &Graph) -> HashSet<Term> {
+        let on = g.subjects().filter(|s| !self.is_off(s));
+        let classes = on.flat_map(|s| targets(g, s)).filter_map(|t| match t {
+            Target::Class(c) => Some(c),
+            _ => None,
+        });
+        classes.collect()
+    }
     fn skip(&mut self, s: &Term, reason: impl Into<String>) {
         let skipped = Skipped {
             shape: label(s),
@@ -425,7 +450,11 @@ impl Compiler<'_> {
             return;
         }
         match self.shape(s) {
-            Ok(id) => self.out.roots.push((id, targets)),
+            Ok(id) => {
+                let source = self.files.iter().position(|f| has_targets(f, s));
+                self.out.roots.push((id, targets));
+                self.out.sources.push(source.unwrap_or(0));
+            }
             Err(e) => self.skip(s, e),
         }
     }

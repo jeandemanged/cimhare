@@ -108,11 +108,9 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
             for (run, root) in &tasks[n * TOGETHER..end] {
                 let r = &runs[*run];
                 let file = &shapes.files[r.file];
-                let bound = bound.entry(r.file).or_insert_with(|| {
-                    let others = shapes.files.iter();
-                    let others = others.filter(|o| !file.is_implicit() && o.goes_with(file));
-                    Bound::new(&file.compiled, others.flat_map(ShapeFile::classes), triples)
-                });
+                let bound = bound
+                    .entry(r.file)
+                    .or_insert_with(|| Bound::new(&file.compiled, file.is_implicit(), triples));
                 debug_assert!(*root < bound.roots());
                 let (part, types) = (triples.part(&r.instances), triples.part(&r.types));
                 let all = triples.part(&everything);

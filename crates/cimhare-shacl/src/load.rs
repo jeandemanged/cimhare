@@ -3,7 +3,7 @@
 //! Reading shape files, and telling what each is for.
 
 use crate::graph::{Graph, OWL, SH, iri, literal};
-use crate::shape::{Compiled, Declared, Severity, Target, compile, declare, local, targeted};
+use crate::shape::{Compiled, Declared, Severity, compile, declare, local, targeted};
 use cimhare_io::{Input, ReadError, turtle_files};
 use hashbrown::HashSet;
 use oxrdf::Term;
@@ -64,22 +64,6 @@ impl ShapeFile {
     /// Whether it is for all profiles of one publication: `ALL` in the Network Codes.
     pub(crate) fn is_for_siblings(&self) -> bool {
         self.keyword() == Some("ALL")
-    }
-    /// Whether the shapes of two files complement each other: those of one profile in one publication.
-    pub(crate) fn goes_with(&self, other: &ShapeFile) -> bool {
-        std::ptr::eq(self, other)
-            || self.authority().is_some()
-                && self.authority() == other.authority()
-                && self.keywords.is_some()
-                && self.keywords == other.keywords
-    }
-    /// Its target classes.
-    pub(crate) fn classes(&self) -> impl Iterator<Item = &Term> {
-        let all = self.compiled.roots.iter().flat_map(|r| &r.1);
-        all.filter_map(|t| match t {
-            Target::Class(c) => Some(c),
-            _ => None,
-        })
     }
     /// Whether its target classes stand for all their subclasses. Of the files of ENTSO-E for cross-profile references,
     /// `Explicit` lists all classes, and `Implicit` leaves them to the class hierarchy.
@@ -278,12 +262,18 @@ impl Shapes {
             let parts = &parts[n];
             more.retain(|p| !parts.contains(p));
             if parts.len() == 1 && more.is_empty() {
-                return compile(&read[n].graph, &HashSet::new(), &declared);
+                let graph = &read[n].graph;
+                return compile(graph, &[graph], &HashSet::new(), &declared);
             }
             let mut all = Graph::default();
             for p in parts.iter().chain(&more) {
                 all.merge(&read[*p].graph);
             }
+            let others = parts.iter().chain(&more).filter(|p| **p != n);
+            let files: Vec<&Graph> = std::iter::once(&n)
+                .chain(others)
+                .map(|p| &read[*p].graph)
+                .collect();
             // files that import each other all have the same shapes: each runs its own, and the first one also those
             // that they import from others
             let circle = |p: &usize| *p == n || imported.contains(&(*p, n));
@@ -303,7 +293,7 @@ impl Shapes {
             }
             let more = more.iter().flat_map(|p| targeted(&read[*p].graph));
             elsewhere.extend(more.filter(|s| !own.contains(s)).cloned());
-            compile(&all, &elsewhere, &declared)
+            compile(&all, &files, &elsewhere, &declared)
         });
         for (at, (n, compiled)) in alone.into_iter().zip(compiled).enumerate() {
             let r = &read[n];

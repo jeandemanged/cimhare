@@ -696,6 +696,41 @@ fn unrelated_files() {
     );
 }
 
+/// Only shapes in the same file as those for a class make them not hold for a subclass.
+#[test]
+fn subclasses() {
+    let ds = dataset(&[("a", A)]);
+    let head = |n: &str, more: &str| {
+        format!(
+            "<http://example.org/{n}> a owl:Ontology ; owl:versionIRI <http://example.org/{n}/1> ; dcat:keyword 'EQ' {more} . "
+        )
+    };
+    let thing = "s:T a sh:NodeShape ; sh:targetClass c:Thing ; sh:in ('never') . ";
+    let line = "s:L a sh:NodeShape ; sh:targetClass c:Line ; sh:nodeKind sh:IRI . ";
+    let count = |files: &[(&str, &str)]| {
+        let shapes = shapes(files);
+        assert_eq!(shapes.problems(), []);
+        together(&ds, &shapes).len()
+    };
+    let (one, two) = (head("one", ""), head("two", ""));
+    // three lines and a pin
+    let (things, lines) = (format!("{one}{thing}"), format!("{two}{line}"));
+    assert_eq!(count(&[("one.ttl", &things)]), 4);
+    assert_eq!(count(&[("one.ttl", &format!("{things}{line}"))]), 1);
+    let off = format!("{things}{line} s:L sh:deactivated true .");
+    assert_eq!(count(&[("one.ttl", &off)]), 4);
+    // of the same publication and profile, or imported
+    assert_eq!(count(&[("one.ttl", &things), ("two.ttl", &lines)]), 4);
+    let imports = head("one", "; owl:imports <http://example.org/two>");
+    let imports = format!("{imports}{thing}");
+    assert_eq!(count(&[("one.ttl", &imports), ("two.ttl", &lines)]), 4);
+    // the imported file keeps its own
+    let both = format!("{two}{thing}{line}");
+    let imports = head("one", "; owl:imports <http://example.org/two>");
+    let other = format!("{imports} s:O a sh:NodeShape ; sh:targetClass c:Pin ; sh:in ('never') .");
+    assert_eq!(count(&[("one.ttl", &other), ("two.ttl", &both)]), 2);
+}
+
 /// The text of a value must be valid also if the data gives its type.
 #[test]
 fn given_types() {

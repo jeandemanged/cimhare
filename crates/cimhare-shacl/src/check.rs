@@ -68,18 +68,21 @@ fn queried(c: &Compiled, id: ShapeId, known: &mut Vec<Option<Queried>>) -> Queri
     out
 }
 impl<'d> Bound<'d> {
-    /// `known` are the classes that have shapes of their own, so that they are not checked as their superclass.
-    pub fn new<'c>(
-        c: &Compiled,
-        known: impl IntoIterator<Item = &'c Term>,
-        t: &Triples<'d>,
-    ) -> Bound<'d> {
-        let listed: HashSet<Node<'d>> = known.into_iter().map(|k| t.node(k.clone())).collect();
-        // a class and those below it, as far as no other class with shapes is between
-        let selects = |c: &Node<'d>| -> Vec<Node<'d>> {
+    /// A shape for a class is also for its subclasses. But a file that has shapes for a subclass repeats there what holds
+    /// for it, so those for the superclass are not, unless `implicit`.
+    pub fn new(c: &Compiled, implicit: bool, t: &Triples<'d>) -> Bound<'d> {
+        let of_file = |all: &HashSet<Term>| all.iter().map(|k| t.node(k.clone())).collect();
+        let listed: Vec<HashSet<Node<'d>>> = match implicit {
+            true => vec![HashSet::new(); c.classes.len()],
+            false => c.classes.iter().map(of_file).collect(),
+        };
+        // a class and those below it, as far as the file has no shapes for another class between
+        let selects = |file: usize, c: &Node<'d>| -> Vec<Node<'d>> {
             let mut all = t.subclasses(c);
             all.retain(|k| {
-                let above = listed.iter().filter(|m| *m != c && t.is_subclass(k, m));
+                let above = listed[file]
+                    .iter()
+                    .filter(|m| *m != c && t.is_subclass(k, m));
                 k == c || !above.into_iter().any(|m| t.is_subclass(m, c))
             });
             all
@@ -111,11 +114,11 @@ impl<'d> Bound<'d> {
             rules: s.rules.iter().map(|r| r.map(&mut node)).collect(),
         });
         let shapes = shapes.collect();
-        let targets = c.roots.iter().map(|(id, all)| {
+        let targets = c.roots.iter().zip(&c.sources).map(|((id, all), file)| {
             let all = all.iter().flat_map(|t| match t {
                 Target::Node(n) => vec![Target::Node(node(n))],
                 Target::Class(n) => {
-                    let all = selects(&node(n)).into_iter();
+                    let all = selects(*file, &node(n)).into_iter();
                     all.map(Target::Class).collect()
                 }
                 Target::SubjectsOf(n) => vec![Target::SubjectsOf(node(n))],
