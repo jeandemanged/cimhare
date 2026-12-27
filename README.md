@@ -40,51 +40,115 @@ other profile published as RDFS. One engine written in Rust, with Python, Java a
 
 ## Why cimhare
 
-- **Any profile, no hard-coded CIM.** Many CIM libraries ship classes written or generated for one CIM
-  version and must be rebuilt for the next. cimhare reads the profiles themselves (RDFS, and PROF when
-  published) at run time: CGMES 2.4.15, CGMES 3.0, NC and your own extensions are handled by the same code,
-  side by side in one process, and every value and link is checked against them.
-- **Built for grid-size models.** Data sits in a compact columnar store, not in a general RDF graph or one
-  object per triple: whole models load in parallel, use little memory, and give columns of a class to
-  NumPy or Arrow without walking objects.
-- **Faithful.** Unknown content, invalid values and the prefixes and identifier style of files are kept: a
-  file read and written again has the same content. Every published ENTSO-E conformity model is checked, triple
-  by triple, against a plain RDF parser after reading and after writing in each format.
-- **Model exchange built in.** Files keep their identity: writing renews the headers of changed files only
-  (`Supersedes`, `DependentOn`, version), reports references that no file resolves, and points out the files
-  left stale. NC and DCAT headers are understood as well as `md:FullModel`.
-- **Editing you can trust.** Edits are transactions, checked against the profiles; deletions show their
-  cascade before they happen; a journal gives history with messages, net changes, undo and redo, and change
-  listeners.
-- **One engine, several languages.** Python, Java and C share the same Rust core and the same API, so
-  results do not depend on the language. Typed classes are generated for any profile set, with absent values
-  that cost no allocation in Java.
+### Your code outlives the profile version
 
-## Features
+CIM keeps changing, and most of us work with several versions at once.
 
-- **Profiles as data.** cimhare knows no CIM class by heart: it imports the RDFS files of the profiles (and
-  their PROF descriptions, when there are some) and builds its model from them. CGMES, NC or your own
-  profiles all work the same way.
-- **Fast, compact reading.** Files, zips (also nested) and directories are read in parallel into a columnar
-  store: the CGMES 3.0 RealGrid test model, 120 MB of CIM/XML, loads in about 0.4 s and under 70 MB.
-  Mistakes in files are repaired and reported as warnings, or refused in strict mode.
-- **Navigation both ways.** Follow associations from either end, by object or for a whole set at once.
-- **Columns.** Any attribute or path of a class as NumPy arrays, or as an Arrow table for pandas, Polars,
-  DuckDB and the like.
-- **Editing.** Set values and links, create and delete objects (with a dry run showing the cascade), add new
-  files such as an SSH without its EQ. Every edit is checked against the profiles.
-- **Journal.** Checkpoints, history with commit messages, net changes since a checkpoint, undo and redo,
-  and listeners notified of every commit.
-- **Writing.** One file per instance, by profile or by file, with new headers for the files that changed
-  (`Supersedes`, `DependentOn`, version) and a check that every reference can be resolved. Files
-  look like their sources, or have a canonical form.
-- **Formats.** CIM/XML, Turtle, N-Triples and TriG; `md:FullModel` and DCAT headers; a binary format of
-  cimhare, about ten times faster than CIM/XML, for caching.
-- **Difference models.** Read them with the models they change, or write them: for your edits since a checkpoint, or
-  from one dataset to another.
-- **Typed classes.** Generated per profile set: `line.r`, `line.has_r()`, `line.set_r(0.1)`, `ds.ac_line_segments()` in Python,
-  `line.r()`, `line.hasR()`, `ds.acLineSegments()` in Java. One ready-made package for CGMES 2.4.15,
-  CGMES 3.0 and NC 2.5.
+- **Any profile.** CGMES 2.4.15, CGMES 3.0, the Network Codes and your own extensions work the same way, side by side.
+  cimhare reads the published profile files (RDFS, and PROF when there are some), so a new version is one more folder to
+  load.
+- **Typed classes when you want them.** `line.r`, `ds.ac_line_segments()`: your editor completes the names of CIM and
+  shows their documentation. They come ready-made for the ENTSO-E profiles, and `cimhare codegen` makes them for yours.
+
+### Whole grids, without the wait
+
+Real models have millions of values. You should be able to open one just to have a look.
+
+- **Fast and small.** The CGMES 3.0 RealGrid test model, 120 MB of CIM/XML, opens in about 0.4 s and takes under 70 MB
+  of memory. Files, folders and zips, also zips in zips, are read in parallel.
+- **Even faster the next time.** Save a dataset in the binary format of cimhare: it opens about ten times faster than
+  CIM/XML.
+
+### From grid model to analysis in one line
+
+The answer is often in a table, while CIM is a web of objects.
+
+- **Columns.** Get any attribute of a whole class at once, also through links (`"BaseVoltage/nominalVoltage"`), as NumPy
+  arrays in Python and primitive arrays in Java.
+- **Arrow.** Export a table for each class, and carry on in pandas, Polars, DuckDB, R or any other tool that reads
+  [Apache Arrow](https://arrow.apache.org).
+- **Links in both directions.** Go from a line to its terminals as easily as from a terminal to its line, although the
+  files only store one of the two.
+
+### Change a model without fear
+
+A wrong value is best found when you type it, not when the receiver rejects the file.
+
+- **Checked as you go.** Values and links are checked against the profiles. A group of edits is saved as a whole or
+  not at all.
+- **No surprise.** See everything that a deletion would take with it, before you do it.
+- **Undo, redo and history.** Go back to any checkpoint, list what changed since, and get notified of each change.
+
+### Send files that others can rely on
+
+A grid model is a set of files that refer to each other, and that replace each other every hour or every month.
+
+- **Nothing gets lost.** What was in a file is still there when you write it back, even what no profile describes. This
+  is tested on every conformity model that ENTSO-E publishes.
+- **Headers that are right.** A changed file gets a new identifier and version, and says what it supersedes and depends
+  on. cimhare warns about references that lead nowhere, and about files that are now out of date.
+- **Only the changes, if you like.** Read, apply and write CIM difference models: for your own edits, or between two
+  versions of a grid.
+- **Easy to compare.** In canonical form, the same content always gives the same bytes, so `diff` and Git work.
+
+### The formats you meet
+
+| Format | Read | Write | Good for |
+| --- | :---: | :---: | --- |
+| CIM/XML | ✓ | ✓ | exchange with others |
+| CIM/XML difference models | ✓ | ✓ | sending only what changed |
+| TriG | ✓ | ✓ | exchange, for the Network Codes |
+| Turtle | ✓ | ✓ | RDF tools |
+| N-Triples | ✓ | | RDF tools |
+| Binary (`.chb`) | ✓ | ✓ | a cache, to open the same data again fast |
+| Apache Arrow | | ✓ | analysis |
+
+File headers can be `md:FullModel`, as in CGMES, or DCAT, as in the Network Codes.
+
+## Quick start
+
+### Python
+
+```sh
+pip install cimhare-entsoe
+```
+
+```python
+from cimhare_entsoe import cgmes3                   # or cgmes24, nc25
+
+ds = cgmes3.read("MicroGrid.zip")                   # the profiles come with the package
+
+for line in ds.ac_line_segments():                  # objects, with the names of CIM
+    print(line.name, line.r, [t.connectivity_node for t in line.terminals])
+
+lines = ds.ac_line_segments()
+table = lines.columns("name", "r", "BaseVoltage/nominalVoltage")    # NumPy arrays
+ds.to_arrow("tables/")                              # or an Arrow file for each class
+
+before = ds.checkpoint()
+with ds.edit("New impedance"):                      # all or nothing
+    lines[0].set_r(2.5)
+
+ds.write("out/", profiles=["EQ"])                   # the edited EQ, with a new header
+ds.write_differences("changes/", since=before)      # or only what changed
+```
+
+### Java
+
+Add `io.github.jeandemanged:cimhare-entsoe` to your project (see [Install](#install)), and run with
+`--enable-native-access=ALL-UNNAMED`.
+
+```java
+import io.github.jeandemanged.cimhare.cgmes3.*;
+import java.nio.file.Path;
+
+try (var ds = Cgmes3Dataset.read(Path.of("MicroGrid.zip"))) {
+    for (ACLineSegment line : ds.acLineSegments())
+        if (line.hasR()) System.out.println(line.name() + " " + line.r());
+}
+```
+
+The [tutorial](https://cimhare.readthedocs.io/en/latest/tutorial/) goes on from here, step by step, in both languages.
 
 ## Install
 
@@ -134,7 +198,7 @@ With uv:
 uv pip install --index https://test.pypi.org/simple/ --index-strategy unsafe-best-match "cimhare-entsoe>=0.0.0.dev0"
 ```
 
-Give a version instead to pin one build: `"cimhare-entsoe==0.1.0.dev4"`.
+Give a version instead to pin one build: `"cimhare-entsoe==0.2.0.dev7"`.
 
 **Java**, on the Maven Central snapshots, as `X.Y.Z-SNAPSHOT`. Add the repository to the project's
 `pom.xml`, or to a profile of `~/.m2/settings.xml` for every project:
@@ -158,34 +222,6 @@ Give a version instead to pin one build: `"cimhare-entsoe==0.1.0.dev4"`.
 
 Gradle: `maven { url = uri("https://central.sonatype.com/repository/maven-snapshots/") }` in `repositories`.
 Snapshots are kept about 90 days.
-
-## Python
-
-```python
-from cimhare_entsoe import cgmes3
-
-ds = cgmes3.read("MicroGrid.zip")          # the CGMES 3.0 profiles come with the package
-for line in ds.ac_line_segments():
-    print(line.name, line.r, [t.connectivity_node for t in line.terminals])
-
-with ds.edit("New impedance"):
-    ds.ac_line_segment("17086487-56ba-4979-b8de-064025a6b4da").set_r(2.5)
-
-report = ds.write("out/", profiles=["EQ"])  # the edited EQ, with a new header
-```
-
-## Java
-
-```java
-import io.github.jeandemanged.cimhare.cgmes3.*;
-
-try (var ds = Cgmes3Dataset.read(Path.of("MicroGrid.zip"))) {
-    for (ACLineSegment line : ds.acLineSegments())
-        if (line.hasR()) System.out.println(line.name() + " " + line.r());
-}
-```
-
-Run with `--enable-native-access=ALL-UNNAMED`.
 
 ## Documentation
 

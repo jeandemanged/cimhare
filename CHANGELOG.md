@@ -6,6 +6,11 @@ the C ABI and the binary format.
 
 ## Unreleased
 
+## 0.2.0 – 2026-12-27
+
+One typed package for all ENTSO-E profiles, difference models, typed creation of objects, and a Java API on a par with
+Python. It breaks code written for 0.1.0, above all in Java.
+
 - One typed package, `cimhare-entsoe`, replaces `cimhare-cgmes24`, `cimhare-cgmes3` and `cimhare-nc25`. In Python,
   `import cimhare_cgmes3 as cgmes3` becomes `from cimhare_entsoe import cgmes3`. In Java only the dependency changes:
   `io.github.jeandemanged:cimhare-entsoe`, with the same packages.
