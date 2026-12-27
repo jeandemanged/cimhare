@@ -214,6 +214,8 @@ impl Shapes {
                             imported.insert((n, m));
                             open.push(m);
                         }
+                        // prefixes of a query that are in the same file
+                        Err(_) if declares(&read[at].graph, &import) => {}
                         Err(e) if at == n => {
                             early.push((n, format!("imports {import}, {e}")));
                         }
@@ -406,6 +408,13 @@ fn imports(g: &Graph) -> Vec<String> {
     // some import the vocabulary of SHACL itself, which has no shapes for data
     let all = all.filter(|n| n.trim_end_matches('#') != SH.trim_end_matches('#'));
     all.map(str::to_owned).collect()
+}
+/// Whether a file has the prefixes of an ontology.
+fn declares(g: &Graph, ontology: &str) -> bool {
+    let named = |s: &&Term| iri(s).is_some_and(|n| n.as_str() == ontology);
+    g.subjects()
+        .filter(named)
+        .any(|s| g.sh(s, "declare").next().is_some())
 }
 fn keyword(g: &Graph) -> Option<String> {
     let all = g.subjects().filter(|s| g.has_type(s, OWL, "Ontology"));

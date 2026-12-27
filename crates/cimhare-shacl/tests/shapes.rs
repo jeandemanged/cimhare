@@ -354,14 +354,14 @@ fn not_run() {
     };
     // the rest of the shape is checked
     let (not, found) = reasons(
-        "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Thing.name ; sh:minCount 1 ; sh:pattern 'a' .",
+        "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Thing.name ; sh:minCount 1 ; sh:js 'a' .",
     );
     let shape = "http://example.org/shapes#P".to_owned();
-    assert_eq!(not, [(shape, "sh:pattern is not supported yet".to_owned())]);
+    assert_eq!(not, [(shape, "sh:js is not supported".to_owned())]);
     assert_eq!(found, ["_2 Thing.name - MinCount"]);
     // whether a value conforms to one of two shapes cannot be said if one is not complete
     let (not, found) = reasons(
-        "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Thing.name ; sh:or ([sh:in ('one')] [sh:pattern 'a']) .",
+        "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Thing.name ; sh:or ([sh:in ('one')] [sh:js 'a']) .",
     );
     assert!(not.iter().any(|n| n.1.starts_with("sh:or: ")), "{not:?}");
     assert_eq!(found, NONE);
@@ -389,7 +389,7 @@ fn not_run() {
     }
     // the shape with the part that is missing is known before, and further inside
     let (not, found) = reasons(
-        "s:C a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Thing.name ; sh:pattern 'z' . s:B a sh:NodeShape ; sh:property s:C .
+        "s:C a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Thing.name ; sh:js 'z' . s:B a sh:NodeShape ; sh:property s:C .
          s:R a sh:NodeShape ; sh:targetClass c:Line ; sh:not s:B .",
     );
     assert!(not.iter().any(|n| n.1.starts_with("sh:not: ")), "{not:?}");
@@ -1514,8 +1514,8 @@ fn severities() {
         s:W a sh:NodeShape ; sh:targetNode <urn:uuid:w> ; sh:severity sh:Warning ; sh:nodeKind sh:Literal .
         s:O a sh:NodeShape ; sh:targetNode <urn:uuid:o> ; sh:severity s:Fatal ; sh:nodeKind sh:Literal .
         s:N a sh:NodeShape ; sh:targetNode <urn:uuid:n> ; sh:not [ sh:severity sh:Info ; sh:nodeKind sh:IRI ] .
-        s:X a sh:PropertyShape ; sh:targetClass c:Line ; sh:severity sh:Info ; sh:path c:Line.r ; sh:pattern 'x' .
-        s:Y a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:pattern 'x' .",
+        s:X a sh:PropertyShape ; sh:targetClass c:Line ; sh:severity sh:Info ; sh:path c:Line.r ; sh:js 'x' .
+        s:Y a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:js 'x' .",
     )]);
     let names = |severity| {
         let (found, not_run, conforms) = chosen(&ds, &s, severity, None, 0);
@@ -1554,7 +1554,7 @@ fn severities_of_problems() {
         assert_eq!((found, conforms), (vec![], not_run.is_empty()), "{body}");
         not_run.len()
     };
-    let x = "sh:pattern 'x'";
+    let x = "sh:js 'x'";
     let info = "a sh:NodeShape ; sh:targetClass c:Line ; sh:severity sh:Info";
     let r = "sh:path c:Line.r";
     let target = "sh:target [ a sh:JSTarget ]";
@@ -1652,4 +1652,222 @@ fn limits() {
             assert_eq!(chosen(&ds, &s, None, Some(limit), threads), one);
         }
     }
+}
+
+#[test]
+fn texts() {
+    // also of numbers, as in a query
+    let r = on_line("c:Thing.name", "sh:pattern '^t'");
+    assert_eq!(r, ["_1 Thing.name one Pattern"]);
+    assert_eq!(
+        on_line("c:Thing.name", "sh:pattern '^T' ; sh:flags 'i'").len(),
+        1
+    );
+    assert_eq!(on_line("c:Line.r", "sh:pattern '^[0-9.]+$'").len(), 2);
+    // of a reference, its IRI
+    assert_eq!(on_line("x:Thing.color", "sh:pattern '#Color[.]red$'"), NONE);
+    let r = on_line("c:Line.address", "sh:pattern '.*'");
+    assert_eq!(r.len(), 1, "a compound has no text: {r:?}");
+    // what the regular expressions of Rust do not have, or have with another meaning
+    for (body, why) in [
+        (r"sh:pattern '(a)\\1'", "back-references"),
+        ("sh:pattern 'a' ; sh:flags 'g'", "the flag g"),
+        ("sh:pattern '('", "sh:pattern \"(\": "),
+        (
+            "sh:pattern 'a' ; sh:flags 'i', 's'",
+            "more than one sh:flags",
+        ),
+        ("sh:pattern 'a', 'b'", "more than one sh:pattern"),
+        ("sh:languageIn 'en'", "sh:languageIn is not a list"),
+    ] {
+        let text = format!(
+            "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Thing.name ; {body} ."
+        );
+        let s = shapes(&[("p.ttl", &text)]);
+        let [p] = s.problems() else { panic!("{body}") };
+        assert!(p.reason.contains(why), "{}", p.reason);
+    }
+    // CIM/XML has no languages
+    assert_eq!(on_line("c:Thing.name", "sh:uniqueLang true"), NONE);
+    assert_eq!(on_line("c:Thing.name", "sh:languageIn ('en')").len(), 2);
+}
+
+#[test]
+fn pairs() {
+    let ds = dataset(&[("a", A), ("b", B)]);
+    let of = |rule: &str| {
+        let text = format!(
+            "s:P a sh:PropertyShape ; sh:targetNode <urn:x> , c:x ; sh:targetClass c:Line ; sh:path c:Thing.name ; {rule} ."
+        );
+        check(&ds, &text)
+    };
+    // both ways: what the other property has, and what it lacks
+    let r = of("sh:equals x:extra");
+    assert_eq!(
+        r,
+        [
+            "_1 Thing.name one Equals",
+            "_1 Thing.name other Equals",
+            "_3 Thing.name 1 Equals",
+            "_3 Thing.name three Equals"
+        ]
+    );
+    assert_eq!(of("sh:disjoint x:extra"), NONE);
+    assert_eq!(of("sh:disjoint c:Thing.name").len(), 3);
+    assert_eq!(of("sh:equals c:Thing.name"), NONE);
+}
+
+#[test]
+fn repeated_paths() {
+    let ds = dataset(&[("a", A), ("b", B)]);
+    let of = |path: &str| {
+        let text = format!(
+            "s:P a sh:PropertyShape ; sh:targetNode TARGET ; sh:targetClass c:Pin ; sh:path {path} ; sh:maxCount 0 ."
+        );
+        let ds = &ds;
+        let s = shapes(&[("p.ttl", &text.replace("sh:targetNode TARGET ;", ""))]);
+        assert_eq!(s.problems(), []);
+        let r = together(ds, &s);
+        let line = |x: ValidationResult<'_>| format!("{} {}", x.object(ds), x.expected());
+        let mut all: Vec<_> = r.results().map(line).collect();
+        all.sort();
+        let property = r.results().next().and_then(ValidationResult::property);
+        (property.unwrap_or_default(), all)
+    };
+    let has = |id: &str, n: usize| format!("{id} at most 0 allowed, has {n}");
+    // _s -> _p -> _1 <- _q
+    let (p, r) = of("[ sh:zeroOrMorePath c:Pin.Line ]");
+    assert_eq!(p, "Pin.Line*");
+    assert_eq!(r, [has("_p", 2), has("_q", 2), has("_s", 3)]);
+    let (p, r) = of("[ sh:oneOrMorePath c:Pin.Line ]");
+    assert_eq!(
+        (p.as_str(), r),
+        ("Pin.Line+", vec![has("_p", 1), has("_q", 1), has("_s", 2)])
+    );
+    let (p, r) = of("[ sh:zeroOrOnePath c:Pin.Line ]");
+    assert_eq!(
+        (p.as_str(), r),
+        ("Pin.Line?", vec![has("_p", 2), has("_q", 2), has("_s", 2)])
+    );
+    // backwards, and in circles
+    let (p, r) = of("[ sh:inversePath [ sh:zeroOrMorePath c:Pin.Line ] ]");
+    assert_eq!(
+        (p.as_str(), r),
+        (
+            "^(Pin.Line*)",
+            vec![has("_p", 2), has("_q", 1), has("_s", 1)]
+        )
+    );
+    let (p, r) = of(
+        "[ sh:zeroOrMorePath [ sh:alternativePath (c:Pin.Line [ sh:inversePath c:Pin.Line ]) ] ]",
+    );
+    assert_eq!(
+        (p.as_str(), r),
+        (
+            "(Pin.Line|^Pin.Line)*",
+            vec![has("_p", 4), has("_q", 4), has("_s", 4)]
+        )
+    );
+}
+
+#[test]
+fn disjoint_qualified_shapes() {
+    let ds = dataset(&[("a", A), ("b", B)]);
+    // _1 has the pins _p, with a name, and _q
+    let of = |apart: bool| {
+        let body = format!(
+            "s:S a sh:NodeShape ; sh:targetClass c:Line ; sh:property s:Any , s:Named .
+            s:Any sh:path [ sh:inversePath c:Pin.Line ] ; sh:qualifiedMaxCount 1 ; sh:qualifiedValueShape s:Pin ; sh:qualifiedValueShapesDisjoint {apart} .
+            s:Named sh:path [ sh:inversePath c:Pin.Line ] ; sh:qualifiedMaxCount 1 ; sh:qualifiedValueShape s:WithName ; sh:qualifiedValueShapesDisjoint {apart} .
+            s:Pin sh:class c:Pin . s:WithName sh:property [ sh:path c:Thing.name ; sh:minCount 1 ] ."
+        );
+        check(&ds, &body)
+    };
+    assert_eq!(of(false), ["_1 ^Pin.Line - QualifiedMaxCount"]);
+    assert_eq!(of(true), NONE);
+}
+
+/// A shape with a constraint of someone's own would seem to be fine if that was left out without a word.
+#[test]
+fn own_components() {
+    let ds = dataset(&[("a", A)]);
+    let s = shapes(&[(
+        "c.ttl",
+        "s:Mine a sh:ConstraintComponent ; sh:parameter [ sh:path s:most ] ; sh:validator [ a sh:SPARQLAskValidator ; sh:ask 'ASK {}' ] .
+        s:S a sh:NodeShape ; sh:targetClass c:Line ; s:most 3 .",
+    )]);
+    let r = together(&ds, &s);
+    let not_run: Vec<_> = r.not_run().map(|n| n.1.reason()).collect();
+    assert_eq!(
+        not_run,
+        ["Mine, a constraint component that the shapes define, is not supported"]
+    );
+    assert!(!r.conforms());
+}
+
+#[test]
+fn turtle() {
+    let ds = dataset(&[("a", A), ("b", B)]);
+    let s = shapes(&[(
+        "t.ttl",
+        "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:minInclusive 0.0 ; sh:severity sh:Warning ; sh:message 'say \"no\"' .
+        s:Q a sh:PropertyShape ; sh:targetClass c:Pin ; sh:path (c:Pin.Line [ sh:inversePath c:Pin.Line ]) ; sh:maxCount 1 ; sh:js 'x' .",
+    )]);
+    let r = together(&ds, &s);
+    let mut text = vec![];
+    r.to_turtle(&ds, &mut text).unwrap();
+    let text = String::from_utf8(text).unwrap();
+    assert!(
+        text.starts_with(
+            "# not checked: t.ttl: http://example.org/shapes#Q: sh:js is not supported\n"
+        ),
+        "{text}"
+    );
+    let triples: Vec<_> = oxttl::TurtleParser::new()
+        .with_base_iri("http://b/")
+        .unwrap()
+        .for_slice(text.as_bytes())
+        .map(|t| t.unwrap().to_string())
+        .collect();
+    let sh = "http://www.w3.org/ns/shacl#";
+    let xsd = "http://www.w3.org/2001/XMLSchema#";
+    for t in [
+        format!("_:report <{sh}conforms> \"false\"^^<{xsd}boolean>"),
+        format!("_:result0 <{sh}focusNode> <http://b/#_2>"),
+        format!("_:result0 <{sh}resultPath> <http://example.org/cim#Line.r>"),
+        // not a valid number, so with the type that it should have
+        format!("_:result0 <{sh}value> \"abc\"^^<{xsd}float>"),
+        format!("_:result1 <{sh}value> \"-2\"^^<{xsd}float>"),
+        format!("_:result0 <{sh}resultMessage> \"say \\\"no\\\"\""),
+        format!("_:result0 <{sh}resultSeverity> <{sh}Warning>"),
+        format!("_:result0 <{sh}sourceConstraintComponent> <{sh}MinInclusiveConstraintComponent>"),
+        format!("_:result2 <{sh}sourceShape> <http://example.org/shapes#Q>"),
+    ] {
+        assert!(triples.contains(&t), "{t}: {triples:#?}");
+    }
+    assert_eq!(
+        triples.iter().filter(|t| t.contains("inversePath")).count(),
+        1
+    );
+
+    // for one that no shape is for, its name
+    let none = shapes(&[(
+        "61970-456_SteadyStateHypothesis-AP-Con-Simple-SHACL.ttl",
+        "s:P a sh:NodeShape ; sh:targetClass c:Line ; sh:nodeKind sh:IRI .",
+    )]);
+    let left = validate(&ds, &none, &ValidateOptions::default());
+    let mut comments = vec![];
+    left.to_turtle(&ds, &mut comments).unwrap();
+    let comments = String::from_utf8(comments).unwrap();
+    assert!(
+        comments.contains("# not checked: a: ") && comments.contains("# not checked: b: "),
+        "{comments}"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("report.ttl");
+    r.write_turtle(&ds, &file).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    let again = r.write_turtle(&ds, &file).unwrap_err();
+    assert!(again.to_string().ends_with("exists"));
 }

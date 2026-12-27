@@ -21,6 +21,7 @@ hashbrown = "0.17"
 oxrdf = "0.3"
 oxsdatatypes = "0.2"
 oxttl = "0.2"
+regex = "1"
 thiserror = "2"
 
 [dev-dependencies]

@@ -14,6 +14,7 @@ use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::PyTuple;
 use std::num::NonZeroUsize;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Reads SHACL shapes from Turtle files, or from directories and zips with them.
@@ -207,6 +208,12 @@ impl Report {
         let table = |ds: &_, _: &_| cimhare::arrow::report_table(ds, &self.found.report);
         let batch = self.found.data.with_released(py, table)?;
         crate::arrow::table(py, batch.map_err(errors::export)?)
+    }
+    /// Writes it as an `sh:ValidationReport` in Turtle, into a new file.
+    fn write_turtle(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
+        let write = |ds: &_, _: &_| self.found.report.write_turtle(ds, &path);
+        let done = self.found.data.with_released(py, write)?;
+        done.map_err(|e| errors::model(e.into()))
     }
     fn __repr__(&self) -> String {
         let r = &self.found.report;

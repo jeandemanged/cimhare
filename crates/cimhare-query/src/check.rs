@@ -634,13 +634,10 @@ impl<'v, 'd> Check<'v, 'd> {
             Some(Expression::Literal(l)) => l.value(),
             Some(_) => return Ok(self.computed("a regular expression with flags")),
         };
-        if let Some(f) = flags.chars().find(|f| !"smixq".contains(*f)) {
-            return unsupported(format!("the flag {f} of a regular expression"));
-        }
         let Some(Expression::Literal(l)) = pattern else {
             return Ok(self.computed("a regular expression"));
         };
-        match compile(l.value(), flags) {
+        match regex(l.value(), flags) {
             Ok(r) => Ok(Some(r)),
             Err(why) => unsupported(format!("the regular expression {l}: {why}")),
         }
@@ -712,8 +709,14 @@ fn takes_text(f: &Function) -> bool {
 /// The evaluator refuses larger ones without a word.
 const REGEX_SIZE: usize = 1_000_000;
 
-/// Compiles as the evaluator does. `Err` says why it cannot, or would mean something else than in SPARQL.
-fn compile(p: &str, flags: &str) -> Result<Regex, String> {
+/// Compiles a regular expression as `REGEX` in a query does, with its flags: some of `smixq`.
+///
+/// # Errors
+/// Why it cannot, or would mean something else than in SPARQL.
+pub fn regex(p: &str, flags: &str) -> Result<Regex, String> {
+    if let Some(f) = flags.chars().find(|f| !"smixq".contains(*f)) {
+        return Err(format!("the flag {f}"));
+    }
     let quoted = flags.contains('q');
     if !quoted && let Some(why) = other_meaning(p, flags.contains('x')) {
         return Err(why);
@@ -836,7 +839,7 @@ pub(crate) fn prefixes(set: &ProfileSet) -> (BTreeMap<&str, &str>, Vec<Ambiguous
 
 #[cfg(test)]
 mod tests {
-    use super::{compile, replacement};
+    use super::{regex as compile, replacement};
 
     #[test]
     fn regular_expressions() {

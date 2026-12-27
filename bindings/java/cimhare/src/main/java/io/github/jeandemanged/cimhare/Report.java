@@ -4,6 +4,7 @@ package io.github.jeandemanged.cimhare;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -12,12 +13,17 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** What {@link Dataset#validate} found. It is complete: later edits do not change it, and it needs no close. */
 public final class Report {
+    private final Dataset ds;
+    private final Handle handle;
     private final boolean conforms;
     private final List<ValidationResult> results;
     private final List<ShapeRun> runs;
     private final List<NotRun> notRun;
 
-    Report(Dataset ds, MemorySegment pointer) {
+    Report(Dataset ds, Handle handle) {
+        this.ds = ds;
+        this.handle = handle;
+        var pointer = handle.get();
         var results = new ArrayList<ValidationResult>();
         var runs = new ArrayList<ShapeRun>();
         var notRun = new ArrayList<NotRun>();
@@ -88,6 +94,16 @@ public final class Report {
     /** What could not be checked: unsupported parts of shapes, and files that no shapes are for. */
     public List<NotRun> notRun() {
         return notRun;
+    }
+    /**
+     * Writes it as an {@code sh:ValidationReport} in Turtle, the format of the standard, for other tools. The file must
+     * not exist, and the dataset must still be open. {@code sh:conforms} is {@link #conforms}, so also false if something
+     * could not be checked: comments at the start of the file say what.
+     */
+    public void writeTurtle(Path path) {
+        try (var arena = Arena.ofConfined()) {
+            Native.invoke(Native.report_write_turtle, ds.pointer(), handle.get(), Native.str(arena, path.toString()));
+        }
     }
     /** Number of results, and of what could not be checked. */
     @Override

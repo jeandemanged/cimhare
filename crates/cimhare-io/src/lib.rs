@@ -41,6 +41,6 @@ pub use read::{
     Input, Loaded, Mode, ReadError, ReadOptions, Warning, WarningKind, read, read_more,
 };
 pub use write::{
-    Check, Headers, Missing, Style, WriteError, WriteOptions, WriteReport, Written, plan,
+    Check, Headers, Missing, Style, WriteError, WriteOptions, WriteReport, Written, create, plan,
     write_dir, write_file, write_instance, write_zip,
 };

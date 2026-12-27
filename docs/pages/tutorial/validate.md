@@ -138,6 +138,24 @@ can be in the message:
 The prefixes of the query are those that `sh:prefixes` names, not those of the file. A query on a large model can take
 long. With a timeout, one that takes longer is listed as not run.
 
+## The report for other tools
+
+The standard has a format for reports, `sh:ValidationReport`, which other SHACL tools read:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_validate.py:turtle"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "ValidateTest.java:turtle"
+    ```
+
+There, `sh:conforms` is `false` also if a rule did not run. Comments at the start of the file list these.
+
 ## Which version of the shapes
 
 | Module | Shapes of ENTSO-E |
@@ -152,8 +170,17 @@ To use another version, load its files as [your own rules](#your-own-rules).
 
 | | |
 | --- | --- |
-| Supported | Cardinality, datatype, node kind, class, lists of values, ranges, lengths, comparison of two properties, `sh:and`, `sh:or`, `sh:xone`, `sh:not`, `sh:node`, closed and qualified shapes; paths with `^`, `/` and `\|`; all targets of SHACL Core; rules and targets in SPARQL (`sh:sparql`, `sh:SPARQLTarget`) |
-| Listed as not run | `sh:pattern`, `sh:equals`, `sh:disjoint`, `sh:languageIn`, `sh:uniqueLang`, paths with `*`, `+` and `?` |
+| Supported | All of [SHACL Core](https://www.w3.org/TR/shacl/); rules and targets in SPARQL (`sh:sparql`, `sh:SPARQLTarget`) |
+| Listed as not run | Constraint components that a file defines itself (`sh:ConstraintComponent`), `$currentShape` and `$shapesGraph` in queries, `sh:js`, `sh:rule`, `sh:expression` |
+
+The tests of cimhare include the [test suite of the W3C](https://w3c.github.io/data-shapes/data-shapes-test-suite/). It passes,
+but for what is listed as not run and three cases in which cimhare allows more:
+
+- **Integers:** a value of the CIM type `Integer` is valid for `xsd:byte`, `xsd:positiveInteger` and the like if it is in their
+  range. The standard asks for the exact type, which CIM does not have.
+- **In queries**, `VALUES` is allowed for other variables than `$this`, and so is a subquery that does not use `$this`.
+
+Some things to know:
 
 - **Subclasses:** a shape for a class also checks its subclasses, unless the same file has other shapes for them. ENTSO-E
   repeats for each class what holds for it: the shapes for a regulating control do not fit a tap changer control. In your

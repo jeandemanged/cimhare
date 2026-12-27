@@ -310,7 +310,7 @@ fn validate() {
         let text = format!(
             "@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix c: <http://example.org/cim#> . @prefix s: <http://s#> .
             s:Name a sh:PropertyShape ; sh:targetClass c:Pin , c:Line ; sh:path c:Thing.name ; sh:minCount 1 ;
-                sh:severity sh:{severity} ; sh:message 'no name' ; sh:pattern 'x' ."
+                sh:severity sh:{severity} ; sh:message 'no name' ; sh:js 'x' ."
         );
         std::fs::write(&shapes, text).unwrap();
     };
@@ -327,7 +327,7 @@ fn validate() {
         "  in s.ttl",
         "at least 1 needed, has 0",
         "and 1 more",
-        "sh:pattern is not supported yet",
+        "sh:js is not supported",
         "3 results; 1 of 1 shape files are for these files",
     ];
     for e in expected {
@@ -341,6 +341,12 @@ fn validate() {
         assert!(out.contains(e), "{e}: {out}");
     }
     assert_eq!(cli(&format!("{args} --limit 0")).0, 2);
+    let file = dir.path().join("report.ttl");
+    let with_report = format!("{args} --report {}", file.display());
+    assert_eq!(cli(&with_report).0, 0);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(text.matches("a sh:ValidationResult").count(), 3, "{text}");
+    assert_eq!(cli(&with_report).0, 2, "the file exists");
     write("Violation");
     let (code, out, _) = cli(&format!("{args} --json"));
     assert_eq!(code, 1);

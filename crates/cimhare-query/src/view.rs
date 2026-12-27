@@ -315,6 +315,19 @@ impl<'d> View<'d> {
         View(Rc::new(inner), None)
     }
 
+    /// With more triples, as if an instance said them in its header.
+    pub fn with_more(mut self, instance: InstanceId, more: &[oxrdf::Triple]) -> View<'d> {
+        let term = |t: oxrdf::Term| self.intern(t);
+        let all = more.iter().map(|t| {
+            let (s, p) = (t.subject.clone().into(), t.predicate.clone().into());
+            (term(s), term(p), term(t.object.clone()))
+        });
+        let all: Vec<_> = all.collect();
+        if let Some(inner) = Rc::get_mut(&mut self.0) {
+            all.into_iter().for_each(|t| inner.headers.add(t, instance));
+        }
+        self
+    }
     /// Only some instances, and the nodes that a query is about.
     pub fn about(&self, about: About<'d>) -> View<'d> {
         View(self.0.clone(), Some(Rc::new(about)))

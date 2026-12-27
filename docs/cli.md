@@ -107,6 +107,8 @@ Not checked:
 Each shape file runs on what it is for: those of a profile on each file with that profile, those across profiles on the
 files of each operator, and on the merged model.
 
+`--report FILE` also writes the report in the format of the standard, `sh:ValidationReport` in Turtle, into a new file.
+
 Exit code 1 if there is a result that is worse than a warning. What could not be checked does not change the exit code.
 
 | Option | Meaning |

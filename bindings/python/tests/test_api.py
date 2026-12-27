@@ -1097,7 +1097,7 @@ s:R a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:maxInclus
   sh:name "R" ; sh:severity sh:Warning ."""
 
 
-def test_validate(ds: cimhare.Dataset) -> None:
+def test_validate(ds: cimhare.Dataset, tmp_path: Path) -> None:
     shapes = cimhare.load_shapes(SHAPES)
     assert [(f.name, f.iri, f.profile) for f in shapes.files] == [("input-1", None, None)] and shapes.problems == []
     report = ds.validate(shapes, scope="together")
@@ -1123,6 +1123,15 @@ def test_validate(ds: cimhare.Dataset) -> None:
     with pytest.raises(ValueError, match="severity"):
         ds.validate(shapes, severity="warning")  # type: ignore[arg-type]
 
+    target = tmp_path / "report.ttl"
+    report.write_turtle(target)
+    text = target.read_text()
+    assert text.count("sh:ValidationResult") == 2 and "sh:conforms false" in text and "<#_1>" in text
+    with pytest.raises(FileExistsError):
+        report.write_turtle(target)
+    with pytest.raises(FileNotFoundError):
+        report.write_turtle(tmp_path / "no" / "such.ttl")
+
     # complete: a later edit does not change it
     ds["_1"].r = 0.5
     ds["_2"].r = 0.5
@@ -1133,9 +1142,9 @@ def test_validate(ds: cimhare.Dataset) -> None:
     assert good.conforms and good.results == () and len(good.runs) == len(ds.instances)
     assert ds.validate(shapes, instances=[]).runs == []
 
-    more = cimhare.load_shapes(SHAPES + b" s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:pattern 'x' .")
+    more = cimhare.load_shapes(SHAPES + b" s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:js 'x' .")
     [problem] = more.problems
-    assert (problem.file, problem.shape) == ("input-1", "http://s#P") and "sh:pattern" in problem.reason
+    assert (problem.file, problem.shape) == ("input-1", "http://s#P") and "sh:js" in problem.reason
     [left_out] = ds.validate(more, scope="together").not_run
     assert (left_out.shape_file, left_out.shape, left_out.instance) == ("input-1", "http://s#P", None)
     assert left_out.reason == problem.reason and not ds.validate(more, scope="together").conforms

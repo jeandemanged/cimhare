@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shapes, compiled from the triples of a file.
 
-use crate::graph::{Graph, OWL, SH, TYPE, iri, literal};
+use crate::graph::{Graph, OWL, RDF, SH, TYPE, iri, literal};
 use cimhare_query::Select;
 use hashbrown::{HashMap, HashSet};
-use oxrdf::Term;
+use oxrdf::{NamedNode, Term};
+use regex::Regex;
 use std::cell::Cell;
 use std::hash::Hash;
 use std::sync::Arc;
@@ -46,6 +47,10 @@ pub(crate) enum Path<T> {
     Inverse(Box<Path<T>>),
     Sequence(Vec<Path<T>>),
     Alternative(Vec<Path<T>>),
+    /// The same path as often as wanted, or not at all.
+    ZeroOrMore(Box<Path<T>>),
+    OneOrMore(Box<Path<T>>),
+    ZeroOrOne(Box<Path<T>>),
 }
 
 /// What a node can be, for `sh:nodeKind`.
@@ -77,6 +82,12 @@ pub(crate) enum Rule<T: Eq + Hash> {
     MaxLength(u64),
     LessThan(T),
     LessThanOrEquals(T),
+    Equals(T),
+    Disjoint(T),
+    Pattern(Arc<Pattern>),
+    /// Language ranges.
+    LanguageIn(Vec<String>),
+    UniqueLang,
     And(Vec<ShapeId>),
     Or(Vec<ShapeId>),
     Xone(Vec<ShapeId>),
@@ -86,10 +97,25 @@ pub(crate) enum Rule<T: Eq + Hash> {
     Closed(HashSet<T>),
     Qualified {
         shape: ShapeId,
+        /// Values that conform to one of these do not count.
+        others: Vec<ShapeId>,
         min: Option<u64>,
         max: Option<u64>,
     },
     Sparql(Arc<Sparql>),
+}
+
+/// A regular expression.
+#[derive(Debug)]
+pub(crate) struct Pattern {
+    pub text: String,
+    pub flags: String,
+    pub regex: Regex,
+}
+impl PartialEq for Pattern {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.text, &self.flags) == (&other.text, &other.flags)
+    }
 }
 
 /// A constraint in SPARQL.
@@ -116,6 +142,9 @@ impl<T> Path<T> {
             Path::Inverse(p) => Path::Inverse(Box::new(p.map(f))),
             Path::Sequence(all) => Path::Sequence(all.iter().map(|p| p.map(f)).collect()),
             Path::Alternative(all) => Path::Alternative(all.iter().map(|p| p.map(f)).collect()),
+            Path::ZeroOrMore(p) => Path::ZeroOrMore(Box::new(p.map(f))),
+            Path::OneOrMore(p) => Path::OneOrMore(Box::new(p.map(f))),
+            Path::ZeroOrOne(p) => Path::ZeroOrOne(Box::new(p.map(f))),
         }
     }
 }
@@ -138,6 +167,11 @@ impl<T: Eq + Hash> Rule<T> {
             R::MaxLength(n) => R::MaxLength(*n),
             R::LessThan(p) => R::LessThan(f(p)),
             R::LessThanOrEquals(p) => R::LessThanOrEquals(f(p)),
+            R::Equals(p) => R::Equals(f(p)),
+            R::Disjoint(p) => R::Disjoint(f(p)),
+            R::Pattern(p) => R::Pattern(p.clone()),
+            R::LanguageIn(all) => R::LanguageIn(all.clone()),
+            R::UniqueLang => R::UniqueLang,
             R::And(all) => R::And(all.clone()),
             R::Or(all) => R::Or(all.clone()),
             R::Xone(all) => R::Xone(all.clone()),
@@ -145,8 +179,14 @@ impl<T: Eq + Hash> Rule<T> {
             R::Node(s) => R::Node(*s),
             R::Property(s) => R::Property(*s),
             R::Closed(all) => R::Closed(all.iter().map(f).collect()),
-            R::Qualified { shape, min, max } => R::Qualified {
+            R::Qualified {
+                shape,
+                others,
+                min,
+                max,
+            } => R::Qualified {
                 shape: *shape,
+                others: others.clone(),
                 min: *min,
                 max: *max,
             },
@@ -159,7 +199,7 @@ impl<T: Eq + Hash> Rule<T> {
         match self {
             R::And(all) | R::Or(all) | R::Xone(all) => all.clone(),
             R::Not(s) | R::Node(s) | R::Property(s) => vec![*s],
-            R::Qualified { shape, .. } => vec![*shape],
+            R::Qualified { shape, others, .. } => [&[*shape], &others[..]].concat(),
             _ => vec![],
         }
     }
@@ -182,6 +222,11 @@ impl<T: Eq + Hash> Rule<T> {
             R::MaxLength(_) => "MaxLength",
             R::LessThan(_) => "LessThan",
             R::LessThanOrEquals(_) => "LessThanOrEquals",
+            R::Equals(_) => "Equals",
+            R::Disjoint(_) => "Disjoint",
+            R::Pattern(_) => "Pattern",
+            R::LanguageIn(_) => "LanguageIn",
+            R::UniqueLang => "UniqueLang",
             R::And(_) => "And",
             R::Or(_) => "Or",
             R::Xone(_) => "Xone",
@@ -240,7 +285,7 @@ impl Compiled {
 }
 
 /// Everything of SHACL Core that needs no check of its own.
-const DESCRIBING: [&str; 15] = [
+const DESCRIBING: [&str; 16] = [
     "path",
     "name",
     "description",
@@ -256,13 +301,17 @@ const DESCRIBING: [&str; 15] = [
     "targetSubjectsOf",
     "targetObjectsOf",
     "target",
+    // read with sh:pattern
+    "flags",
 ];
 /// What a shape can have several of, which all hold.
-const SEVERAL: [&str; 12] = [
+const SEVERAL: [&str; 14] = [
     "class",
     "hasValue",
     "lessThan",
     "lessThanOrEquals",
+    "equals",
+    "disjoint",
     "and",
     "or",
     "xone",
@@ -272,17 +321,8 @@ const SEVERAL: [&str; 12] = [
     "qualifiedValueShape",
     "sparql",
 ];
-/// What else a shape can have but is not checked yet.
-const LATER: [&str; 8] = [
-    "pattern",
-    "languageIn",
-    "uniqueLang",
-    "equals",
-    "disjoint",
-    "js",
-    "expression",
-    "rule",
-];
+/// Of SHACL Advanced Features and SHACL-JS, which are not standards.
+const OTHERS: [&str; 3] = ["js", "expression", "rule"];
 
 /// What nodes say about the prefixes of queries.
 pub(crate) type Declared = HashMap<Term, Declaration>;
@@ -340,6 +380,10 @@ struct Compiler<'g> {
     steps: Cell<usize>,
     /// Shapes with targets that cannot be used. They are complete for what refers to them.
     untargeted: Vec<(Term, String)>,
+    /// The names of constraint components that the files define, by the properties that shapes use them with.
+    components: HashMap<&'g NamedNode, &'g str>,
+    /// The shapes that have a shape for a property.
+    parents: HashMap<&'g Term, Vec<&'g Term>>,
     /// How serious what each shape finds can be: see [`ranks`](Compiler::ranks).
     ranks: HashMap<Term, Rank>,
 }
@@ -372,8 +416,24 @@ pub(crate) fn compile(
     elsewhere: &HashSet<Term>,
     declared: &Declared,
 ) -> Compiled {
+    let mut parents: HashMap<_, Vec<_>> = HashMap::new();
+    for s in graph.subjects() {
+        for p in graph.sh(s, "property") {
+            parents.entry(p).or_default().push(s);
+        }
+    }
+    let mut components = HashMap::new();
+    for s in graph.subjects() {
+        for p in graph.sh(s, "parameter").flat_map(|p| graph.sh(p, "path")) {
+            if let (Some(p), Some(s)) = (iri(p), iri(s)) {
+                components.insert(p, local(s.as_str()));
+            }
+        }
+    }
     let mut c = Compiler {
         graph,
+        components,
+        parents,
         files,
         declared,
         out: Compiled::default(),
@@ -630,7 +690,8 @@ impl Compiler<'_> {
     fn make(&mut self, s: &Term) -> Result<ShapeId, String> {
         let g = self.graph;
         let about = g.of(s);
-        if !about.iter().any(|(p, _)| p.as_str().starts_with(SH)) {
+        let is_shape = g.has_type(s, SH, "NodeShape") || g.has_type(s, SH, "PropertyShape");
+        if !is_shape && !about.iter().any(|(p, _)| p.as_str().starts_with(SH)) {
             return Err(format!("{} is not a shape", local(&label(s))));
         }
         // ENTSO-E's files for CGMES 2.4.15 define some shapes twice, with the same path
@@ -662,11 +723,19 @@ impl Compiler<'_> {
         };
         let mut single: Vec<(&str, Rule<Term>)> = vec![];
         let mut unclear = vec![];
+        // a shape can also be its own constraint in SPARQL
+        let is_query = g.sh(s, "sparql").any(|q| q == s);
         for (p, o) in about {
             let Some(name) = p.as_str().strip_prefix(SH) else {
+                if let Some(c) = self.components.get(p) {
+                    let reason = format!(
+                        "{c}, a constraint component that the shapes define, is not supported"
+                    );
+                    self.skip(s, self.rank(s), reason);
+                }
                 continue;
             };
-            if DESCRIBING.contains(&name) {
+            if DESCRIBING.contains(&name) || is_query && ["select", "prefixes"].contains(&name) {
                 continue;
             }
             match self.rule(s, name, o, shape.path.as_ref()) {
@@ -706,7 +775,7 @@ impl Compiler<'_> {
         use Rule as R;
         let counts = matches!(
             name,
-            "minCount" | "maxCount" | "lessThan" | "lessThanOrEquals"
+            "minCount" | "maxCount" | "lessThan" | "lessThanOrEquals" | "uniqueLang"
         );
         if counts && path.is_none() {
             return Err(format!("sh:{name} without sh:path"));
@@ -762,6 +831,20 @@ impl Compiler<'_> {
             "maxLength" => R::MaxLength(number(o)?),
             "lessThan" => R::LessThan(property(o)?),
             "lessThanOrEquals" => R::LessThanOrEquals(property(o)?),
+            "equals" => R::Equals(property(o)?),
+            "disjoint" => R::Disjoint(property(o)?),
+            "pattern" => R::Pattern(Arc::new(self.pattern(s, o)?)),
+            "languageIn" => {
+                let all = self.graph.list(o).ok_or("sh:languageIn is not a list")?;
+                let text = |t: &Term| literal(t).map(|l| l.value().to_owned());
+                let all: Option<_> = all.iter().map(text).collect();
+                R::LanguageIn(all.ok_or("sh:languageIn has something else than text")?)
+            }
+            // the standard has only this spelling
+            "uniqueLang" => match literal(o).is_some_and(|l| l.value() == "true") {
+                true => R::UniqueLang,
+                false => return Ok(None),
+            },
             "and" => R::And(self.shapes(name, o)?),
             "or" => R::Or(self.shapes(name, o)?),
             "xone" => R::Xone(self.shapes(name, o)?),
@@ -788,9 +871,6 @@ impl Compiler<'_> {
                     .graph
                     .sh(s, "qualifiedValueShapesDisjoint")
                     .any(boolean);
-                if apart {
-                    return Err("sh:qualifiedValueShapesDisjoint is not supported yet".into());
-                }
                 if path.is_none() {
                     return Err("sh:qualifiedValueShape without sh:path".into());
                 }
@@ -798,12 +878,21 @@ impl Compiler<'_> {
                     return Err("sh:qualifiedValueShape with a deactivated shape".into());
                 }
                 let shape = self.complete(name, o)?;
-                R::Qualified { shape, min, max }
+                let others = match apart {
+                    true => self.siblings(s, o)?,
+                    false => vec![],
+                };
+                R::Qualified {
+                    shape,
+                    others,
+                    min,
+                    max,
+                }
             }
             // read with the one above
             "qualifiedMinCount" | "qualifiedMaxCount" | "qualifiedValueShapesDisjoint" => {
                 let none = self.graph.sh(s, "qualifiedValueShape").next().is_none();
-                match none {
+                match none && path.is_some() {
                     true => return Err(format!("sh:{name} without sh:qualifiedValueShape")),
                     false => return Ok(None),
                 }
@@ -812,14 +901,37 @@ impl Compiler<'_> {
                 Some(q) => R::Sparql(Arc::new(q)),
                 None => return Ok(None),
             },
-            "uniqueLang" if !boolean(o) => return Ok(None),
-            // part of sh:pattern
-            "flags" => return Ok(None),
-            name if LATER.contains(&name) => {
-                return Err(format!("sh:{name} is not supported yet"));
-            }
+            name if OTHERS.contains(&name) => return Err(format!("sh:{name} is not supported")),
             _ => return Err(format!("sh:{name} is not a constraint of SHACL")),
         }))
+    }
+    fn pattern(&self, s: &Term, o: &Term) -> Result<Pattern, String> {
+        let text = literal(o).ok_or("sh:pattern is not text")?.value();
+        let mut all = self.graph.sh(s, "flags").filter_map(literal);
+        let flags = all.next().map_or("", |l| l.value());
+        if all.any(|l| l.value() != flags) {
+            return Err("more than one sh:flags, not the same".into());
+        }
+        let regex = cimhare_query::regex(text, flags);
+        Ok(Pattern {
+            text: text.to_owned(),
+            flags: flags.to_owned(),
+            regex: regex.map_err(|e| format!("sh:pattern \"{text}\": {e}"))?,
+        })
+    }
+    /// The qualified shapes for other properties of the shapes that have the shape `s`, but for its own one.
+    fn siblings(&mut self, s: &Term, own: &Term) -> Result<Vec<ShapeId>, String> {
+        let g = self.graph;
+        let parents = self.parents.get(s).into_iter().flatten();
+        let all = parents.flat_map(|p| g.sh(p, "property"));
+        let all = all.flat_map(|p| g.sh(p, "qualifiedValueShape"));
+        let mut seen = HashSet::new();
+        let all: Vec<_> = all.filter(|q| *q != own && seen.insert(*q)).collect();
+        let name = "qualifiedValueShapesDisjoint";
+        if all.iter().any(|q| self.is_off(q)) {
+            return Err(format!("sh:{name} with a deactivated shape"));
+        }
+        all.into_iter().map(|q| self.complete(name, q)).collect()
     }
     fn shapes(&mut self, name: &str, o: &Term) -> Result<Vec<ShapeId>, String> {
         let list = self.graph.list(o);
@@ -893,20 +1005,33 @@ impl Compiler<'_> {
                 .filter(|x| x.0.as_str().strip_prefix(SH) == Some(name));
             all.next().map(|x| &x.1)
         };
-        if let Some(p) = single("inversePath") {
-            return Ok(Path::Inverse(Box::new(inner(p)?)));
-        }
         let list = |t: &Term| {
             let all = self.graph.list(t).filter(|l| !l.is_empty());
             let all = all.ok_or("sh:path is not a list of paths")?;
             all.iter().map(inner).collect::<Result<Vec<_>, _>>()
         };
+        // whatever else the node says
+        if of
+            .iter()
+            .any(|(p, _)| p.as_str().strip_prefix(RDF) == Some("first"))
+        {
+            return Ok(Path::Sequence(list(t)?));
+        }
+        if let Some(p) = single("inversePath") {
+            return Ok(Path::Inverse(Box::new(inner(p)?)));
+        }
         if let Some(all) = single("alternativePath") {
             return Ok(Path::Alternative(list(all)?));
         }
-        for name in ["zeroOrMorePath", "oneOrMorePath", "zeroOrOnePath"] {
-            if single(name).is_some() {
-                return Err(format!("sh:{name} is not supported yet"));
+        type Repeated = fn(Box<Path<Term>>) -> Path<Term>;
+        let repeated: [(_, Repeated); 3] = [
+            ("zeroOrMorePath", Path::ZeroOrMore),
+            ("oneOrMorePath", Path::OneOrMore),
+            ("zeroOrOnePath", Path::ZeroOrOne),
+        ];
+        for (name, of) in repeated {
+            if let Some(p) = single(name) {
+                return Ok(of(Box::new(inner(p)?)));
             }
         }
         Ok(Path::Sequence(list(t)?))
@@ -923,6 +1048,9 @@ fn sparql_path(p: &Path<Term>) -> String {
         Path::Inverse(p) => format!("(^{})", sparql_path(p)),
         Path::Sequence(all) => join(all, "/"),
         Path::Alternative(all) => join(all, "|"),
+        Path::ZeroOrMore(p) => format!("({}*)", sparql_path(p)),
+        Path::OneOrMore(p) => format!("({}+)", sparql_path(p)),
+        Path::ZeroOrOne(p) => format!("({}?)", sparql_path(p)),
     }
 }
 /// Puts a path where the text has `$PATH`, which can also be `?PATH`.

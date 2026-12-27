@@ -65,6 +65,17 @@ def test_choose(ds: cgmes3.Dataset) -> None:
     # --8<-- [end:choose]
 
 
+def test_turtle(ds: cgmes3.Dataset, tmp_path: Path) -> None:
+    folder = tmp_path
+    # --8<-- [start:turtle]
+    report = ds.validate()
+    report.write_turtle(folder / "report.ttl")
+
+    text = (folder / "report.ttl").read_text(encoding="utf-8")
+    assert "a sh:ValidationReport" in text
+    # --8<-- [end:turtle]
+
+
 def test_own(ds: cgmes3.Dataset) -> None:
     folder = HERE
     # --8<-- [start:own]
