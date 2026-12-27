@@ -16,7 +16,7 @@ use std::rc::Rc;
 /// a moment to make, and nothing to clone.
 #[derive(Clone)]
 pub struct Triples<'d> {
-    view: View<'d>,
+    pub(crate) view: View<'d>,
     kind: Node<'d>,
     parts: Parts,
 }
@@ -26,11 +26,11 @@ type Parts = Rc<RefCell<HashMap<Vec<InstanceId>, Part>>>;
 
 /// Some instances of a dataset: the methods of [`Triples`] give only what these say.
 #[derive(Clone, Debug)]
-pub struct Part(Scope);
+pub struct Part(pub(crate) Scope);
 
 /// A node of the graph, equal exactly if it is the same RDF term.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub struct Node<'d>(Term<'d>);
+pub struct Node<'d>(pub(crate) Term<'d>);
 
 /// The three kinds of RDF terms.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,6 +85,10 @@ impl<'d> Triples<'d> {
     /// The value for a result.
     pub fn cell(&self, n: &Node<'d>) -> Cell {
         self.view.cell(self.view.term(&n.0))
+    }
+    /// The same as text for people: the local name of a value of an enumeration, not its IRI.
+    pub fn label(&self, n: &Node<'d>) -> String {
+        self.cell(n).text(self.view.dataset())
     }
     /// The text of a literal or an IRI, as `STR` gives it. Empty for blank nodes.
     pub fn text(&self, n: &Node<'d>) -> String {
@@ -146,6 +150,10 @@ impl<'d> Triples<'d> {
     /// The nodes of exactly this class, each once.
     pub fn of_class(&self, class: &Node<'d>, part: &Part) -> Vec<Node<'d>> {
         self.subjects(&self.kind, Some(class), part)
+    }
+    /// Whether a node is the model of an instance.
+    pub fn is_model(&self, n: &Node<'d>) -> bool {
+        matches!(n.0, Term::Model(_))
     }
     /// Whether a node is `rdf:type`.
     pub fn is_type(&self, n: &Node<'d>) -> bool {

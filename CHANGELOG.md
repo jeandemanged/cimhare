@@ -12,8 +12,8 @@ the C ABI and the binary format.
   in Python. With text values, queries written for stores that do not know the profiles run as they are.
 - SHACL validation: `ds.validate(shapes)` in Python and Java, with `load_shapes` and `Shapes.load`; `cimhare validate` on
   the command line; `cimhare_shapes_load` and `cimhare_validate` in C; and the crate `cimhare-shacl`. Shapes run on what
-  they are for: one file, the model of an operator, or the merged model. The report lists what could not be checked, such
-  as rules in SPARQL, which do not run yet.
+  they are for: one file, the model of an operator, or the merged model. Rules and targets in
+  SPARQL run too, with an optional timeout. The report lists what could not be checked.
 - `cimhare-entsoe` contains ENTSO-E's shapes, so that `ds.validate()` needs no argument, and `shapes()` gives them.
   `cimhare codegen --shapes` puts shapes into your own packages.
 - Python on Windows: a file in a folder that does not exist raises `FileNotFoundError`, and one without access

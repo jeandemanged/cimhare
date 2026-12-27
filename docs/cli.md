@@ -86,22 +86,26 @@ Checks a model with SHACL shapes, such as those that ENTSO-E publishes with its 
 
 ```
 $ cimhare validate MicroGrid/ --shapes CGMES/SHACL --examples 1
+Violation: C:456:SSH:NA:singleActivePowerSlack (1)
+  Either there is no highest value among GeneratingUnit.normalPF or there are multiple maximum values which are the same.
+  in 61970-456_SteadyStateHypothesis-AP-Con-Complex-NotSolvedMAS-SHACL.ttl
+  http://iec.ch/TC57/CIM100#AllGeneratingUnit  rdf:type   must not be a solution of the query of the shape
+
 Violation: IdentifiedObject.mRID-cardinality (27)
   Missing required property (attribute).
   in 61970-600-2_SteadyStateHypothesis-AP-Con-Simple-SHACL.ttl
   BusbarSection urn:uuid:5caf27ed-d2f8-458a-834a-6b3193a982e6  IdentifiedObject.mRID  at least 1 needed, has 0  20210325T1530Z_1D_BE_SSH_001.xml
   … and 26 more
+…
 
 Not checked:
-  180  sh:sparql is not supported yet
-   18  targets by SPARQL are not supported yet
-    1  sh:length is not a constraint of SHACL
+  1  sh:length is not a constraint of SHACL
 
-27 results; 67 of 74 shape files are for these files
+35 results; 59 of 74 shape files are for these files
 ```
 
 Each shape file runs on what it is for: those of a profile on each file with that profile, those across profiles on the
-files of each operator, and on the merged model. Rules that are written in SPARQL do not run yet.
+files of each operator, and on the merged model.
 
 Exit code 1 if there is a result that is worse than a warning. What could not be checked does not change the exit code.
 
@@ -110,6 +114,7 @@ Exit code 1 if there is a result that is worse than a warning. What could not be
 | `--shapes PATH` | SHACL files in Turtle, or directories and zips with them. Can be repeated. |
 | `--scope instance` | Run all shapes on each file alone, whatever they are for. |
 | `--scope together` | Run all shapes on all files as one model. |
+| `--timeout SECONDS` | Longest time for each query in a shape. One that takes longer is listed as not checked. |
 | `--examples N` | Objects to list for each shape. Default: 3. |
 
 ## `cimhare roundtrip`

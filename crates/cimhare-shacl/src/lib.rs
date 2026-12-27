@@ -34,7 +34,7 @@
 //!
 //! # What it can check
 //!
-//! The parts of SHACL Core that ENTSO-E uses. Not yet: `sh:sparql`, targets by SPARQL, `sh:pattern`, `sh:equals`,
+//! The parts of SHACL Core that ENTSO-E uses, `sh:sparql` with `SELECT`, and `sh:SPARQLTarget`. Not yet: `sh:pattern`, `sh:equals`,
 //! `sh:disjoint`, `sh:languageIn`, `sh:uniqueLang` and paths with `*`, `+` and `?`. Shapes with these are in
 //! [`Report::not_run`]. `sh:class` accepts the subclasses of the profile set.
 //! `sh:targetClass` selects them too, but not those that the shapes for the same profile list as targets of their
@@ -95,9 +95,10 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
     let results = load::in_parallel_with(
         tasks.len().div_ceil(TOGETHER),
         threads,
+        Some(cimhare_query::STACK),
         || (Triples::new(ds), HashMap::new()),
         |(triples, bound), n| {
-            let mut out = vec![];
+            let (mut out, mut failed) = (vec![], vec![]);
             let end = ((n + 1) * TOGETHER).min(tasks.len());
             for (run, root) in &tasks[n * TOGETHER..end] {
                 let r = &runs[*run];
@@ -115,21 +116,36 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
                     types: &triples.part(&r.types),
                     all: &triples.part(&everything),
                     known: Known::default(),
+                    timeout: options.timeout,
                 };
                 check.root(*root, &mut |raw| {
                     out.push(found(ds, triples, r, *run, raw));
                 });
+                let label = |s: u32| file.compiled.shapes[s as usize].label.clone();
+                failed.extend(check.known.failed().into_iter().map(|(s, reason)| NotRun {
+                    file: Some(r.file),
+                    shape: Some(label(s)),
+                    instance: None,
+                    reason,
+                }));
             }
-            out
+            (out, failed)
         },
     );
     // two shapes with targets can share one for a property
     let mut seen = HashSet::new();
     let mut all = vec![];
-    for f in results.into_iter().flatten() {
-        if seen.insert(f.key()) {
-            runs[f.run].results += 1;
-            all.push(f);
+    for (found, failed) in results {
+        for f in found {
+            if seen.insert(f.key()) {
+                runs[f.run].results += 1;
+                all.push(f);
+            }
+        }
+        for f in failed {
+            if !not_run.contains(&f) {
+                not_run.push(f);
+            }
         }
     }
     Report::new(shapes.clone(), all, runs, not_run)
@@ -159,6 +175,7 @@ fn found<'d>(ds: &Dataset, t: &Triples<'d>, r: &Run, run: usize, raw: Raw<'d>) -
         value: raw.value.map(|v| t.cell(&v)),
         property: raw.property.map(|p| t.text(&p)),
         count: raw.count,
+        message: raw.message,
         instance,
     }
 }
@@ -208,6 +225,11 @@ fn knows_any(t: &Triples<'_>, c: &Compiled) -> bool {
             Target::Class(c) => known(c, &|n| t.knows_class(n)),
             Target::SubjectsOf(p) | Target::ObjectsOf(p) => known(p, &|n| t.knows_property(n)),
             Target::Node(_) => true,
+            Target::Select(q) => {
+                let names = q.names();
+                let any = |n: &&str| t.knows_class(n) || t.knows_property(n);
+                names.is_empty() || names.iter().any(any)
+            }
         })
 }
 

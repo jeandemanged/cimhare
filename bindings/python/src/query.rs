@@ -15,6 +15,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
 
+pub(crate) fn time_limit(seconds: Option<f64>) -> PyResult<Option<Duration>> {
+    let limit = seconds.map(Duration::try_from_secs_f64).transpose();
+    limit.map_err(|e| PyValueError::new_err(format!("timeout: {e}")))
+}
 pub(crate) fn run(
     py: Python<'_>,
     data: &Shared<Data>,
@@ -27,10 +31,9 @@ pub(crate) fn run(
         let ids = all.iter().map(|i| i.get().id_in(data));
         ids.collect::<PyResult<Vec<_>>>()
     });
-    let timeout = timeout.map(Duration::try_from_secs_f64).transpose();
     let options = QueryOptions {
         instances: ids.transpose()?,
-        timeout: timeout.map_err(|e| PyValueError::new_err(format!("timeout: {e}")))?,
+        timeout: time_limit(timeout)?,
         values: match values {
             "typed" => Values::Typed,
             "text" => Values::Text,

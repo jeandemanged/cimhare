@@ -21,6 +21,16 @@ pub struct cimhare_query_options {
     /// All values are `xsd:string`, for queries written for stores that do not know the profiles.
     pub text_values: bool,
 }
+/// 0 means no limit.
+pub(crate) fn time_limit(seconds: f64) -> Result<Option<Duration>, crate::support::Failure> {
+    if seconds == 0.0 {
+        return Ok(None);
+    }
+    let limit = Duration::try_from_secs_f64(seconds);
+    Ok(Some(
+        limit.map_err(|e| argument(&format!("the timeout: {e}")))?,
+    ))
+}
 /// Result of a query. Complete: it does not depend on later changes, except that its objects are ids.
 pub struct cimhare_result {
     answer: Option<bool>,
@@ -141,11 +151,7 @@ pub unsafe extern "C" fn cimhare_query(
                     let ids = all.iter().map(|i| instance_id(ds, *i));
                     options.instances = Some(ids.collect::<Result<_, _>>()?);
                 }
-                if o.timeout != 0.0 {
-                    let limit = Duration::try_from_secs_f64(o.timeout);
-                    options.timeout =
-                        Some(limit.map_err(|e| argument(&format!("the timeout: {e}")))?);
-                }
+                options.timeout = time_limit(o.timeout)?;
                 if o.text_values {
                     options.values = Values::Text;
                 }

@@ -1575,6 +1575,11 @@ typedef struct cimhare_validate_options {
    * Number of threads; 0 means one per core.
    */
   uint32_t threads;
+  /**
+   * Longest time in seconds for each query in a shape; 0 means no limit. A query that takes longer is among what could
+   * not be checked.
+   */
+  double timeout;
 } cimhare_validate_options;
 
 /**

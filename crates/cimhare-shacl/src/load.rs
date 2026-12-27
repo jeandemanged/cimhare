@@ -3,7 +3,7 @@
 //! Reading shape files, and telling what each is for.
 
 use crate::graph::{Graph, OWL, SH, iri, literal};
-use crate::shape::{Compiled, Severity, Target, compile, local, targeted};
+use crate::shape::{Compiled, Declared, Severity, Target, compile, declare, local, targeted};
 use cimhare_io::{Input, ReadError, turtle_files};
 use hashbrown::HashSet;
 use oxrdf::Term;
@@ -265,6 +265,8 @@ impl Shapes {
             let at = alone.iter().position(|a| *a == n);
             out.problem(at, &read[n].name, None, reason);
         }
+        let mut declared = Declared::new();
+        read.iter().for_each(|r| declare(&r.graph, &mut declared));
         let compiled = in_parallel(alone.len(), threads, |i| {
             let n = alone[i];
             // what imports it can change its shapes, such as deactivate them
@@ -276,7 +278,7 @@ impl Shapes {
             let parts = &parts[n];
             more.retain(|p| !parts.contains(p));
             if parts.len() == 1 && more.is_empty() {
-                return compile(&read[n].graph, &HashSet::new());
+                return compile(&read[n].graph, &HashSet::new(), &declared);
             }
             let mut all = Graph::default();
             for p in parts.iter().chain(&more) {
@@ -301,7 +303,7 @@ impl Shapes {
             }
             let more = more.iter().flat_map(|p| targeted(&read[*p].graph));
             elsewhere.extend(more.filter(|s| !own.contains(s)).cloned());
-            compile(&all, &elsewhere)
+            compile(&all, &elsewhere, &declared)
         });
         for (at, (n, compiled)) in alone.into_iter().zip(compiled).enumerate() {
             let r = &read[n];
@@ -474,12 +476,13 @@ pub(crate) fn in_parallel<R: Send>(
     threads: usize,
     f: impl Fn(usize) -> R + Sync,
 ) -> Vec<R> {
-    in_parallel_with(n, threads, || (), |(), n| f(n))
+    in_parallel_with(n, threads, None, || (), |(), n| f(n))
 }
-/// The same with something that each thread has for itself.
+/// The same with something that each thread has for itself. With `stack`, all of them have a stack of that size.
 pub(crate) fn in_parallel_with<S, R: Send>(
     n: usize,
     threads: usize,
+    stack: Option<usize>,
     start: impl Fn() -> S + Sync,
     f: impl Fn(&mut S, usize) -> R + Sync,
 ) -> Vec<R> {
@@ -495,10 +498,22 @@ pub(crate) fn in_parallel_with<S, R: Send>(
         }
     };
     let mut all = std::thread::scope(|s| {
-        let others: Vec<_> = (1..threads.clamp(1, n.max(1)))
-            .map(|_| s.spawn(work))
-            .collect();
-        let mut all = work();
+        let threads = threads.clamp(1, n.max(1));
+        let started = |_| match stack {
+            // without the large stack, the queries would end the process
+            Some(size) => {
+                let new = std::thread::Builder::new().stack_size(size);
+                #[allow(clippy::expect_used)]
+                new.spawn_scoped(s, work).expect("a thread")
+            }
+            None => s.spawn(work),
+        };
+        let first = usize::from(stack.is_none());
+        let others: Vec<_> = (first..threads).map(started).collect();
+        let mut all = match stack {
+            Some(_) => vec![],
+            None => work(),
+        };
         for t in others {
             match t.join() {
                 Ok(r) => all.extend(r),

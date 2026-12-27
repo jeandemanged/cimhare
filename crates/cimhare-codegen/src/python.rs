@@ -493,12 +493,17 @@ const VALIDATE: &str = r#"
         *,
         instances: Sequence[cimhare.Instance] | None = None,
         scope: Literal["instance", "together"] | None = None,
+        timeout: float | None = None,
         threads: int = 0,
     ) -> cimhare.Report:
         """Checks the dataset with SHACL shapes, by default those that came with the package. See
         `cimhare.Dataset.validate`."""
         return super().validate(
-            shapes if shapes is not None else _package_shapes(), instances=instances, scope=scope, threads=threads
+            shapes if shapes is not None else _package_shapes(),
+            instances=instances,
+            scope=scope,
+            timeout=timeout,
+            threads=threads,
         )
 "#;
 

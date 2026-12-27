@@ -8,6 +8,7 @@ use cimhare_query::Cell;
 use cimhare_store::{Dataset, InstanceId};
 use hashbrown::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Options of [`validate`](crate::validate).
 #[derive(Clone, Default, Debug)]
@@ -19,6 +20,9 @@ pub struct ValidateOptions {
     pub scope: Option<Scope>,
     /// Number of threads; 0 means one per core.
     pub threads: usize,
+    /// Longest time for each query in a shape, on what it runs on. `None` means no limit. A query that takes longer is
+    /// in [`Report::not_run`].
+    pub timeout: Option<Duration>,
 }
 
 /// What shapes ran on.
@@ -110,6 +114,7 @@ pub(crate) struct Found {
     pub property: Option<String>,
     pub count: Option<usize>,
     pub instance: Option<InstanceId>,
+    pub message: Option<String>,
 }
 /// What makes two results the same.
 type Key = (
@@ -119,6 +124,7 @@ type Key = (
     &'static str,
     Cell,
     Option<Cell>,
+    Option<String>,
     Option<String>,
 );
 impl Found {
@@ -132,6 +138,7 @@ impl Found {
             focus,
             value,
             self.property.clone(),
+            self.message.clone(),
         )
     }
 }
@@ -265,7 +272,7 @@ impl<'r> ValidationResult<'r> {
     }
     /// The message of the shape, or what the constraint expects if it has none.
     pub fn message(self) -> String {
-        match &self.data().message {
+        match self.found.message.as_ref().or(self.data().message.as_ref()) {
             Some(m) => m.clone(),
             None => self.expected(),
         }
@@ -332,10 +339,11 @@ impl<'r> ValidationResult<'r> {
                     max.unwrap_or_default()
                 ),
             },
+            Some(R::Sparql(_)) => "must not be a solution of the query of the shape".into(),
             Some(R::Property(_)) | None => "does not conform".into(),
         }
     }
-    /// The constraint of SHACL: `MinCount`, `Datatype`, `In`…
+    /// The constraint of SHACL: `MinCount`, `Datatype`, `In`, `SPARQL`…
     pub fn constraint(self) -> &'static str {
         self.found.component
     }

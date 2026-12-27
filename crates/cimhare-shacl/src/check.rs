@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checks shapes on nodes.
 
-use crate::shape::{Compiled, Path, Rule, ShapeId, Target};
-use cimhare_query::{Node, NodeKind, Part, Triples};
+use crate::shape::{Compiled, Path, Rule, ShapeId, Sparql, Target};
+use cimhare_query::{Node, NodeKind, Part, Select, Solution, Triples};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::Term;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
+use std::time::Duration;
 
 /// Something that does not conform.
 pub(crate) struct Raw<'d> {
@@ -22,6 +23,8 @@ pub(crate) struct Raw<'d> {
     pub property: Option<Node<'d>>,
     /// How many values there are, for the constraints on that.
     pub count: Option<usize>,
+    /// If the shape has no fixed one.
+    pub message: Option<String>,
 }
 
 struct Ready<'d> {
@@ -32,6 +35,8 @@ struct Ready<'d> {
 pub(crate) struct Bound<'d> {
     shapes: Vec<Ready<'d>>,
     targets: Vec<(ShapeId, Vec<Target<Node<'d>>>)>,
+    /// The queries of shapes, by their place, ready for the dataset.
+    queries: HashMap<(ShapeId, usize), Result<Select, String>>,
 }
 impl<'d> Bound<'d> {
     /// `known` are the classes that have shapes of their own, so that they are not checked as their superclass.
@@ -60,6 +65,15 @@ impl<'d> Bound<'d> {
                 n
             }
         };
+        let mut queries = HashMap::new();
+        for (id, s) in (0..).zip(&c.shapes) {
+            for (n, r) in s.rules.iter().enumerate() {
+                if let Rule::Sparql(q) = r {
+                    let ready = t.prepare(&q.select).map_err(|e| e.to_string());
+                    queries.insert((id, n), ready);
+                }
+            }
+        }
         let shapes = c.shapes.iter().map(|s| Ready {
             path: s.path.as_ref().map(|p| p.map(&mut node)),
             rules: s.rules.iter().map(|r| r.map(&mut node)).collect(),
@@ -74,11 +88,16 @@ impl<'d> Bound<'d> {
                 }
                 Target::SubjectsOf(n) => vec![Target::SubjectsOf(node(n))],
                 Target::ObjectsOf(n) => vec![Target::ObjectsOf(node(n))],
+                Target::Select(q) => vec![Target::Select(q.clone())],
             });
             (*id, all.collect())
         });
         let targets = targets.collect();
-        Bound { shapes, targets }
+        Bound {
+            shapes,
+            targets,
+            queries,
+        }
     }
     pub fn roots(&self) -> usize {
         self.targets.len()
@@ -96,15 +115,39 @@ pub(crate) struct Check<'c, 'd> {
     /// Where those of `sh:class` are: everything, as another file often says what a value is.
     pub all: &'c Part,
     pub known: Known<'d>,
+    /// Longest time for a query.
+    pub timeout: Option<Duration>,
 }
+/// Whether nodes conform to a shape. `None` if a query failed.
+type Conform<'d> = HashMap<Node<'d>, Option<bool>>;
+
 /// What was found out about nodes, by shape, and whether a path led to them. Without it, shapes that refer to the same
 /// one more than once, or paths that lead back, would take twice as long with each level.
 #[derive(Default)]
 pub(crate) struct Known<'d> {
     /// Whether they conform.
-    conform: RefCell<HashMap<(ShapeId, bool), HashMap<Node<'d>, bool>>>,
+    conform: RefCell<HashMap<(ShapeId, bool), Conform<'d>>>,
     /// Those whose results are reported.
     reported: RefCell<HashMap<(ShapeId, bool), HashSet<Node<'d>>>>,
+    /// The nodes for the queries, which run once for all of them.
+    waiting: RefCell<HashMap<(ShapeId, usize), Vec<Node<'d>>>>,
+    /// The queries that failed for one node, which do not run for others.
+    broken: RefCell<HashSet<(ShapeId, usize)>>,
+    /// Whether what [`Check::conforms`] said depends on a query that failed.
+    unsure: Cell<bool>,
+    /// Shapes that could not be checked, and why.
+    failed: RefCell<Vec<(ShapeId, String)>>,
+}
+impl Known<'_> {
+    pub fn failed(self) -> Vec<(ShapeId, String)> {
+        self.failed.into_inner()
+    }
+    fn fail(&self, shape: ShapeId, why: String) {
+        let mut all = self.failed.borrow_mut();
+        if !all.contains(&(shape, why.clone())) {
+            all.push((shape, why));
+        }
+    }
 }
 
 /// A node with the shape that it is checked for.
@@ -139,15 +182,111 @@ impl<'d> Check<'_, 'd> {
                     let all = t.subjects(p, None, self.part);
                     all.iter().flat_map(|s| t.values(s, p, self.part)).collect()
                 }
+                Target::Select(q) => {
+                    let ready = t.prepare(q);
+                    let all = ready.and_then(|q| t.select(&q, &[], self.part, self.timeout));
+                    match all {
+                        Ok(all) => all.into_iter().map(|s| s.this).collect(),
+                        Err(e) => {
+                            self.known.fail(*id, format!("sh:target: {e}"));
+                            vec![]
+                        }
+                    }
+                }
             };
             for focus in nodes {
-                if targets.len() == 1 && !matches!(target, Target::ObjectsOf(_))
+                if targets.len() == 1 && !matches!(target, Target::ObjectsOf(_) | Target::Select(_))
                     || seen.insert(focus.clone())
                 {
                     self.shape(*id, &focus, false, 0, false, found);
                 }
             }
         }
+        let waiting = std::mem::take(&mut *self.known.waiting.borrow_mut());
+        let mut waiting: Vec<_> = waiting.into_iter().collect();
+        waiting.sort_unstable_by_key(|w| w.0);
+        for ((shape, n), nodes) in waiting {
+            if let Rule::Sparql(q) = &self.shapes.shapes[shape as usize].rules[n] {
+                self.query(shape, n, q, &nodes, found);
+            }
+        }
+    }
+    /// Runs the query of a constraint, and returns whether it could.
+    fn query(
+        &self,
+        shape: ShapeId,
+        rule: usize,
+        q: &Sparql,
+        nodes: &[Node<'d>],
+        found: &mut Sink<'_, 'd>,
+    ) -> bool {
+        let t = self.triples;
+        let ready = match &self.shapes.queries[&(shape, rule)] {
+            Ok(q) => {
+                let all = t.select(q, nodes, self.part, self.timeout);
+                all.map_err(|e| e.to_string())
+            }
+            Err(e) => Err(e.clone()),
+        };
+        let all = match ready {
+            Ok(all) => all,
+            Err(e) => {
+                self.known.fail(shape, format!("sh:sparql: {e}"));
+                return false;
+            }
+        };
+        let mut done = true;
+        let is_node_shape = self.shapes.shapes[shape as usize].path.is_none();
+        for s in all {
+            if s.get("failure").is_some_and(|f| t.text(f) == "true") {
+                self.known
+                    .fail(shape, "sh:sparql: the query says that it failed".into());
+                done = false;
+                continue;
+            }
+            let message = match s.get("message") {
+                Some(m) => Some(t.text(m)),
+                None => q.message.as_ref().map(|m| self.filled(m, &s)),
+            };
+            let property = s.get("path").filter(|p| p.kind() == NodeKind::Iri);
+            found(Raw {
+                shape,
+                rule,
+                component: "SPARQL",
+                value: match s.get("value") {
+                    None if is_node_shape => Some(s.this.clone()),
+                    v => v.cloned(),
+                },
+                property: property.cloned(),
+                count: None,
+                message,
+                focus: s.this,
+            });
+        }
+        done
+    }
+    /// A message with the values of a solution in place of `{?name}` and `{$name}`.
+    fn filled(&self, message: &str, s: &Solution<'d>) -> String {
+        let mut out = String::new();
+        let mut rest = message;
+        while let Some(at) = rest.find('{') {
+            out.push_str(&rest[..at]);
+            rest = &rest[at..];
+            let name = rest[1..].strip_prefix(['?', '$']);
+            let name = name.and_then(|n| n.split_once('}')).map(|n| n.0);
+            let value = name.and_then(|n| Some((n, s.get(n)?)));
+            match value {
+                Some((name, v)) => {
+                    out.push_str(&self.triples.label(v));
+                    rest = &rest[name.len() + 3..];
+                }
+                None => {
+                    out.push('{');
+                    rest = &rest[1..];
+                }
+            }
+        }
+        out + rest
     }
     /// `inner` if a path led to the node, as in [`Self::walk`].
     fn conforms(&self, id: ShapeId, n: &Node<'d>, inner: bool, depth: usize) -> bool {
@@ -156,14 +295,24 @@ impl<'d> Check<'_, 'd> {
         if keep {
             let known = self.known.conform.borrow();
             if let Some(ok) = known.get(&(id, inner)).and_then(|k| k.get(n)) {
-                return *ok;
+                self.known
+                    .unsure
+                    .set(self.known.unsure.get() || ok.is_none());
+                return ok.unwrap_or(true);
             }
         }
+        let before = self.known.unsure.replace(false);
         let mut ok = true;
         self.shape(id, n, inner, depth, true, &mut |_| ok = false);
+        // one certain result is enough
+        let unsure = ok && self.known.unsure.get();
+        self.known.unsure.set(before || unsure);
         if keep {
             let mut known = self.known.conform.borrow_mut();
-            known.entry((id, inner)).or_default().insert(n.clone(), ok);
+            known
+                .entry((id, inner))
+                .or_default()
+                .insert(n.clone(), (!unsure).then_some(ok));
         }
         ok
     }
@@ -177,9 +326,11 @@ impl<'d> Check<'_, 'd> {
     fn walk(&self, path: &Path<Node<'d>>, from: &Node<'d>, inner: bool, out: &mut Vec<Node<'d>>) {
         match path {
             Path::Property(p) => {
-                let part = match inner && self.triples.is_type(p) {
-                    true => self.types,
-                    false => self.part,
+                let part = match inner {
+                    true if self.triples.is_type(p) => self.types,
+                    // the header of another file, on which this one depends
+                    true if self.triples.is_model(from) => self.all,
+                    _ => self.part,
                 };
                 if from.kind() != NodeKind::Literal {
                     out.append(&mut self.triples.values(from, p, part));
@@ -247,9 +398,19 @@ impl<'d> Check<'_, 'd> {
             depth,
             quiet,
         };
+        let unsure = &self.known.unsure;
+        let mut any = unsure.get();
         for (n, r) in s.rules.iter().enumerate() {
-            self.rule(n, r, &at, found);
+            unsure.set(false);
+            // says nothing if it cannot know
+            self.rule(n, r, &at, &mut |x| {
+                if !unsure.get() {
+                    found(x);
+                }
+            });
+            any |= quiet && unsure.get();
         }
+        unsure.set(any);
     }
 
     fn rule(&self, n: usize, rule: &Rule<Node<'d>>, at: &At<'_, 'd>, found: &mut Sink<'_, 'd>) {
@@ -272,6 +433,7 @@ impl<'d> Check<'_, 'd> {
             value: value.cloned(),
             property: None,
             count: None,
+            message: None,
         };
         let mut each = |ok: &dyn Fn(&Node<'d>) -> bool| {
             for v in values {
@@ -279,6 +441,14 @@ impl<'d> Check<'_, 'd> {
                     found(raw(Some(v)));
                 }
             }
+        };
+        // one shape that a value does not conform to is enough, whatever else is not known
+        let all_of = |all: &[ShapeId], v: &Node<'d>| {
+            let ok = all.iter().all(|s| conforms(s, v));
+            if !ok {
+                self.known.unsure.set(false);
+            }
+            ok
         };
         let t = self.triples;
         let length = |v: &Node<'d>| t.text(v).chars().count() as u64;
@@ -328,13 +498,13 @@ impl<'d> Check<'_, 'd> {
                 };
                 each(&|v| others.iter().all(|x| is(v, x, orders)));
             }
-            R::And(all) => each(&|v| all.iter().all(|s| conforms(s, v))),
+            R::And(all) => each(&|v| all_of(all, v)),
             R::Or(all) => each(&|v| all.iter().any(|s| conforms(s, v))),
             R::Xone(all) => each(&|v| all.iter().filter(|s| conforms(s, v)).count() == 1),
             R::Not(s) => each(&|v| !conforms(s, v)),
-            R::Node(s) => each(&|v| conforms(s, v)),
+            R::Node(s) => each(&|v| all_of(&[*s], v)),
             R::Property(s) if quiet => {
-                if !values.iter().all(|v| conforms(s, v)) {
+                if !values.iter().all(|v| all_of(&[*s], v)) {
                     found(raw(None));
                 }
             }
@@ -344,6 +514,18 @@ impl<'d> Check<'_, 'd> {
                         self.shape(*s, v, inner, depth + 1, false, found);
                     }
                 }
+            }
+            R::Sparql(q) if quiet => {
+                let done = !self.known.broken.borrow().contains(&(shape, n))
+                    && self.query(shape, n, q, std::slice::from_ref(focus), found);
+                if !done {
+                    self.known.broken.borrow_mut().insert((shape, n));
+                    self.known.unsure.set(true);
+                }
+            }
+            R::Sparql(_) => {
+                let mut waiting = self.known.waiting.borrow_mut();
+                waiting.entry((shape, n)).or_default().push(focus.clone());
             }
             R::Closed(allowed) => {
                 for v in values.iter().filter(|v| v.kind() != NodeKind::Literal) {

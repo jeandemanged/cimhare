@@ -14,13 +14,14 @@ def test_validate(ds: cgmes3.Dataset) -> None:
     # --8<-- [start:validate]
     report = ds.validate()
 
-    assert len(report.results) == 17
-    assert {r.shape_name for r in report.results} == {"IdentifiedObject.mRID-cardinality"}
-    assert {r.instance for r in report.results} == {ds.instance("SSH")}
+    violations = [r for r in report.results if r.severity == "Violation"]
+    assert len(violations) == 17
+    assert {r.shape_name for r in violations} == {"IdentifiedObject.mRID-cardinality"}
+    assert {r.instance for r in violations} == {ds.instance("SSH")}
 
     # as a table, a pyarrow.Table: needs pip install "cimhare[arrow]"
     table = report.to_arrow()
-    assert table.num_rows == 17
+    assert table.num_rows == len(report.results)
     # --8<-- [end:validate]
 
 
@@ -50,7 +51,7 @@ def test_scope(ds: cgmes3.Dataset) -> None:
 
     # what could not be checked
     assert not report.conforms
-    assert any(n.reason == "sh:sparql is not supported yet" for n in report.not_run)
+    assert [n.reason for n in report.not_run] == ["sh:length is not a constraint of SHACL"]
     # --8<-- [end:scope]
 
 
@@ -63,3 +64,14 @@ def test_own(ds: cgmes3.Dataset) -> None:
     assert sorted(r.value for r in report.results) == [45, 100]
     assert not report.not_run  # every rule ran
     # --8<-- [end:own]
+
+
+def test_sparql(ds: cgmes3.Dataset) -> None:
+    folder = HERE
+    # --8<-- [start:sparql]
+    shapes = cimhare.load_shapes(folder / "resistance.ttl")
+    report = ds.validate(shapes, scope="together", timeout=60)
+
+    [result] = report.results
+    assert result.message == "The resistance 0.24 is more than a tenth of the reactance 2."
+    # --8<-- [end:sparql]

@@ -27,6 +27,9 @@ pub(crate) struct Options {
     /// Run all shapes on each file alone, or on all files together, whatever they are for
     #[arg(long, value_enum)]
     scope: Option<Chosen>,
+    /// Longest time for each query in a shape
+    #[arg(long, value_name = "SECONDS")]
+    timeout: Option<f64>,
     /// Objects to list for each shape
     #[arg(long, value_name = "N", default_value_t = 3)]
     examples: usize,
@@ -50,6 +53,7 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
             Chosen::Together => Scope::Together,
         }),
         threads: common.threads,
+        timeout: crate::query::time_limit(o.timeout)?,
         ..ValidateOptions::default()
     };
     let report = validate(ds, &shapes, &options);
