@@ -1,4 +1,4 @@
-# 11. Profiles
+# 12. Profiles
 
 cimhare has no CIM class built in. All it knows comes from the profiles, and you can ask them too.
 

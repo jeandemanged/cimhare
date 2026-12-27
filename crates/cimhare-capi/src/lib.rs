@@ -9,11 +9,13 @@
 mod files;
 mod journal;
 mod model;
+mod query;
 mod support;
 mod typed;
 pub use files::*;
 pub use journal::*;
 pub use model::*;
+pub use query::*;
 pub use typed::*;
 
 use cimhare::binding::{self, Change, Model, ModelError, NewValue};
@@ -53,6 +55,10 @@ pub enum cimhare_status {
     ErrorEdit = 5,
     /// A mistake in cimhare. The handles in use should be freed.
     ErrorInternal = 6,
+    /// A query is not valid or not supported, or its evaluation failed.
+    ErrorQuery = 7,
+    /// A query took too long.
+    ErrorTimeout = 8,
 }
 
 /// Text: `len` bytes of UTF-8.
@@ -278,6 +284,9 @@ pub enum cimhare_type {
     Compound = 7,
     /// Text that is not valid for the type of the attribute.
     Invalid = 8,
+    /// IRI of something that is not an object, or `_:` and a label for something without one. Only in results
+    /// of queries.
+    Iri = 9,
 }
 /// An attribute or association end.
 #[repr(C)]

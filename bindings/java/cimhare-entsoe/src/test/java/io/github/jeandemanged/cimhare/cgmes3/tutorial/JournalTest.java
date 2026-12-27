@@ -13,7 +13,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Tutorial, chapter 6: docs/pages/tutorial/journal.md. */
+/** Tutorial, chapter 7: docs/pages/tutorial/journal.md. */
 class JournalTest extends MicroGrid {
     @Test
     void journal() {

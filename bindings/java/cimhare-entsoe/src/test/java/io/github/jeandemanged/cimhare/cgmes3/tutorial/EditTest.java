@@ -11,7 +11,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Tutorial, chapter 5: docs/pages/tutorial/edit.md. */
+/** Tutorial, chapter 6: docs/pages/tutorial/edit.md. */
 class EditTest extends MicroGrid {
     @Test
     void set() {

@@ -16,6 +16,8 @@ import_exception!(cimhare, ProfileError);
 import_exception!(cimhare, ReadError);
 import_exception!(cimhare, DifferenceError);
 import_exception!(cimhare, WriteError);
+import_exception!(cimhare, QueryError);
+import_exception!(cimhare, QueryTimeout);
 import_exception!(cimhare, EditError);
 import_exception!(cimhare, UnresolvedError);
 import_exception!(cimhare, DeleteRefused);
@@ -51,6 +53,13 @@ pub(crate) fn model(e: ModelError) -> PyErr {
         ModelError::Write(e) => WriteError::new_err(e.to_string()),
         ModelError::Edit(e) => EditError::new_err(e.to_string()),
         ModelError::Broken => PyRuntimeError::new_err(e.to_string()),
+    }
+}
+
+pub(crate) fn query(e: cimhare::query::QueryError) -> PyErr {
+    match e {
+        cimhare::query::QueryError::Timeout(_) => QueryTimeout::new_err(e.to_string()),
+        e => QueryError::new_err(e.to_string()),
     }
 }
 

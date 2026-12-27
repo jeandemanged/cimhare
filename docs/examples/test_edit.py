@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
-"""Tutorial, chapter 5: docs/pages/tutorial/edit.md."""
+"""Tutorial, chapter 6: docs/pages/tutorial/edit.md."""
 
 import cimhare
 from cimhare_entsoe import cgmes3

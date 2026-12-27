@@ -39,6 +39,7 @@ use arrow_schema::{ArrowError, DataType, Field, Schema};
 use crate::columns::{self, Column, Values};
 use crate::meta::{ClassId, Datatype, ProfileSet};
 use crate::names::{self, NameError};
+use crate::query::{Cell, Rows};
 use crate::store::{Dataset, ObjectId};
 
 /// Why a table or a file could not be made.
@@ -127,6 +128,68 @@ pub fn table(
         arrays.push(array);
     }
     Ok(RecordBatch::try_new(Arc::new(Schema::new(fields)), arrays)?)
+}
+
+/// The result of a query, one column per variable. The type of a column depends on its values:
+///
+/// | Values | Arrow type |
+/// | --- | --- |
+/// | numbers | `Int64` if all are integers, otherwise `Float64` |
+/// | Boolean | `Boolean` |
+/// | objects and other IRIs | `Dictionary(Int32, Utf8)`, the IRI |
+/// | enumeration | `Dictionary(Int32, Utf8)`, the literal's local name |
+/// | anything else, also mixed | `LargeUtf8` |
+///
+/// # Errors
+/// Only if Arrow refuses the data, which would be a bug.
+pub fn query_table(ds: &Dataset, rows: &Rows) -> Result<RecordBatch, ExportError> {
+    let (mut fields, mut arrays) = (vec![], vec![]);
+    for (i, name) in rows.names.iter().enumerate() {
+        let array = query_column(ds, rows, i);
+        fields.push(Field::new(name, array.data_type().clone(), true));
+        arrays.push(array);
+    }
+    let options = arrow_array::RecordBatchOptions::new().with_row_count(Some(rows.count));
+    let schema = Arc::new(Schema::new(fields));
+    Ok(RecordBatch::try_new_with_options(schema, arrays, &options)?)
+}
+fn query_column(ds: &Dataset, rows: &Rows, i: usize) -> ArrayRef {
+    let cells = || rows.iter().map(|r| r[i].as_ref());
+    let all = |f: fn(&Cell) -> bool| cells().flatten().all(f);
+    if cells().flatten().next().is_none() {
+        let empty: LargeStringArray = cells().map(|_| None::<&str>).collect();
+        Arc::new(empty)
+    } else if all(|c| matches!(c, Cell::Integer(_))) {
+        let integer = |c: Option<&Cell>| match c {
+            Some(Cell::Integer(x)) => Some(*x),
+            _ => None,
+        };
+        Arc::new(cells().map(integer).collect::<Int64Array>())
+    } else if all(|c| matches!(c, Cell::Integer(_) | Cell::Float(_))) {
+        let float = |c: Option<&Cell>| match c {
+            Some(Cell::Float(x)) => Some(*x),
+            Some(Cell::Integer(x)) => Some(*x as f64),
+            _ => None,
+        };
+        Arc::new(cells().map(float).collect::<Float64Array>())
+    } else if all(|c| matches!(c, Cell::Boolean(_))) {
+        let boolean = |c: Option<&Cell>| match c {
+            Some(Cell::Boolean(x)) => Some(*x),
+            _ => None,
+        };
+        Arc::new(cells().map(boolean).collect::<BooleanArray>())
+    } else if all(|c| matches!(c, Cell::Object(_) | Cell::Iri(_) | Cell::Blank(_)))
+        || all(|c| matches!(c, Cell::Literal(_)))
+    {
+        let mut b = StringDictionaryBuilder::<Int32Type>::new();
+        for c in cells() {
+            b.append_option(c.map(|c| c.text(ds)));
+        }
+        Arc::new(b.finish())
+    } else {
+        let text = |c: Option<&Cell>| c.map(|c| c.text(ds));
+        Arc::new(cells().map(text).collect::<LargeStringArray>())
+    }
 }
 
 /// The table of the objects whose class is exactly `class`, with [`default_columns`].

@@ -1,0 +1,1312 @@
+// SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+//! A dataset as RDF triples, made while a query reads them.
+//!
+//! - The default graph has the triples of all instances in scope, each once, and `rdfs:subClassOf` of the
+//!   profile set. Each named graph has those of one model, and its IRI is that of the model.
+//! - Only what the profile set declares is found through the columns and referrers of the store. The rest is
+//!   listed once, when a query first needs it: see [`Extra`].
+
+use crate::Values;
+use crate::term::*;
+use cimhare_meta::{Class, ClassId, Datatype, Primitive, PropertyId};
+use cimhare_store::{
+    Compound, Dataset, Fragment, Group, Instance, InstanceId, Object, ObjectId, Statement,
+    StatementValue, Value,
+};
+use hashbrown::{HashMap, HashSet};
+use spareval::{ExpressionTerm, InternalQuad, QueryableDataset};
+use std::cell::{OnceCell, RefCell};
+use std::convert::Infallible;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// Base of identifiers that are not IRIs, such as `_x`.
+pub(crate) const BASE: &str = "http://cimhare.invalid/#";
+const MD: &str = "http://iec.ch/TC57/61970-552/ModelDescription/1#";
+const DCAT: &str = "http://www.w3.org/ns/dcat#";
+const DCT: &str = "http://purl.org/dc/terms/";
+/// So many searches of one property by value, then its values are indexed.
+const SCANS: u32 = 4;
+
+type Triple<'d> = (Term<'d>, Term<'d>, Term<'d>);
+type Triples<'d> = Box<dyn Iterator<Item = Triple<'d>> + 'd>;
+
+/// Some instances, or all.
+#[derive(Clone, Debug)]
+pub(crate) struct Scope(Option<Rc<HashSet<InstanceId>>>);
+impl Scope {
+    fn has(&self, i: InstanceId) -> bool {
+        self.0.as_ref().is_none_or(|s| s.contains(&i))
+    }
+    fn of(ids: impl IntoIterator<Item = InstanceId>) -> Scope {
+        Scope(Some(Rc::new(ids.into_iter().collect())))
+    }
+}
+
+struct Graph<'d> {
+    name: Term<'d>,
+    scope: Scope,
+}
+
+/// Triples that the store has no quick way to: headers, values of compounds, and what the profile set
+/// does not declare.
+#[derive(Default)]
+struct Extra<'d> {
+    all: Vec<(Triple<'d>, InstanceId)>,
+    by_subject: HashMap<Term<'d>, Vec<u32>>,
+    by_predicate: HashMap<Term<'d>, Vec<u32>>,
+    by_object: HashMap<Term<'d>, Vec<u32>>,
+}
+impl<'d> Extra<'d> {
+    fn add(&mut self, t: Triple<'d>, instance: InstanceId) {
+        let n = self.all.len() as u32;
+        self.by_subject.entry(t.0.clone()).or_default().push(n);
+        self.by_predicate.entry(t.1.clone()).or_default().push(n);
+        self.by_object.entry(t.2.clone()).or_default().push(n);
+        self.all.push((t, instance));
+    }
+    fn find(&self, w: &Wanted<'_, 'd>, scope: &Scope) -> Vec<Triple<'d>> {
+        let keys = [
+            w.s.map(|s| self.by_subject.get(s)),
+            w.o.map(|o| self.by_object.get(o)),
+            w.p.map(|p| self.by_predicate.get(p)),
+        ];
+        let shortest = keys
+            .into_iter()
+            .flatten()
+            .map(|l| l.map_or(&[][..], Vec::as_slice))
+            .min_by_key(|l| l.len());
+        let fits = |(t, i): &&(Triple<'d>, InstanceId)| scope.has(*i) && w.fits(t);
+        let found = |x: &(Triple<'d>, InstanceId)| x.0.clone();
+        let mut out: Vec<_> = match shortest {
+            Some(l) => {
+                let all = l.iter().map(|n| &self.all[*n as usize]);
+                all.filter(fits).map(found).collect()
+            }
+            None => self.all.iter().filter(fits).map(found).collect(),
+        };
+        once(&mut out);
+        out
+    }
+}
+/// Drops repeated triples.
+fn once(all: &mut Vec<Triple<'_>>) {
+    match all.len() {
+        0 | 1 => {}
+        2..16 => {
+            let mut n = 1;
+            while n < all.len() {
+                if all[..n].contains(&all[n]) {
+                    all.remove(n);
+                } else {
+                    n += 1;
+                }
+            }
+        }
+        _ => {
+            let mut seen = HashSet::with_capacity(all.len());
+            all.retain(|t| seen.insert(t.clone()));
+        }
+    }
+}
+
+/// What a query looks for. Absent parts can be anything.
+#[derive(Clone, Copy)]
+struct Wanted<'w, 'd> {
+    s: Option<&'w Term<'d>>,
+    p: Option<&'w Term<'d>>,
+    o: Option<&'w Term<'d>>,
+}
+impl<'d> Wanted<'_, 'd> {
+    fn fits(&self, t: &Triple<'d>) -> bool {
+        self.s.is_none_or(|s| *s == t.0)
+            && self.p.is_none_or(|p| *p == t.1)
+            && self.o.is_none_or(|o| *o == t.2)
+    }
+}
+
+type ByValue<'d> = Rc<HashMap<Term<'d>, Vec<ObjectId>>>;
+enum Search<'d> {
+    Count(u32),
+    Index(ByValue<'d>),
+}
+
+struct Inner<'d> {
+    ds: &'d Dataset,
+    text: bool,
+    default: Scope,
+    graphs: Vec<Graph<'d>>,
+    /// Models by the key of their id.
+    models: HashMap<String, u32>,
+    /// Their ids; empty for an instance without one.
+    model_ids: Vec<&'d str>,
+    /// Classes, properties, literals and models that are also objects, which is odd but possible.
+    objects_too: HashMap<Term<'d>, ObjectId>,
+    /// Groups by the term of their class.
+    groups: HashMap<Term<'d>, Vec<Group<'d>>>,
+    has_undeclared: bool,
+    headers: Extra<'d>,
+    loose: OnceCell<Extra<'d>>,
+    searches: RefCell<HashMap<PropertyId, Search<'d>>>,
+}
+
+/// Cheap to clone.
+#[derive(Clone)]
+pub(crate) struct View<'d>(Rc<Inner<'d>>);
+
+/// The same for all spellings of a model id.
+fn key(id: &str) -> &str {
+    let id = id.strip_prefix("urn:uuid:").unwrap_or(id);
+    let id = id.strip_prefix('#').unwrap_or(id);
+    id.strip_prefix('_').unwrap_or(id)
+}
+fn iri(s: &str) -> oxrdf::Term {
+    oxrdf::NamedNode::new_unchecked(s).into()
+}
+/// An identifier as an IRI.
+fn absolute(id: &str) -> oxrdf::Term {
+    match id.contains(':') {
+        true => iri(id),
+        false => iri(&format!("{BASE}{}", id.strip_prefix('#').unwrap_or(id))),
+    }
+}
+
+impl<'d> View<'d> {
+    pub fn new(ds: &'d Dataset, instances: Option<&[InstanceId]>, values: Values) -> View<'d> {
+        let default = match instances {
+            Some(i) => Scope::of(i.iter().copied()),
+            None => Scope(None),
+        };
+        let mut inner = Inner {
+            ds,
+            text: values == Values::Text,
+            default,
+            graphs: vec![],
+            models: HashMap::new(),
+            model_ids: vec![],
+            objects_too: HashMap::new(),
+            groups: HashMap::new(),
+            has_undeclared: false,
+            headers: Extra::default(),
+            loose: OnceCell::new(),
+            searches: RefCell::default(),
+        };
+        let set = ds.profile_set();
+        let iris = set
+            .classes()
+            .map(|c| (Term::Class(c.id()), c.iri()))
+            .chain(
+                set.attributes()
+                    .map(|a| (Term::Property(PropertyId::Attribute(a.id())), a.iri())),
+            )
+            .chain(
+                set.ends()
+                    .map(|e| (Term::Property(PropertyId::End(e.id())), e.iri())),
+            )
+            .chain(
+                set.enumerations()
+                    .flat_map(|e| e.literals())
+                    .map(|l| (Term::Literal(l.id()), l.iri())),
+            );
+        for (t, iri) in iris {
+            if let Some(o) = ds.object(iri) {
+                inner.objects_too.insert(t, o.id());
+            }
+        }
+        let mut scopes: Vec<(Term<'d>, Vec<InstanceId>)> = vec![];
+        let chosen = ds.instances().filter(|i| inner.default.has(i.id()));
+        let chosen: Vec<Instance<'d>> = chosen.collect();
+        for i in &chosen {
+            let n = scopes.len() as u32;
+            let Some(id) = i.info().model.as_deref().filter(|m| !m.is_empty()) else {
+                scopes.push((nameless(*i), vec![i.id()]));
+                inner.model_ids.push("");
+                continue;
+            };
+            let known = *inner.models.entry(key(id).to_owned()).or_insert(n);
+            if known < n {
+                scopes[known as usize].1.push(i.id());
+                continue;
+            }
+            let name = Term::Model(n);
+            if let Some(o) = ds.object(id) {
+                inner.objects_too.insert(name.clone(), o.id());
+            }
+            scopes.push((name, vec![i.id()]));
+            inner.model_ids.push(id);
+        }
+        for (name, ids) in scopes {
+            let name = inner.canonical(name);
+            let scope = Scope::of(ids);
+            inner.graphs.push(Graph { name, scope });
+        }
+        for g in ds.groups() {
+            let i = g.instance().id();
+            inner.has_undeclared |= g.has_undeclared();
+            if inner.default.has(i)
+                && let Some(class) = inner.class_of(g)
+            {
+                inner.groups.entry(class).or_default().push(g);
+            }
+        }
+        let mut headers = Extra::default();
+        for i in chosen {
+            inner.header(i, &mut headers);
+        }
+        inner.headers = headers;
+        View(Rc::new(inner))
+    }
+
+    /// Only these models: those of the default graph, and the named graphs. `Err` has the first one that is
+    /// not there.
+    pub fn restrict(
+        &mut self,
+        default: &[oxrdf::NamedNode],
+        named: &[oxrdf::NamedNode],
+    ) -> Result<(), String> {
+        let find = |n: &oxrdf::NamedNode| {
+            let term = self.0.intern_iri(n.as_str());
+            let at = self.0.graphs.iter().position(|g| g.name == term);
+            at.ok_or_else(|| n.as_str().to_owned())
+        };
+        let default: Vec<_> = default.iter().map(find).collect::<Result<_, _>>()?;
+        let named: Vec<_> = named.iter().map(find).collect::<Result<_, _>>()?;
+        if let Some(inner) = Rc::get_mut(&mut self.0) {
+            let of = |g: &usize| inner.graphs[*g].scope.0.iter().flat_map(|s| s.iter());
+            inner.default = Scope::of(default.iter().flat_map(of).copied());
+            let keep: HashSet<usize> = named.into_iter().collect();
+            let mut at = 0..;
+            inner
+                .graphs
+                .retain(|_| at.next().is_some_and(|n| keep.contains(&n)));
+        }
+        Ok(())
+    }
+
+    pub fn intern(&self, t: oxrdf::Term) -> Term<'d> {
+        let inner = &*self.0;
+        match t {
+            oxrdf::Term::NamedNode(n) => inner.intern_iri(n.as_str()),
+            oxrdf::Term::BlankNode(b) => match Blank::from_label(b.as_str()) {
+                Some(b) => Term::Blank(b),
+                None => Term::Other(Arc::new(b.into())),
+            },
+            oxrdf::Term::Literal(l) => {
+                let (text, datatype, language) = l.destruct();
+                match (language, datatype) {
+                    (Some(l), _) => Term::Lang(text.into(), l.into()),
+                    (None, Some(d)) => Term::typed(text.into(), d.as_str()),
+                    (None, None) => Term::Text(text.into(), Primitive::String),
+                }
+            }
+        }
+    }
+    pub fn term(&self, t: &Term<'d>) -> oxrdf::Term {
+        let ds = self.0.ds;
+        let set = ds.profile_set();
+        let literal = |text: &str, p: Primitive| -> oxrdf::Term {
+            let datatype = oxrdf::NamedNode::new_unchecked(format!("{XSD}{}", xsd(p)));
+            oxrdf::Literal::new_typed_literal(text, datatype).into()
+        };
+        match t {
+            Term::Object(o) => absolute(&ds.object_by_id(*o).iri()),
+            Term::Model(n) => absolute(self.0.model_ids[*n as usize]),
+            Term::Type => iri(TYPE),
+            Term::SubClassOf => iri(SUB_CLASS_OF),
+            Term::Class(c) => iri(set.class(*c).iri()),
+            Term::Property(PropertyId::Attribute(a)) => iri(set.attribute(*a).iri()),
+            Term::Property(PropertyId::End(e)) => iri(set.end(*e).iri()),
+            Term::Literal(l) => iri(set.literal(*l).iri()),
+            Term::Iri(i) => iri(i),
+            Term::Blank(b) => oxrdf::BlankNode::new_unchecked(b.label()).into(),
+            Term::Float(x) => literal(&number(x.0), Primitive::Float),
+            Term::Decimal(x) => literal(&number(x.0), Primitive::Decimal),
+            Term::Integer(i) => literal(&i.to_string(), Primitive::Integer),
+            Term::Boolean(b) => literal(&b.to_string(), Primitive::Boolean),
+            Term::Text(t, Primitive::String) => {
+                oxrdf::Literal::new_simple_literal(t.to_string()).into()
+            }
+            Term::Text(t, p) => literal(t, *p),
+            Term::Lang(t, l) => oxrdf::Literal::new_language_tagged_literal_unchecked(
+                t.to_string(),
+                l.to_ascii_lowercase(),
+            )
+            .into(),
+            Term::Other(t) => (**t).clone(),
+        }
+    }
+    /// The IRI of the same thing as the view gives it.
+    pub fn canonical_iri(&self, n: &str) -> Option<oxrdf::NamedNode> {
+        match self.term(&self.0.intern_iri(n)) {
+            oxrdf::Term::NamedNode(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    // --- what is there, for warnings
+
+    /// Whether a triple can have this predicate.
+    pub fn knows_property(&self, iri: &str) -> bool {
+        let inner = &*self.0;
+        match inner.intern_iri(iri) {
+            Term::Property(_) | Term::Type | Term::SubClassOf => true,
+            t => {
+                inner.headers.by_predicate.contains_key(&t)
+                    || [MD, DCAT, DCT].iter().any(|n| iri.starts_with(n))
+                    || inner.has_undeclared && self.loose().by_predicate.contains_key(&t)
+            }
+        }
+    }
+    pub fn knows_class(&self, iri: &str) -> bool {
+        let inner = &*self.0;
+        let t = inner.intern_iri(iri);
+        matches!(t, Term::Class(_))
+            || inner.groups.contains_key(&t)
+            || inner.headers.by_object.contains_key(&t)
+            || [MD, DCAT].iter().any(|n| iri.starts_with(n))
+            || inner.has_undeclared && self.loose().by_object.contains_key(&t)
+    }
+    /// Whether no object has exactly this class, but some have a subclass of it.
+    pub fn has_only_subclasses(&self, iri: &str) -> bool {
+        let Term::Class(c) = self.0.intern_iri(iri) else {
+            return false;
+        };
+        let has = |c: Class<'_>| self.0.groups.contains_key(&Term::Class(c.id()));
+        let class = self.0.ds.profile_set().class(c);
+        !has(class) && class.descendants().any(has)
+    }
+
+    // --- triples
+
+    fn loose(&self) -> &Extra<'d> {
+        self.0.loose.get_or_init(|| self.0.find_loose())
+    }
+
+    fn find(&self, w: Wanted<'_, 'd>, scope: &Scope, schema: bool) -> Triples<'d> {
+        let inner = &self.0;
+        let mut out = vec![];
+        if schema {
+            inner.schema(&w, &mut out);
+        }
+        match (w.s, w.p, w.o) {
+            (Some(Term::Object(o)), ..) => {
+                inner.of_object(inner.ds.object_by_id(*o), &w, scope, &mut out);
+            }
+            (Some(Term::Blank(b)), ..) => out.extend(match b.root {
+                Root::Header(_) => inner.headers.find(&w, scope),
+                _ => self.loose().find(&w, scope),
+            }),
+            (Some(_), ..) => out.extend(inner.headers.find(&w, scope)),
+            (None, Some(p), _) => return Box::new(self.of_property(p, w, scope, out)),
+            (None, None, Some(target @ Term::Object(o))) => {
+                let to = inner.ds.object_by_id(*o);
+                for (e, from) in to.referrers() {
+                    if inner.refers(from, e, *o, scope) {
+                        let p = inner.property(PropertyId::End(e));
+                        out.push((Term::Object(from.id()), p, target.clone()));
+                    }
+                }
+                out.extend(inner.headers.find(&w, scope));
+                out.extend(self.loose().find(&w, scope));
+                if inner.objects_too.values().any(|x| x == o) {
+                    // also the class or the literal of something
+                    out.extend(self.objects(Some(target.clone()), scope));
+                }
+                once(&mut out);
+            }
+            (None, None, o) => {
+                let all: Triples<'d> = match o {
+                    Some(o) => Box::new(self.objects(Some(o.clone()), scope)),
+                    None => Box::new(self.objects(None, scope)),
+                };
+                let extra = [&inner.headers, self.loose()].into_iter();
+                // those of objects are in `all`
+                let of_object = |t: &Triple<'d>| match t.0 {
+                    Term::Object(o) => inner.ds.object_by_id(o).is_resolved(),
+                    _ => false,
+                };
+                let extra = extra.flat_map(|e| e.find(&w, scope));
+                out.extend(extra.filter(|t| !of_object(t)));
+                once(&mut out);
+                return Box::new(out.into_iter().chain(all));
+            }
+        }
+        once(&mut out);
+        Box::new(out.into_iter())
+    }
+    /// Triples of all objects; `o` is the object of the triple.
+    fn objects(
+        &self,
+        o: Option<Term<'d>>,
+        scope: &Scope,
+    ) -> impl Iterator<Item = Triple<'d>> + use<'d> {
+        let (view, scope) = (self.clone(), scope.clone());
+        self.0.ds.objects().flat_map(move |x| {
+            let w = Wanted {
+                s: None,
+                p: None,
+                o: o.as_ref(),
+            };
+            let mut out = vec![];
+            view.0.of_object(x, &w, &scope, &mut out);
+            once(&mut out);
+            out
+        })
+    }
+
+    /// Triples with this property, from any subject. `first` are others that are part of the result.
+    fn of_property(
+        &self,
+        p: &Term<'d>,
+        w: Wanted<'_, 'd>,
+        scope: &Scope,
+        first: Vec<Triple<'d>>,
+    ) -> Triples<'d> {
+        let inner = &self.0;
+        let mut out = first;
+        out.extend(inner.headers.find(&w, scope));
+        let set = inner.ds.profile_set();
+        let of_compound = match (p, w.o) {
+            (Term::Type, Some(Term::Class(c))) => set.class(*c).is_compound(),
+            (Term::Type, None) => true,
+            (Term::Property(PropertyId::Attribute(a)), _) => {
+                set.attribute(*a).declaring_class().is_compound()
+            }
+            _ => false,
+        };
+        if inner.has_undeclared || of_compound {
+            let same = |t: &Triple<'d>| inner.is_declared(t, scope);
+            let loose = self.loose().find(&w, scope);
+            out.extend(loose.into_iter().filter(|t| !same(t)));
+        }
+        once(&mut out);
+        let out = out.into_iter();
+        let ds = inner.ds;
+        match (p, w.o) {
+            (Term::Type, class) => {
+                let groups: Vec<Group<'d>> = match class {
+                    Some(c) => inner.groups.get(c).cloned().unwrap_or_default(),
+                    None => inner.groups.values().flatten().copied().collect(),
+                };
+                let inside = scope.clone();
+                let groups = groups.into_iter();
+                let groups = groups.filter(move |g| inside.has(g.instance().id()));
+                let (view, scope) = (self.clone(), scope.clone());
+                Box::new(out.chain(groups.flat_map(move |g| {
+                    let class = view.0.class_of(g);
+                    let (view, scope) = (view.clone(), scope.clone());
+                    g.fragments().filter_map(move |f| {
+                        let class = class.clone()?;
+                        let said = |f: Fragment<'d>| view.0.class_of_fragment(f);
+                        let mut before = view.0.before(f, &scope);
+                        let known = before.any(|b| said(b).as_ref() == Some(&class));
+                        (!known).then(|| (Term::Object(f.object().id()), Term::Type, class))
+                    })
+                })))
+            }
+            (Term::Property(PropertyId::End(e)), Some(target)) => {
+                let Term::Object(o) = target else {
+                    return Box::new(out);
+                };
+                let (view, scope, e, o) = (self.clone(), scope.clone(), *e, *o);
+                let from = ds.object_by_id(o).referrers();
+                let from = from.filter(move |r| r.0 == e && view.0.refers(r.1, e, o, &scope));
+                let p = p.clone();
+                Box::new(out.chain(
+                    from.map(move |(_, r)| (Term::Object(r.id()), p.clone(), Term::Object(o))),
+                ))
+            }
+            (Term::Property(q), None) => Box::new(out.chain(self.column(*q, scope))),
+            (Term::Property(q), Some(value)) => {
+                if scope.0.is_none()
+                    && let Some(index) = self.search(*q)
+                {
+                    let found = index.get(value).cloned().unwrap_or_default();
+                    let (p, value) = (p.clone(), value.clone());
+                    let found = found.into_iter().map(Term::Object);
+                    return Box::new(out.chain(found.map(move |s| (s, p.clone(), value.clone()))));
+                }
+                let value = value.clone();
+                Box::new(out.chain(self.column(*q, scope).filter(move |t| t.2 == value)))
+            }
+            _ => Box::new(out),
+        }
+    }
+    /// All values of a declared property of objects, each triple once.
+    fn column(&self, q: PropertyId, scope: &Scope) -> impl Iterator<Item = Triple<'d>> + use<'d> {
+        let (view, scope) = (self.clone(), scope.clone());
+        let groups = self.0.ds.groups();
+        let (inside, p) = (scope.clone(), self.0.property(q));
+        let groups =
+            groups.filter(move |g| inside.has(g.instance().id()) && g.properties().any(|x| x == q));
+        groups.flat_map(Group::fragments).flat_map(move |f| {
+            let mut values = view.0.values(f, q);
+            let single = values.len() <= 1;
+            for b in view.0.before(f, &scope) {
+                let known = view.0.values(b, q);
+                values.retain(|v| !known.contains(v));
+            }
+            if !single {
+                let mut seen = HashSet::new();
+                values.retain(|v| seen.insert(v.clone()));
+            }
+            let (s, p) = (Term::Object(f.object().id()), p.clone());
+            values
+                .into_iter()
+                .map(move |v| (s.clone(), p.clone(), v))
+                .collect::<Vec<_>>()
+        })
+    }
+    /// Objects by the value of a property, once it was searched a few times.
+    fn search(&self, q: PropertyId) -> Option<ByValue<'d>> {
+        let mut searches = self.0.searches.borrow_mut();
+        let s = searches.entry(q).or_insert(Search::Count(0));
+        match s {
+            Search::Index(i) => return Some(i.clone()),
+            Search::Count(n) if *n < SCANS => {
+                *n += 1;
+                return None;
+            }
+            Search::Count(_) => {}
+        }
+        let mut index: HashMap<Term<'d>, Vec<ObjectId>> = HashMap::new();
+        for (s, _, v) in self.column(q, &Scope(None)) {
+            if let Term::Object(s) = s {
+                index.entry(v).or_default().push(s);
+            }
+        }
+        let index = Rc::new(index);
+        *s = Search::Index(index.clone());
+        Some(index)
+    }
+}
+
+/// The model of an instance without an id.
+fn nameless<'d>(i: Instance<'d>) -> Term<'d> {
+    Term::Blank(Blank {
+        root: Root::Header(i.id().index() as u32),
+        path: [].into(),
+    })
+}
+
+impl<'d> Inner<'d> {
+    /// The object with the IRI of this term if there is one, otherwise the term.
+    fn canonical(&self, t: Term<'d>) -> Term<'d> {
+        if self.objects_too.is_empty() {
+            return t;
+        }
+        self.objects_too.get(&t).map_or(t, |o| Term::Object(*o))
+    }
+    fn class(&self, c: ClassId) -> Term<'d> {
+        self.canonical(Term::Class(c))
+    }
+    fn property(&self, p: PropertyId) -> Term<'d> {
+        self.canonical(Term::Property(p))
+    }
+    fn class_iri(&self, class: Option<Class<'d>>, iri: &'d str) -> Option<Term<'d>> {
+        match class {
+            Some(c) => Some(self.class(c.id())),
+            None => (!iri.is_empty()).then(|| self.intern_text(iri)),
+        }
+    }
+    fn class_of(&self, g: Group<'d>) -> Option<Term<'d>> {
+        self.class_iri(g.class(), g.class_iri())
+    }
+    fn class_of_fragment(&self, f: Fragment<'d>) -> Option<Term<'d>> {
+        self.class_iri(f.class(), f.class_iri())
+    }
+    /// `None` for an IRI that nothing in the dataset has.
+    fn known_iri(&self, s: &str) -> Option<Term<'d>> {
+        let id = s.strip_prefix(BASE).unwrap_or(s);
+        if let Some(o) = self.ds.object(id) {
+            return Some(Term::Object(o.id()));
+        }
+        if let Some(m) = self.models.get(key(id)) {
+            return Some(Term::Model(*m));
+        }
+        let set = self.ds.profile_set();
+        Some(match s {
+            TYPE => Term::Type,
+            SUB_CLASS_OF => Term::SubClassOf,
+            _ => {
+                if let Some(c) = set.class_by_iri(s) {
+                    Term::Class(c.id())
+                } else if let Some(p) = set.property_by_iri(s) {
+                    Term::Property(p)
+                } else {
+                    Term::Literal(set.literal_by_iri(s)?.id())
+                }
+            }
+        })
+    }
+    fn intern_iri(&self, s: &str) -> Term<'d> {
+        let known = self.known_iri(s);
+        known.unwrap_or_else(|| Term::Iri(s.to_owned().into()))
+    }
+    /// The same without a copy.
+    fn intern_text(&self, s: &'d str) -> Term<'d> {
+        self.known_iri(s).unwrap_or(Term::Iri(Str::Ref(s)))
+    }
+
+    /// The value as a term.
+    fn value(&self, v: Value<'d>, datatype: Datatype) -> Term<'d> {
+        let primitive = match datatype {
+            Datatype::Primitive(p) => p,
+            _ => Primitive::String,
+        };
+        let text = |s: String| Term::Text(s.into(), Primitive::String);
+        match v {
+            Value::Float(x) if self.text => text(number(x)),
+            Value::Float(x) if primitive == Primitive::Decimal && x.is_finite() => {
+                Term::Decimal(Decimal(x))
+            }
+            Value::Float(x) => Term::Float(Float(x)),
+            Value::Integer(i) if self.text => text(i.to_string()),
+            Value::Integer(i) => Term::Integer(i),
+            Value::Boolean(b) if self.text => text(b.to_string()),
+            Value::Boolean(b) => Term::Boolean(b),
+            Value::Literal(l) => self.canonical(Term::Literal(l)),
+            Value::LangText { text, language } => Term::Lang(Str::Ref(text), Str::Ref(language)),
+            Value::Compound(c) => Term::Blank(compound(c)),
+            Value::Invalid(s) if matches!(datatype, Datatype::Enumeration(_)) => {
+                self.intern_text(s)
+            }
+            Value::Text(s) | Value::Invalid(s) if self.text => {
+                Term::Text(Str::Ref(s), Primitive::String)
+            }
+            Value::Text(s) | Value::Invalid(s) => Term::literal(Str::Ref(s), primitive),
+            // a new kind of value, which this crate would have to learn first
+            v => text(format!("{v:?}")),
+        }
+    }
+    /// What one instance says of one property of an object, as declared.
+    fn values(&self, f: Fragment<'d>, q: PropertyId) -> Vec<Term<'d>> {
+        match q {
+            PropertyId::Attribute(a) => {
+                let datatype = self.ds.profile_set().attribute(a).datatype();
+                f.values_of(a).map(|v| self.value(v, datatype)).collect()
+            }
+            PropertyId::End(e) => f.references_of(e).map(Term::Object).collect(),
+        }
+    }
+    /// Fragments of the same object that come before this one.
+    fn before(
+        &self,
+        f: Fragment<'d>,
+        scope: &Scope,
+    ) -> impl Iterator<Item = Fragment<'d>> + use<'d> {
+        let (at, scope) = (f.position(), scope.clone());
+        let all = f.object().fragments();
+        all.take_while(move |x| x.position() != at)
+            .filter(move |x| scope.has(x.instance().id()))
+    }
+    /// Whether an instance in scope writes this reference.
+    fn refers(
+        &self,
+        from: Object<'d>,
+        e: cimhare_meta::EndId,
+        to: ObjectId,
+        scope: &Scope,
+    ) -> bool {
+        scope.0.is_none()
+            || from
+                .fragments()
+                .filter(|f| scope.has(f.instance().id()))
+                .any(|f| f.references_of(e).any(|o| o == to))
+    }
+    /// Whether the columns have the triple too.
+    fn is_declared(&self, t: &Triple<'d>, scope: &Scope) -> bool {
+        let Term::Object(o) = t.0 else { return false };
+        let mut said = self.ds.object_by_id(o).fragments();
+        said.any(|f| {
+            scope.has(f.instance().id())
+                && match t.1 {
+                    Term::Type => self.class_of_fragment(f).as_ref() == Some(&t.2),
+                    Term::Property(q) => self.values(f, q).contains(&t.2),
+                    _ => false,
+                }
+        })
+    }
+
+    /// Triples of one object, possibly repeated.
+    fn of_object(
+        &self,
+        x: Object<'d>,
+        w: &Wanted<'_, 'd>,
+        scope: &Scope,
+        out: &mut Vec<Triple<'d>>,
+    ) {
+        let s = Term::Object(x.id());
+        let fits = |o: &Term<'d>| w.o.is_none_or(|x| x == o);
+        for f in x.fragments().filter(|f| scope.has(f.instance().id())) {
+            if w.p.is_none_or(|p| *p == Term::Type)
+                && let Some(c) = self.class_of_fragment(f).filter(fits)
+            {
+                out.push((s.clone(), Term::Type, c));
+            }
+            match w.p {
+                None => {
+                    let set = self.ds.profile_set();
+                    for (a, v) in f.attributes() {
+                        let v = self.value(v, set.attribute(a).datatype());
+                        if fits(&v) {
+                            let p = self.property(PropertyId::Attribute(a));
+                            out.push((s.clone(), p, v));
+                        }
+                    }
+                    for (e, o) in f.references() {
+                        let o = Term::Object(o);
+                        if fits(&o) {
+                            out.push((s.clone(), self.property(PropertyId::End(e)), o));
+                        }
+                    }
+                }
+                Some(p @ Term::Property(q)) => {
+                    let values = self.values(f, *q).into_iter().filter(fits);
+                    out.extend(values.map(|v| (s.clone(), p.clone(), v)));
+                }
+                Some(_) => {}
+            }
+            if self.has_undeclared {
+                let (t, r) = f.position();
+                let place = Blank {
+                    root: Root::Fragment(t, r),
+                    path: [].into(),
+                };
+                for (n, u) in f.undeclared().enumerate() {
+                    let p = self.intern_text(u.predicate);
+                    if w.p.is_none_or(|x| *x == p) {
+                        let v = self.statement(&u, &place, n);
+                        if fits(&v) {
+                            out.push((s.clone(), p, v));
+                        }
+                    }
+                }
+            }
+        }
+        if !self.objects_too.is_empty() {
+            // it is also a model
+            let w = Wanted { s: Some(&s), ..*w };
+            out.extend(self.headers.find(&w, scope));
+        }
+    }
+    /// Type of a property in a header, which some profile sets declare.
+    fn primitive(&self, predicate: &str) -> Primitive {
+        let set = self.ds.profile_set();
+        match set.property_by_iri(predicate) {
+            Some(PropertyId::Attribute(a)) if !self.text => match set.attribute(a).datatype() {
+                Datatype::Primitive(p) => p,
+                _ => Primitive::String,
+            },
+            _ => Primitive::String,
+        }
+    }
+    /// Value of statement `n` at a place.
+    fn statement(&self, u: &Statement<'d>, place: &Blank, n: usize) -> Term<'d> {
+        match &u.value {
+            StatementValue::Object(o) => Term::Object(*o),
+            StatementValue::Iri(i) => self.intern_text(i),
+            StatementValue::Text {
+                text,
+                datatype,
+                language,
+            } => match (language, datatype) {
+                (Some(l), _) => Term::Lang(Str::Ref(text), Str::Ref(l)),
+                (None, Some(d)) => Term::typed(Str::Ref(text), d),
+                (None, None) => Term::literal(Str::Ref(text), self.primitive(u.predicate)),
+            },
+            _ => Term::Blank(place.inside(n)),
+        }
+    }
+
+    fn schema(&self, w: &Wanted<'_, 'd>, out: &mut Vec<Triple<'d>>) {
+        if w.p.is_some_and(|p| *p != Term::SubClassOf) {
+            return;
+        }
+        let set = self.ds.profile_set();
+        // a class that is also an object has the term of the object
+        let class = |t: &Term<'d>| match t {
+            Term::Class(c) => Some(*c),
+            t @ Term::Object(_) if !self.objects_too.is_empty() => {
+                set.classes().map(|c| c.id()).find(|c| self.class(*c) == *t)
+            }
+            _ => None,
+        };
+        let mut add = |c: Class<'_>, d: Class<'_>| {
+            let t = (self.class(c.id()), Term::SubClassOf, self.class(d.id()));
+            if w.fits(&t) {
+                out.push(t);
+            }
+        };
+        match (w.s, w.o) {
+            (Some(s), _) => {
+                if let Some(c) = class(s).map(|c| set.class(c)) {
+                    c.superclasses().for_each(|d| add(c, d));
+                }
+            }
+            (None, Some(o)) => {
+                if let Some(d) = class(o).map(|c| set.class(c)) {
+                    d.descendants().for_each(|c| {
+                        if c.superclasses().any(|x| x.id() == d.id()) {
+                            add(c, d);
+                        }
+                    });
+                }
+            }
+            (None, None) => {
+                for c in set.classes() {
+                    c.superclasses().for_each(|d| add(c, d));
+                }
+            }
+        }
+    }
+
+    // --- what has to be listed
+
+    fn header(&self, i: Instance<'d>, out: &mut Extra<'d>) {
+        let place = Blank {
+            root: Root::Header(i.id().index() as u32),
+            path: [].into(),
+        };
+        let statements: Vec<_> = i.header().collect();
+        let id = i.info().model.as_deref().filter(|m| !m.is_empty());
+        if id.is_none() && statements.is_empty() {
+            return;
+        }
+        let model = id.map_or_else(|| nameless(i), |id| self.intern_text(id));
+        let starts = |n: &[&str]| {
+            let mut all = statements.iter();
+            all.any(|s| n.iter().any(|n| s.predicate.starts_with(n)))
+        };
+        // as the writer does
+        let class = match !starts(&[MD]) && starts(&[DCAT, DCT]) {
+            true => format!("{DCAT}Dataset"),
+            false => format!("{MD}FullModel"),
+        };
+        let class = self.intern_iri(&class);
+        out.add((model.clone(), Term::Type, class), i.id());
+        self.list(&model, &place, &statements, i.id(), true, out);
+    }
+    /// Adds statements, and those inside them. `own`: also those directly at the place.
+    fn list(
+        &self,
+        s: &Term<'d>,
+        place: &Blank,
+        statements: &[Statement<'d>],
+        i: InstanceId,
+        own: bool,
+        out: &mut Extra<'d>,
+    ) {
+        for (n, u) in statements.iter().enumerate() {
+            let v = self.statement(u, place, n);
+            if own {
+                out.add((s.clone(), self.intern_text(u.predicate), v.clone()), i);
+            }
+            if let StatementValue::Nested(inner) = &u.value {
+                self.list(&v, &place.inside(n), inner, i, true, out);
+            }
+        }
+    }
+    fn find_loose(&self) -> Extra<'d> {
+        let mut out = Extra::default();
+        let set = self.ds.profile_set();
+        for g in self.ds.groups() {
+            let i = g.instance().id();
+            if !self.default.has(i) && !self.graphs.iter().any(|x| x.scope.has(i)) {
+                continue;
+            }
+            let attributes: Vec<_> = g
+                .properties()
+                .filter_map(|p| match p {
+                    PropertyId::Attribute(a) => Some(a),
+                    PropertyId::End(_) => None,
+                })
+                .filter(|a| matches!(set.attribute(*a).datatype(), Datatype::Compound(_)))
+                .collect();
+            if attributes.is_empty() && !g.has_undeclared() {
+                continue;
+            }
+            for f in g.fragments() {
+                for a in &attributes {
+                    for v in f.values_of(*a) {
+                        if let Value::Compound(c) = v {
+                            self.list_compound(c, i, &mut out);
+                        }
+                    }
+                }
+                if g.has_undeclared() {
+                    let (t, r) = f.position();
+                    let place = Blank {
+                        root: Root::Fragment(t, r),
+                        path: [].into(),
+                    };
+                    let all: Vec<_> = f.undeclared().collect();
+                    let s = Term::Object(f.object().id());
+                    self.list(&s, &place, &all, i, true, &mut out);
+                }
+            }
+        }
+        out
+    }
+    fn list_compound(&self, c: Compound<'d>, i: InstanceId, out: &mut Extra<'d>) {
+        let place = compound(c);
+        let s = Term::Blank(place.clone());
+        if let Some(class) = c.class() {
+            out.add((s.clone(), Term::Type, self.class(class)), i);
+        }
+        for (a, v) in c.values() {
+            let datatype = self.ds.profile_set().attribute(a).datatype();
+            let p = self.property(PropertyId::Attribute(a));
+            out.add((s.clone(), p, self.value(v, datatype)), i);
+            if let Value::Compound(inner) = v {
+                self.list_compound(inner, i, out);
+            }
+        }
+        let undeclared: Vec<_> = c.undeclared().collect();
+        self.list(&s, &place, &undeclared, i, true, out);
+    }
+}
+fn compound(c: Compound<'_>) -> Blank {
+    let (t, r) = c.position();
+    Blank {
+        root: Root::Compound(t, r),
+        path: [].into(),
+    }
+}
+
+impl<'d> QueryableDataset<'d> for View<'d> {
+    type InternalTerm = Term<'d>;
+    type Error = Infallible;
+
+    fn internal_quads_for_pattern(
+        &self,
+        s: Option<&Term<'d>>,
+        p: Option<&Term<'d>>,
+        o: Option<&Term<'d>>,
+        graph: Option<Option<&Term<'d>>>,
+    ) -> impl Iterator<Item = Result<InternalQuad<Term<'d>>, Infallible>> + use<'d> {
+        let w = Wanted { s, p, o };
+        let quad = |g: Option<Term<'d>>| {
+            move |(subject, predicate, object)| {
+                Ok(InternalQuad {
+                    subject,
+                    predicate,
+                    object,
+                    graph_name: g.clone(),
+                })
+            }
+        };
+        let all: Box<dyn Iterator<Item = _> + 'd> = match graph {
+            Some(None) => Box::new(self.find(w, &self.0.default, true).map(quad(None))),
+            _ => {
+                let graphs = self.0.graphs.iter();
+                let graphs = graphs.filter(|g| graph.flatten().is_none_or(|n| *n == g.name));
+                let parts: Vec<_> = graphs
+                    .map(|g| {
+                        self.find(w, &g.scope, false)
+                            .map(quad(Some(g.name.clone())))
+                    })
+                    .collect();
+                Box::new(parts.into_iter().flatten())
+            }
+        };
+        all
+    }
+
+    fn internal_named_graphs(
+        &self,
+    ) -> impl Iterator<Item = Result<Term<'d>, Infallible>> + use<'d> {
+        let names: Vec<_> = self.0.graphs.iter().map(|g| Ok(g.name.clone())).collect();
+        names.into_iter()
+    }
+    fn contains_internal_graph_name(&self, name: &Term<'d>) -> Result<bool, Infallible> {
+        Ok(self.0.graphs.iter().any(|g| g.name == *name))
+    }
+
+    fn internalize_term(&self, t: oxrdf::Term) -> Result<Term<'d>, Infallible> {
+        Ok(self.intern(t))
+    }
+    fn externalize_term(&self, t: Term<'d>) -> Result<oxrdf::Term, Infallible> {
+        Ok(self.term(&t))
+    }
+
+    // without going through text
+
+    fn externalize_expression_term(&self, t: Term<'d>) -> Result<ExpressionTerm, Infallible> {
+        Ok(match t {
+            Term::Float(x) => ExpressionTerm::FloatLiteral((x.0 as f32).into()),
+            Term::Integer(i) => ExpressionTerm::IntegerLiteral(i.into()),
+            Term::Boolean(b) => ExpressionTerm::BooleanLiteral(b.into()),
+            Term::Text(s, Primitive::String) => ExpressionTerm::StringLiteral(s.to_string()),
+            t => self.term(&t).into(),
+        })
+    }
+    fn internalize_expression_term(&self, t: ExpressionTerm) -> Result<Term<'d>, Infallible> {
+        Ok(match t {
+            // through its shortest text: 0.1, not 0.10000000149
+            ExpressionTerm::FloatLiteral(x) => {
+                Term::literal(x.to_string().into(), Primitive::Float)
+            }
+            ExpressionTerm::IntegerLiteral(i) => Term::Integer(i.into()),
+            ExpressionTerm::BooleanLiteral(b) => Term::Boolean(b.into()),
+            ExpressionTerm::StringLiteral(s) => Term::Text(s.into(), Primitive::String),
+            t => self.intern(t.into()),
+        })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use cimhare_io::{Input, ReadOptions, read};
+    use cimhare_meta::{ProfileSet, Registry, Source};
+    use std::path::{Path, PathBuf};
+
+    const NS: &str = "http://example.org/cim#";
+
+    fn small_set() -> Registry {
+        let f = |name: &str, data: &str| Source::Bytes {
+            name: name.into(),
+            data: data.into(),
+        };
+        let eq = include_str!("../../../tests/data/rdfs/new-eq.rdf");
+        let ssh = include_str!("../../../tests/data/rdfs/old-ssh.rdf");
+        let mut r = Registry::new();
+        r.load("test", &[f("eq", eq), f("ssh", ssh)]).unwrap();
+        r
+    }
+    /// Repeats between files, compounds, undeclared and nested values, values that are not valid, an unknown
+    /// class, a class that is also an object, and a model that is one.
+    fn small_files() -> Vec<(String, Vec<u8>)> {
+        let file = |name: &str, body: &str| {
+            let data = format!(
+                r##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="{NS}" xmlns:x="http://example.org/ext#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#">
+                <md:FullModel rdf:about="urn:uuid:{name}"><md:Model.profile>http://example.org/EQ/1.2</md:Model.profile><md:Model.DependentOn rdf:resource="urn:uuid:a"/></md:FullModel>{body}</rdf:RDF>"##
+            );
+            (name.to_owned(), data.into_bytes())
+        };
+        let a = r##"
+          <c:Line rdf:ID="_1"><c:Line.r>1.5</c:Line.r><c:Thing.name>één</c:Thing.name><x:Thing.color rdf:resource="http://example.org/cim#Color.red"/><x:Line.r>5</x:Line.r></c:Line>
+          <c:Line rdf:ID="_2"><c:Line.r>abc</c:Line.r><c:Line.address><c:Address><c:Address.x>street</c:Address.x></c:Address></c:Line.address></c:Line>
+          <x:New rdf:ID="_n"><x:New.to rdf:resource="#_1"/><x:New.part rdf:parseType="Resource"><x:deep>1</x:deep><x:to rdf:resource="#_2"/></x:New.part></x:New>
+          <x:New rdf:about="http://example.org/cim#Line"><c:Thing.name>class</c:Thing.name></x:New>
+          <c:Pin rdf:ID="_p"><c:Pin.Line rdf:resource="#_1"/><c:Pin.Line rdf:resource="#_2"/></c:Pin>"##;
+        let b = r##"
+          <c:Line rdf:about="#_1"><c:Line.r>1.50</c:Line.r><c:Thing.name>other</c:Thing.name><x:Line.r>5</x:Line.r></c:Line>
+          <c:Pin rdf:about="#_p"><c:Pin.Line rdf:resource="#_1"/></c:Pin>
+          <x:New rdf:about="urn:uuid:a"><x:New.to rdf:resource="#_gone"/></x:New>
+          <c:Pin rdf:ID="_s"><c:Pin.Line rdf:resource="#_gone"/></c:Pin>"##;
+        vec![file("a", a), file("b", b)]
+    }
+    fn load(r: &Registry, files: &[(String, Vec<u8>)]) -> Dataset {
+        let input = |(name, data): &(String, Vec<u8>)| Input::Bytes {
+            name: name.clone(),
+            data: data.clone(),
+        };
+        let inputs: Vec<_> = files.iter().map(input).collect();
+        read(r, &inputs, &ReadOptions::default()).unwrap().dataset
+    }
+    fn entsoe() -> PathBuf {
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ENTSOE"))
+    }
+
+    fn all<'d>(v: &View<'d>, s: &Scope, schema: bool) -> Vec<Triple<'d>> {
+        let w = Wanted {
+            s: None,
+            p: None,
+            o: None,
+        };
+        v.find(w, s, schema).collect()
+    }
+
+    /// Every way to ask gives what the full list has, and each triple once.
+    fn consistent(v: &View<'_>, samples: usize) {
+        let graphs = v.0.graphs.iter().map(|g| (&g.scope, false));
+        for (scope, schema) in graphs.chain([(&v.0.default, true)]) {
+            let full = all(v, scope, schema);
+            let set: HashSet<_> = full.iter().cloned().collect();
+            assert_eq!(set.len(), full.len(), "repeated triples");
+            let step = (full.len() / samples).max(1);
+            for t in full.iter().step_by(step) {
+                for shape in 1..8 {
+                    let part = |bit, x| (shape & bit != 0).then_some(x);
+                    let w = Wanted {
+                        s: part(1, &t.0),
+                        p: part(2, &t.1),
+                        o: part(4, &t.2),
+                    };
+                    // more than once: later searches use an index
+                    for _ in 0..if shape == 6 { 7 } else { 1 } {
+                        let found: Vec<_> = v.find(w, scope, schema).collect();
+                        let n = found.len();
+                        let found: HashSet<_> = found.into_iter().collect();
+                        assert_eq!(n, found.len(), "repeated for {shape} {t:?}");
+                        let want = full.iter().filter(|x| w.fits(x)).count();
+                        assert_eq!(want, n, "{shape} {t:?}");
+                        assert!(found.iter().all(|x| set.contains(x)), "{shape} {t:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The triples of each file are those that a plain parser finds, with the types of the profiles.
+    fn as_parsed(set: &ProfileSet, v: &View<'_>, files: &[(String, Vec<u8>)]) {
+        assert_eq!(v.0.graphs.len(), files.len());
+        for (g, (name, data)) in v.0.graphs.iter().zip(files) {
+            let text = |t: &oxrdf::Term| match t {
+                // nodes without a name are only counted
+                oxrdf::Term::BlankNode(_) => "_".to_owned(),
+                t => t.to_string(),
+            };
+            let line = |t: [oxrdf::Term; 3]| t.each_ref().map(text).join(" ");
+            let mut want = vec![];
+            let parser = oxrdfxml::RdfXmlParser::new().with_base_iri(BASE).unwrap();
+            // the reader keeps a reference that should be text as text
+            let mut references = HashSet::new();
+            for t in parser.for_slice(data) {
+                let t = t.unwrap();
+                let [s, p] = [t.subject.into(), t.predicate.into()].map(|x| v.term(&v.intern(x)));
+                let mut o = v.intern(t.object.clone());
+                if let oxrdf::Term::NamedNode(p) = &p
+                    && let Some(PropertyId::Attribute(a)) = set.property_by_iri(p.as_str())
+                    && let Datatype::Primitive(k) = set.attribute(a).datatype()
+                {
+                    match &o {
+                        Term::Text(s, Primitive::String) => o = Term::literal(s.clone(), k),
+                        _ if matches!(t.object, oxrdf::Term::NamedNode(_)) => {
+                            references.insert((s.to_string(), p.to_string()));
+                        }
+                        _ => {}
+                    }
+                }
+                want.push([s, p, v.term(&o)]);
+            }
+            let all = all(v, &g.scope, false);
+            let got: Vec<_> = all
+                .iter()
+                .map(|(s, p, o)| [v.term(s), v.term(p), v.term(o)])
+                .collect();
+            let lines = |all: Vec<[oxrdf::Term; 3]>| -> Vec<String> {
+                let one = |[s, p, o]: [oxrdf::Term; 3]| match references
+                    .contains(&(s.to_string(), p.to_string()))
+                {
+                    true => format!("{s} {p} reference"),
+                    false => line([s, p, o]),
+                };
+                all.into_iter().map(one).collect()
+            };
+            let (mut want, mut got) = (lines(want), lines(got));
+            want.sort();
+            got.sort();
+            // a file that says something twice says it once
+            let named = |x: &mut Vec<String>| {
+                let mut last = String::new();
+                x.retain(|l| {
+                    let same = *l == last && !l.contains("_ ") && !l.ends_with('_');
+                    last.clone_from(l);
+                    !same
+                });
+            };
+            named(&mut want);
+            named(&mut got);
+            for (w, g) in want.iter().zip(&got) {
+                assert_eq!(w, g, "{name}");
+            }
+            assert_eq!(want.len(), got.len(), "{name}");
+        }
+    }
+
+    #[test]
+    fn small() {
+        let r = small_set();
+        let files = small_files();
+        let ds = load(&r, &files);
+        for values in [Values::Typed, Values::Text] {
+            let v = View::new(&ds, None, values);
+            consistent(&v, usize::MAX);
+            let one = ds.instances().last().unwrap().id();
+            consistent(&View::new(&ds, Some(&[one]), values), usize::MAX);
+        }
+        as_parsed(
+            ds.profile_set(),
+            &View::new(&ds, None, Values::Typed),
+            &files,
+        );
+        // terms survive the way out and back
+        let v = View::new(&ds, None, Values::Typed);
+        for (s, p, o) in all(&v, &v.0.default, true) {
+            for t in [s, p, o] {
+                assert_eq!(v.intern(v.term(&t)), t);
+                let e = v.externalize_expression_term(t.clone()).unwrap();
+                assert_eq!(v.internalize_expression_term(e).unwrap(), t);
+            }
+        }
+    }
+
+    fn xml_files(dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        let mut all: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        all.sort();
+        for p in all
+            .iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "xml"))
+        {
+            out.push((p.display().to_string(), std::fs::read(p).unwrap()));
+        }
+    }
+    /// Skipped without the files of ENTSO-E.
+    #[test]
+    fn published() {
+        let cgmes = "profiles/cgmes-3.0/CGMES/RDFS";
+        let nc = ["profiles/ncp-2.5.0/NCP/RDFS", "profiles/ncp-2.5.0/NCP/PROF"];
+        let v3 =
+            "conformity/3.0/casv3/CGMES_ConformityAssessmentScheme_TestConfigurations_v3-0-3/v3.0";
+        let grid = "models/relicapgrid/Instance";
+        let models: [(&[&str], String); 4] = [
+            (
+                &[cgmes],
+                format!("{v3}/MicroGrid/MicroGid-BaseCase/MicroGrid-BaseCase-Merged"),
+            ),
+            (&[cgmes], format!("{v3}/FullGrid/FullGrid-Merged")),
+            (
+                &[cgmes, nc[0], nc[1]],
+                format!("{grid}/Espheim/NetworkCode/cimxml"),
+            ),
+            (
+                &[cgmes, nc[0], nc[1]],
+                format!("{grid}/Belgovia/Grid/cimxml"),
+            ),
+        ];
+        let test = |(profiles, dir): &(&[&str], String)| {
+            let dir = entsoe().join(dir);
+            if !dir.is_dir() || !entsoe().join(profiles[0]).is_dir() {
+                eprintln!("skipped: {}", dir.display());
+                return;
+            }
+            let mut r = Registry::new();
+            let sources: Vec<_> = profiles
+                .iter()
+                .map(|p| Source::dir(entsoe().join(p)))
+                .collect();
+            r.load("set", &sources).unwrap();
+            let mut files = vec![];
+            xml_files(&dir, &mut files);
+            assert!(!files.is_empty(), "{}", dir.display());
+            let ds = load(&r, &files);
+            let v = View::new(&ds, None, Values::Typed);
+            as_parsed(ds.profile_set(), &v, &files);
+            consistent(&v, 40);
+            consistent(&View::new(&ds, None, Values::Text), 20);
+        };
+        std::thread::scope(|s| {
+            for m in &models {
+                s.spawn(move || test(m));
+            }
+        });
+    }
+}

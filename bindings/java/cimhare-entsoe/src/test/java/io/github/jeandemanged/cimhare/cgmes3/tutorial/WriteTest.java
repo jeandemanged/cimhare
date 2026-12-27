@@ -12,7 +12,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Tutorial, chapter 8: docs/pages/tutorial/write.md. */
+/** Tutorial, chapter 9: docs/pages/tutorial/write.md. */
 class WriteTest extends MicroGrid {
     @Test
     void write() {

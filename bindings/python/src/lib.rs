@@ -12,6 +12,7 @@ mod errors;
 mod journal;
 mod object;
 mod profiles;
+mod query;
 mod shared;
 mod value;
 
@@ -46,6 +47,8 @@ fn _cimhare(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<dataset::Conflict>()?;
     m.add_class::<dataset::Applied>()?;
     m.add_class::<dataset::DifferenceConflict>()?;
+    m.add_class::<query::QueryResult>()?;
+    m.add_class::<query::Row>()?;
     m.add_class::<object::Object>()?;
     m.add_class::<object::Objects>()?;
     m.add_class::<object::Targets>()?;

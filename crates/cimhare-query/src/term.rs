@@ -1,0 +1,307 @@
+// SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+//! RDF terms as the view keeps them: small, and equal exactly if they are the same term.
+
+use cimhare_meta::{ClassId, LiteralId, Primitive, PropertyId};
+use cimhare_store::ObjectId;
+use std::hash::{Hash, Hasher};
+use std::ops::Deref;
+use std::sync::Arc;
+
+pub(crate) const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+pub(crate) const RDFS: &str = "http://www.w3.org/2000/01/rdf-schema#";
+pub(crate) const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
+pub(crate) const TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+pub(crate) const SUB_CLASS_OF: &str = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
+
+/// Text of the dataset, or of the query.
+#[derive(Clone, Debug)]
+pub(crate) enum Str<'d> {
+    Ref(&'d str),
+    Own(Arc<str>),
+}
+impl Deref for Str<'_> {
+    type Target = str;
+    fn deref(&self) -> &str {
+        match self {
+            Str::Ref(s) => s,
+            Str::Own(s) => s,
+        }
+    }
+}
+impl PartialEq for Str<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+impl Eq for Str<'_> {}
+impl Hash for Str<'_> {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        (**self).hash(h);
+    }
+}
+impl From<String> for Str<'_> {
+    fn from(s: String) -> Self {
+        Str::Own(s.into())
+    }
+}
+
+/// An `xsd:float`: kept as the store has it, compared in the 32 bits that the type has.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Float(pub f64);
+impl Float {
+    fn bits(self) -> u32 {
+        let x = self.0 as f32;
+        if x.is_nan() { f32::NAN } else { x }.to_bits()
+    }
+}
+impl PartialEq for Float {
+    fn eq(&self, other: &Self) -> bool {
+        self.bits() == other.bits()
+    }
+}
+impl Eq for Float {}
+impl Hash for Float {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        self.bits().hash(h);
+    }
+}
+
+/// An `xsd:decimal`, which has neither NaN nor a negative zero.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Decimal(pub f64);
+impl PartialEq for Decimal {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+impl Eq for Decimal {}
+impl Hash for Decimal {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        (self.0 + 0.0).to_bits().hash(h);
+    }
+}
+
+/// Where a blank node comes from. `path` leads to a nested element.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct Blank {
+    pub root: Root,
+    pub path: Arc<[u32]>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Root {
+    /// The header of an instance; without a path, the model itself if it has no id.
+    Header(u32),
+    Compound(u32, u32),
+    Fragment(u32, u32),
+}
+impl Blank {
+    pub fn inside(&self, at: usize) -> Blank {
+        let path = self.path.iter().copied().chain([at as u32]).collect();
+        Blank { path, ..*self }
+    }
+    pub fn label(&self) -> String {
+        let mut s = match self.root {
+            Root::Header(i) => format!("h{i}"),
+            Root::Compound(t, r) => format!("c{t}x{r}"),
+            Root::Fragment(t, r) => format!("f{t}x{r}"),
+        };
+        for p in self.path.iter() {
+            s += &format!("n{p}");
+        }
+        s
+    }
+    pub fn from_label(s: &str) -> Option<Blank> {
+        let mut parts = s.get(1..)?.split('n');
+        let root = parts.next()?;
+        let pair = || {
+            let (t, r) = root.split_once('x')?;
+            Some((t.parse().ok()?, r.parse().ok()?))
+        };
+        let root = match s.as_bytes().first()? {
+            b'h' => Root::Header(root.parse().ok()?),
+            b'c' => pair().map(|(t, r)| Root::Compound(t, r))?,
+            b'f' => pair().map(|(t, r)| Root::Fragment(t, r))?,
+            _ => return None,
+        };
+        let path: Result<_, _> = parts.map(str::parse).collect();
+        let blank = Blank {
+            root,
+            path: path.ok()?,
+        };
+        (blank.label() == s).then_some(blank)
+    }
+}
+
+#[derive(PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Term<'d> {
+    // IRIs: each one is always the first of these that it can be
+    Object(ObjectId),
+    /// A model, as its position among the named graphs.
+    Model(u32),
+    Type,
+    SubClassOf,
+    Class(ClassId),
+    Property(PropertyId),
+    Literal(LiteralId),
+    Iri(Str<'d>),
+
+    Blank(Blank),
+
+    Float(Float),
+    Decimal(Decimal),
+    Integer(i64),
+    Boolean(bool),
+    /// Text, and values that are not valid for their type. The primitive is one that has its own name in
+    /// XSD: see [`xsd`].
+    Text(Str<'d>, Primitive),
+    Lang(Str<'d>, Str<'d>),
+    /// Literals of other types, and blank nodes made by the query.
+    Other(Arc<oxrdf::Term>),
+}
+
+/// Also looks at the time limit: see [`limit`](crate::limit).
+impl Clone for Term<'_> {
+    fn clone(&self) -> Self {
+        crate::limit::check();
+        match self {
+            Term::Object(o) => Term::Object(*o),
+            Term::Model(m) => Term::Model(*m),
+            Term::Type => Term::Type,
+            Term::SubClassOf => Term::SubClassOf,
+            Term::Class(c) => Term::Class(*c),
+            Term::Property(p) => Term::Property(*p),
+            Term::Literal(l) => Term::Literal(*l),
+            Term::Iri(i) => Term::Iri(i.clone()),
+            Term::Blank(b) => Term::Blank(b.clone()),
+            Term::Float(x) => Term::Float(*x),
+            Term::Decimal(x) => Term::Decimal(*x),
+            Term::Integer(i) => Term::Integer(*i),
+            Term::Boolean(b) => Term::Boolean(*b),
+            Term::Text(t, p) => Term::Text(t.clone(), *p),
+            Term::Lang(t, l) => Term::Lang(t.clone(), l.clone()),
+            Term::Other(t) => Term::Other(Arc::clone(t)),
+        }
+    }
+}
+
+/// Name in XSD.
+pub(crate) fn xsd(p: Primitive) -> &'static str {
+    match p {
+        Primitive::Float => "float",
+        Primitive::Decimal => "decimal",
+        Primitive::Integer => "integer",
+        Primitive::Boolean => "boolean",
+        Primitive::DateTime => "dateTime",
+        Primitive::Date => "date",
+        Primitive::Time => "time",
+        Primitive::Duration => "duration",
+        Primitive::MonthDay => "gMonthDay",
+        Primitive::Iri => "anyURI",
+        _ => "string",
+    }
+}
+/// The other way.
+fn primitive(datatype: &str) -> Option<Primitive> {
+    Some(match datatype.strip_prefix(XSD)? {
+        "float" => Primitive::Float,
+        "decimal" => Primitive::Decimal,
+        "integer" => Primitive::Integer,
+        "boolean" => Primitive::Boolean,
+        "dateTime" => Primitive::DateTime,
+        "date" => Primitive::Date,
+        "time" => Primitive::Time,
+        "duration" => Primitive::Duration,
+        "gMonthDay" => Primitive::MonthDay,
+        "anyURI" => Primitive::Iri,
+        "string" => Primitive::String,
+        _ => return None,
+    })
+}
+
+/// A number as XSD writes it.
+pub(crate) fn number(x: f64) -> String {
+    if x.is_infinite() {
+        return if x > 0.0 { "INF" } else { "-INF" }.into();
+    }
+    x.to_string()
+}
+fn parse_number(s: &str) -> Option<f64> {
+    match s {
+        "INF" | "+INF" => Some(f64::INFINITY),
+        "-INF" => Some(f64::NEG_INFINITY),
+        "NaN" => Some(f64::NAN),
+        // the words that Rust knows are not those of XSD
+        _ if s.contains(|c: char| c.is_ascii_alphabetic() && !matches!(c, 'e' | 'E')) => None,
+        _ => s.parse().ok(),
+    }
+}
+
+impl<'d> Term<'d> {
+    /// A literal of a primitive type. Text that is not valid for the type stays as it is.
+    pub fn literal(text: Str<'d>, p: Primitive) -> Term<'d> {
+        let trimmed = text.trim();
+        let value = match p {
+            Primitive::Float => parse_number(trimmed).map(|x| Term::Float(Float(x))),
+            Primitive::Decimal => parse_number(trimmed)
+                .filter(|x| x.is_finite() && !trimmed.contains(['e', 'E']))
+                .map(|x| Term::Decimal(Decimal(x))),
+            Primitive::Integer => trimmed.parse().ok().map(Term::Integer),
+            Primitive::Boolean => match trimmed {
+                "true" | "1" => Some(Term::Boolean(true)),
+                "false" | "0" => Some(Term::Boolean(false)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let named = primitive(&format!("{XSD}{}", xsd(p))).unwrap_or(Primitive::String);
+        value.unwrap_or(Term::Text(text, named))
+    }
+    /// A literal with the IRI of its type.
+    pub fn typed(text: Str<'d>, datatype: &str) -> Term<'d> {
+        match primitive(datatype) {
+            Some(p) => Term::literal(text, p),
+            None => {
+                let datatype = oxrdf::NamedNode::new_unchecked(datatype);
+                let l = oxrdf::Literal::new_typed_literal(&*text, datatype);
+                Term::Other(Arc::new(l.into()))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literals() {
+        let t = |s: &'static str, d: &str| Term::typed(Str::Ref(s), &format!("{XSD}{d}"));
+        assert_eq!(t("150.00", "float"), t("150", "float"));
+        assert_ne!(t("150", "float"), t("150", "integer"));
+        assert_eq!(t("0.1", "float"), t("0.10000000001", "float"));
+        assert_ne!(t("0.1", "decimal"), t("0.10000000001", "decimal"));
+        assert_eq!(t("007", "integer"), t("7", "integer"));
+        assert_eq!(t("1", "boolean"), t("true", "boolean"));
+        assert_eq!(t("NaN", "float"), t("NaN", "float"));
+        for (s, d) in [("inf", "float"), ("1e3", "decimal"), ("abc", "float")] {
+            assert!(matches!(t(s, d), Term::Text(..)), "{s}");
+        }
+        assert!(matches!(t("1", "double"), Term::Other(_)));
+    }
+
+    #[test]
+    fn labels() {
+        let mut b = Blank {
+            root: Root::Compound(3, 41),
+            path: [].into(),
+        };
+        for _ in 0..3 {
+            assert_eq!(Blank::from_label(&b.label()), Some(b.clone()));
+            b = b.inside(12);
+        }
+        for s in ["", "c", "c1", "h01", "f1x2n", "x1", "é"] {
+            assert_eq!(Blank::from_label(s), None, "{s}");
+        }
+    }
+}

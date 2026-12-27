@@ -669,6 +669,33 @@ class Dataset:
         commit: it goes to `sys.unraisablehook`.
         """
 
+    # querying
+
+    def query(
+        self,
+        text: str,
+        *,
+        instances: Sequence[Instance] | None = None,
+        timeout: float | None = None,
+        values: Literal["typed", "text"] = "typed",
+    ) -> QueryResult:
+        """Runs a SPARQL query, `SELECT` or `ASK`:
+
+            for line, r in ds.query("SELECT ?line ?r { ?line cim:ACLineSegment.r ?r FILTER(?r > 1) }"):
+                print(line.name, r)
+
+        The prefixes of the profiles (`cim`, `eu`, …) are declared, and `rdf`, `rdfs`, `xsd`, `md`, `dcat` and `dct`.
+        The query sees what all files say together; `GRAPH ?file { … }` takes one file, by the IRI of its
+        model. `instances` limits it to some files.
+
+        Values have the types of the profiles, so `?r = 1` works and `?r = "1"` is never true. With
+        `values="text"` all are text, for queries written for stores that do not know the profiles.
+
+        `timeout` is in seconds: `QueryTimeout`. A query that is not valid, or not supported (`CONSTRUCT`,
+        `DESCRIBE`, `SERVICE`, updates), raises `QueryError`. Look at `warnings` if rows are missing.
+        In an `edit` block it sees the dataset as it was before.
+        """
+
     # writing
 
     def to_arrow(self, path: Path) -> list[Path]:
@@ -1186,6 +1213,60 @@ class Table(Mapping[PropertyName, npt.NDArray[Any]]):
     def __len__(self) -> int:
         """Number of columns."""
 
+@final
+class QueryResult(Sequence[Row]):
+    """What `Dataset.query` found: the rows of a `SELECT`, or the `answer` of an `ASK`. Complete: later edits do
+    not change it. True if there are rows, or if the answer is yes."""
+
+    @property
+    def names(self) -> list[str]:
+        """Names of the variables, without `?`."""
+    @property
+    def answer(self) -> bool | None:
+        """The answer of an `ASK`; None for a `SELECT`."""
+    @property
+    def warnings(self) -> list[str]:
+        """Parts of the query that are valid but probably do not mean what they should, such as a number
+        compared with text, or a class that the profiles do not have."""
+    def __len__(self) -> int:
+        """Number of rows."""
+    def __bool__(self) -> bool:
+        """The answer, or whether there are rows."""
+    @overload
+    def __getitem__(self, index: int, /) -> Row:
+        """A row."""
+    @overload
+    def __getitem__(self, index: slice, /) -> list[Row]:
+        """Several rows."""
+    def to_arrow(self) -> pyarrow.Table:
+        """A `pyarrow.Table`, one column per variable. Needs `pyarrow` (`pip install cimhare[arrow]`).
+
+        | Values | Arrow type |
+        | --- | --- |
+        | numbers | `int64` if all are integers, otherwise `float64` |
+        | Boolean | `bool` |
+        | objects and other IRIs | `dictionary<int32, string>` of IRIs |
+        | enumeration | `dictionary<int32, string>`, as `UnitSymbol.s` |
+        | anything else, also mixed | `large_string` |
+        """
+
+@final
+class Row:
+    """One row of a `QueryResult`: `row["line"]`, `row[0]`, `line, r = row` or `dict(row)`.
+
+    A value is an `Object`, a number, a `bool` or a `str`; an enumeration value is its local name, such as
+    `UnitSymbol.s`. None if the variable has no value.
+    """
+
+    def keys(self) -> list[str]:
+        """Names of the variables, for `dict(row)`."""
+    def __len__(self) -> int:
+        """Number of variables."""
+    def __getitem__(self, key: str | int, /) -> Any:
+        """A value by name or position."""
+    def __iter__(self) -> Iterator[Any]:
+        """The values, in the order of `keys()`."""
+
 # --- special values
 
 @final
@@ -1314,6 +1395,12 @@ class WriteError(CimError):
     `WriteReport.missing`."""
 
     missing: list[tuple[Instance, Object, str, Object]]
+
+class QueryError(CimError):
+    """A query is not valid or not supported, or its evaluation failed."""
+
+class QueryTimeout(QueryError, TimeoutError):
+    """A query took too long."""
 
 class EditError(CimError):
     """A change is refused, for example a wrong type, or no single file it belongs to."""

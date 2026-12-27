@@ -527,6 +527,40 @@ public class Dataset implements AutoCloseable {
     }
 
     /**
+     * Runs a SPARQL query, {@code SELECT} or {@code ASK}:
+     *
+     * <pre>{@code
+     * for (Row row : ds.query("SELECT ?line ?r { ?line cim:ACLineSegment.r ?r FILTER(?r > 1) }")) {
+     *     System.out.println(row.object("line").get("name") + " " + row.getDouble("r", 0));
+     * }
+     * }</pre>
+     *
+     * <p>The prefixes of the profiles ({@code cim}, {@code eu}, …) are declared, and {@code rdf}, {@code rdfs},
+     * {@code xsd}, {@code md}, {@code dcat} and {@code dct}. The query sees what all files say together;
+     * <code>GRAPH ?file { … }</code> takes one file, by the IRI of its model.
+     * <p>In an open edit it sees the dataset as it was before.
+     *
+     * @throws QueryException if it is not valid, or not supported ({@code CONSTRUCT}, {@code DESCRIBE}, {@code SERVICE},
+     *         updates), or takes too long ({@link QueryTimeoutException})
+     */
+    public QueryResult query(String text, QueryOptions options) {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(ADDRESS);
+            Native.invoke(Native.query, pointer(), Native.str(arena, text), options.segment(arena, this), out);
+            var result = out.get(ADDRESS, 0);
+            try {
+                return new QueryResult(this, result);
+            } finally {
+                Native.raw(Native.result_free, result);
+            }
+        }
+    }
+    /** The same with default options. */
+    public QueryResult query(String text) {
+        return query(text, QueryOptions.defaults());
+    }
+
+    /**
      * Writes one Arrow IPC file per class with objects into a directory, made if needed: {@code ACLineSegment.arrow},
      * … with one row per object and one column per property, for analysis with DuckDB, Polars, pandas or Arrow
      * Java. It cannot be read back: values are merged across files. Existing files are not overwritten.

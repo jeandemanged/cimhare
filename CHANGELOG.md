@@ -6,6 +6,11 @@ the C ABI and the binary format.
 
 ## Unreleased
 
+- SPARQL queries: `ds.query("SELECT …")` in Python and Java, `cimhare query` on the command line, `cimhare_query` in C,
+  and the crate `cimhare-query`. `SELECT` and `ASK` of SPARQL 1.1 run on the dataset itself, with the types of the
+  profiles, and give objects and numbers. A result warns about parts of the query that cannot match, and goes to Arrow
+  in Python. With text values, queries written for stores that do not know the profiles run as they are.
+
 ## 0.2.0 – 2026-12-27
 
 One typed package for all ENTSO-E profiles, difference models, typed creation of objects, and a Java API on a par with

@@ -38,9 +38,11 @@ from ._cimhare import (
     ProfileSet,
     PropertyInfo,
     PropertyRef,
+    QueryResult,
     ReadWarning,
     ResourceInfo,
     Role,
+    Row,
     Subscription,
     Targets,
     ValueType,
@@ -59,6 +61,7 @@ PropertyName = Union[str, PropertyRef]
 
 Sequence.register(Objects)
 Sequence.register(Changes)
+Sequence.register(QueryResult)
 
 
 class Table(Mapping[Any, Any]):
@@ -133,6 +136,14 @@ class DifferenceError(ReadError):
 
 class WriteError(CimError):
     """The model cannot be written."""
+
+
+class QueryError(CimError):
+    """A query is not valid or not supported, or its evaluation failed."""
+
+
+class QueryTimeout(QueryError, TimeoutError):
+    """A query took too long."""
 
 
 class EditError(CimError):

@@ -4,7 +4,8 @@
 //!
 //! This crate puts the others together: [`meta`] describes the profiles, [`store`] holds the model, and
 //! [`io`] reads and writes files. It adds access by name, for code that is not compiled for certain
-//! profiles: [`names`] finds classes and properties, and [`columns`] copies values of many objects.
+//! profiles: [`names`] finds classes and properties, and [`columns`] copies values of many objects. [`query`] runs
+//! SPARQL queries.
 //!
 //! ```no_run
 //! use cimhare::{columns, io, meta, names};
@@ -21,6 +22,7 @@
 
 pub use cimhare_io as io;
 pub use cimhare_meta as meta;
+pub use cimhare_query as query;
 pub use cimhare_store as store;
 
 #[doc(hidden)]

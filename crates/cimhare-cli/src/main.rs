@@ -5,6 +5,7 @@
 mod codegen;
 mod inspect;
 mod profiles;
+mod query;
 mod roundtrip;
 mod show;
 
@@ -37,6 +38,8 @@ enum Command {
     Inspect(inspect::Options),
     /// Check that a model can be read and written back without loss
     Roundtrip(roundtrip::Options),
+    /// Run a SPARQL query on a model
+    Query(query::Options),
     /// Show the profiles imported from RDFS files
     Profiles,
     /// Generate typed classes for one profile set
@@ -134,6 +137,7 @@ fn main() -> ExitCode {
     let result = match &cli.command {
         Command::Inspect(o) => inspect::run(o, &cli.common, &mut out),
         Command::Roundtrip(o) => roundtrip::run(o, &cli.common, &mut out),
+        Command::Query(o) => query::run(o, &cli.common, &mut out),
         Command::Profiles => profiles::run(&cli.common, &mut out),
         Command::Codegen(o) => codegen::run(o, &cli.common, &mut out),
     };

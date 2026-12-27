@@ -27,7 +27,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** Tutorial, chapter 13: docs/pages/tutorial/network-codes.md. */
+/** Tutorial, chapter 14: docs/pages/tutorial/network-codes.md. */
 class NetworkCodesTest {
     static final Path ENTSOE = Path.of(System.getProperty("entsoe"));
     static final Path belgovia = ENTSOE.resolve("models/relicapgrid/Instance/Belgovia");

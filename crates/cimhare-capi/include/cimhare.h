@@ -67,6 +67,14 @@ typedef enum cimhare_status {
    * A mistake in cimhare. The handles in use should be freed.
    */
   CIMHARE_STATUS_ERROR_INTERNAL = 6,
+  /**
+   * A query is not valid or not supported, or its evaluation failed.
+   */
+  CIMHARE_STATUS_ERROR_QUERY = 7,
+  /**
+   * A query took too long.
+   */
+  CIMHARE_STATUS_ERROR_TIMEOUT = 8,
 } cimhare_status;
 
 /**
@@ -109,6 +117,11 @@ typedef enum cimhare_type {
    * Text that is not valid for the type of the attribute.
    */
   CIMHARE_TYPE_INVALID = 8,
+  /**
+   * IRI of something that is not an object, or `_:` and a label for something without one. Only in results
+   * of queries.
+   */
+  CIMHARE_TYPE_IRI = 9,
 } cimhare_type;
 
 /**
@@ -344,6 +357,11 @@ typedef struct cimhare_edit cimhare_edit;
  * Imported profiles. Immutable.
  */
 typedef struct cimhare_profiles cimhare_profiles;
+
+/**
+ * Result of a query. Complete: it does not depend on later changes, except that its objects are ids.
+ */
+typedef struct cimhare_result cimhare_result;
 
 /**
  * Columns of values.
@@ -1375,6 +1393,79 @@ typedef struct cimhare_literal_info {
   uint32_t enumeration;
 } cimhare_literal_info;
 
+/**
+ * Options of `cimhare_query`. All zero is the default.
+ */
+typedef struct cimhare_query_options {
+  /**
+   * Only what these instances say; NULL means all.
+   */
+  const uint32_t *instances;
+  /**
+   * Number of `instances`.
+   */
+  size_t instance_count;
+  /**
+   * Longest time in seconds; 0 means no limit.
+   */
+  double timeout;
+  /**
+   * All values are `xsd:string`, for queries written for stores that do not know the profiles.
+   */
+  bool text_values;
+} cimhare_query_options;
+
+/**
+ * What `cimhare_result_describe` gives. The pointers are valid as long as those of other results of
+ * calls.
+ */
+typedef struct cimhare_result_info {
+  /**
+   * Names of the variables, one per column, without `?`.
+   */
+  struct cimhare_strs names;
+  /**
+   * Parts of the query that are valid but probably do not mean what they should.
+   */
+  struct cimhare_strs warnings;
+  /**
+   * Number of rows.
+   */
+  size_t row_count;
+  /**
+   * Whether the query was an `ASK`. Then there are no columns.
+   */
+  bool is_answer;
+  /**
+   * The answer of an `ASK`.
+   */
+  bool answer;
+} cimhare_result_info;
+
+/**
+ * Values of one variable. The arrays belong to the result.
+ */
+typedef struct cimhare_result_values {
+  /**
+   * A `cimhare_type` per row: `NONE`, `FLOAT`, `INTEGER`, `BOOLEAN`, `TEXT`, `ENUMERATION`, `OBJECT` or
+   * `IRI`.
+   */
+  const uint8_t *kinds;
+  /**
+   * Per row: the integer, 0 or 1 for a Boolean, the bits of the `double` for a Float, the id of an
+   * object. For `TEXT`, the number of bytes of the text; the language follows it, if there is one.
+   */
+  const int64_t *values;
+  /**
+   * Text of row `i`: `text[offsets[i]]` up to `text[offsets[i + 1]]`.
+   */
+  const int64_t *offsets;
+  /**
+   * See `offsets`.
+   */
+  const char *text;
+} cimhare_result_values;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -2047,6 +2138,33 @@ enum cimhare_status cimhare_enumeration_describe(const struct cimhare_profiles *
 enum cimhare_status cimhare_literal_describe(const struct cimhare_profiles *profiles,
                                              uint32_t literal,
                                              struct cimhare_literal_info *out);
+
+/**
+ * Runs a SPARQL query, `SELECT` or `ASK`. `options` can be NULL. The prefixes of the profiles are declared.
+ * Free the result with `cimhare_result_free`.
+ */
+enum cimhare_status cimhare_query(const struct cimhare_dataset *dataset,
+                                  struct cimhare_str query,
+                                  const struct cimhare_query_options *options,
+                                  struct cimhare_result **out);
+
+/**
+ * Size, names and warnings of a result, or the answer.
+ */
+enum cimhare_status cimhare_result_describe(const struct cimhare_result *result,
+                                            struct cimhare_result_info *out);
+
+/**
+ * The values of a variable, by its position in `names`.
+ */
+enum cimhare_status cimhare_result_column(const struct cimhare_result *result,
+                                          size_t index,
+                                          struct cimhare_result_values *out);
+
+/**
+ * Frees a result and its arrays.
+ */
+void cimhare_result_free(struct cimhare_result *result);
 
 /**
  * A Float or Decimal attribute. `present` says whether a file gives a value; if not, `out` is left

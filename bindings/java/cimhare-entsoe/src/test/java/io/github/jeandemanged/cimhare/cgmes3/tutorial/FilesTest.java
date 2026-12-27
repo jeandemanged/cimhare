@@ -10,7 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Tutorial, chapter 7: docs/pages/tutorial/files.md. */
+/** Tutorial, chapter 8: docs/pages/tutorial/files.md. */
 class FilesTest extends MicroGrid {
     @Test
     void headers() {

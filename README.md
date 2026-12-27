@@ -67,6 +67,7 @@ The answer is often in a table, while CIM is a web of objects.
   arrays in Python and primitive arrays in Java.
 - **Arrow.** Export a table for each class, and carry on in pandas, Polars, DuckDB, R or any other tool that reads
   [Apache Arrow](https://arrow.apache.org).
+- **SPARQL.** Ask for patterns, such as lines without limits, and get objects and numbers back, not text.
 - **Links in both directions.** Go from a line to its terminals as easily as from a terminal to its line, although the
   files only store one of the two.
 
