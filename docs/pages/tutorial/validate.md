@@ -15,8 +15,10 @@ mandatory, which values are allowed, what must fit together across files. The pa
     --8<-- "ValidateTest.java:validate"
     ```
 
-MicroGrid is ENTSO-E's own test model, and still has 17 results: its SSH gives no `mRID` for some equipment, which the
-shapes for SSH ask for.
+MicroGrid is ENTSO-E's own test model, and still has 17 results. They are lines, busbars and transformers that the SSH
+lists as `cim:Equipment`, only to say whether they are in service. The shape for that class asks for an `mRID` there too,
+while CIM/XML already identifies the object by `rdf:about`. The objects do have their `mRID`, in the EQ. You can expect
+these results for other models, and ignore them.
 
 ## Find a mistake
 
@@ -85,6 +87,16 @@ Write shapes in Turtle, and load them from files, folders or zips:
     ```
 
 The scope `together` runs them on all files as one model. The other choice, `instance`, takes each file by itself.
+
+## Which version of the shapes
+
+| Module | Shapes of ENTSO-E |
+| --- | --- |
+| `cgmes24` | [`cgmes2.4`](https://github.com/entsoe/application-profiles-library/tree/cgmes2.4), the release of November 2025 |
+| `cgmes3` | [`CGMES-AP`](https://github.com/entsoe/CGMES-AP/tree/e96dd4e323b1e2236e141dd03bf9adea81672e00) of 15 October 2026, which is newer than the release `cgmes3.0` |
+| `nc25` | [`ncp-2.5.0`](https://github.com/entsoe/application-profiles-library/tree/ncp-2.5.0), the release of September 2026 |
+
+To use another version, load its files as [your own rules](#your-own-rules).
 
 ## What is supported
 
