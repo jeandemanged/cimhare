@@ -12,6 +12,8 @@ build:
       - pip install --require-hashes -r docs/requirements.txt
     build:
       html:
+        # each version has its own address: /en/stable/, /en/latest/, /en/vX.Y.Z/
+        - sed -i "s|^site_url = .*|site_url = \"$READTHEDOCS_CANONICAL_URL\"|" zensical.toml
         - zensical build --clean --strict
     post_build:
       - mkdir -p $READTHEDOCS_OUTPUT/html/
