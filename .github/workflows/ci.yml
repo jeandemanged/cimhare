@@ -16,6 +16,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # it optimises each test program again, most of the time of a job; main tests with it, as it is published
+  CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'fat' }}
 
 jobs:
   lint:
@@ -107,8 +109,7 @@ jobs:
           pytest -q
 
       - name: Java tests
-        # the same arguments as the Rust tests, so nothing is compiled again: the library and the
-        # program they built are the ones the Java build and the typed package use
+        # the same arguments as the Rust tests, so only the C library is compiled, which they do not build
         run: |
           cargo build --release --workspace --all-features --exclude cimhare-python --lib --bins --tests
           cd bindings/java && mvn -B -q test
