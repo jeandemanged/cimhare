@@ -22,13 +22,14 @@ import_exception!(cimhare, EditError);
 import_exception!(cimhare, UnresolvedError);
 import_exception!(cimhare, DeleteRefused);
 
-/// Python chooses the class by the number, such as `FileNotFoundError`.
+/// Python chooses the class by the number, such as `FileNotFoundError`. On Windows that is the last argument, a code of
+/// the system, from which it makes the first one; elsewhere it ignores the last one.
 fn os_error(path: String, e: &OsError) -> PyErr {
     match e.raw_os_error() {
         Some(number) => {
             let text = e.to_string();
             let text = text.split(" (os error").next().unwrap_or_default();
-            PyOSError::new_err((number, text.to_owned(), path))
+            PyOSError::new_err((number, text.to_owned(), path, number))
         }
         None => PyOSError::new_err(format!("{path}: {e}")),
     }

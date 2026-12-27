@@ -16,6 +16,8 @@ the C ABI and the binary format.
   as rules in SPARQL, which do not run yet.
 - `cimhare-entsoe` contains ENTSO-E's shapes, so that `ds.validate()` needs no argument, and `shapes()` gives them.
   `cimhare codegen --shapes` puts shapes into your own packages.
+- Python on Windows: a file in a folder that does not exist raises `FileNotFoundError`, and one without access
+  `PermissionError`. Before, they were other kinds of `OSError`.
 
 ## 0.2.0 – 2026-12-27
 
