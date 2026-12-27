@@ -832,6 +832,79 @@ int main(int argc, char **argv) {
     cimhare_result_free(NULL);
   }
 
+  /* validation */
+  {
+    static const char ttl[] =
+        "@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix c: <http://example.org/cim#> . @prefix s: <http://s#> .\n"
+        "s:R a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:maxInclusive 1.0 ;\n"
+        "  sh:message 'too much' ; sh:name 'R' ; sh:pattern 'x' .\n";
+    cimhare_input file = {str("r.ttl"), (const uint8_t *)ttl, sizeof ttl - 1};
+    cimhare_shapes *shapes = NULL;
+    cimhare_shapes_info about;
+    cimhare_shape_file shape_file;
+    cimhare_shape_problem problem;
+    OK(cimhare_shapes_load(&file, 1, &shapes));
+    OK(cimhare_shapes_describe(shapes, &about));
+    CHECK(about.file_count == 1 && about.problem_count == 1);
+    OK(cimhare_shapes_file(shapes, 0, &shape_file));
+    CHECK(is(shape_file.name, "r.ttl") && !shape_file.iri.ptr && !shape_file.profile.ptr);
+    OK(cimhare_shapes_problem(shapes, 0, &problem));
+    CHECK(is(problem.file, "r.ttl") && is(problem.shape, "http://s#R") && has(problem.reason, "sh:pattern"));
+    FAILS(cimhare_shapes_file(shapes, 1, &shape_file), ARGUMENT);
+    FAILS(cimhare_shapes_problem(shapes, 1, &problem), ARGUMENT);
+
+    cimhare_report *report = NULL;
+    cimhare_report_info size;
+    cimhare_validate_options options = {0};
+    OK(cimhare_validate(ds, shapes, NULL, &report));
+    cimhare_report_free(report);
+    options.scope = CIMHARE_SCOPE_TOGETHER;
+    options.threads = 1;
+    OK(cimhare_validate(ds, shapes, &options, &report));
+    cimhare_shapes_free(shapes); /* the report stays valid */
+    OK(cimhare_report_describe(report, &size));
+    CHECK(!size.conforms && size.result_count > 0 && size.run_count == 1 && size.not_run_count == 1);
+    for (size_t i = 0; i < size.result_count; i++) {
+      cimhare_validation_result x;
+      OK(cimhare_report_result(ds, report, i, &x));
+      CHECK(x.object.value_type == CIMHARE_TYPE_OBJECT && x.object.text.len > 0 && is(x.class_name, "Line"));
+      CHECK(is(x.property, "Line.r") && is(x.property_iri, "http://example.org/cim#Line.r"));
+      CHECK(x.value.value_type == CIMHARE_TYPE_TEXT || x.value.number > 1);
+      CHECK(is(x.severity, "Violation") && is(x.message, "too much") && has(x.expected, "at most 1"));
+      CHECK(is(x.constraint, "MaxInclusive") && is(x.shape, "http://s#R") && is(x.shape_name, "R"));
+      CHECK(is(x.shape_file, "r.ttl") && x.instance != NONE);
+    }
+    cimhare_validation_result x;
+    FAILS(cimhare_report_result(ds, report, size.result_count, &x), ARGUMENT);
+    cimhare_run run;
+    OK(cimhare_report_run(report, 0, &run));
+    CHECK(is(run.shape_file, "r.ttl") && is(run.scope, "together") && run.result_count == size.result_count);
+    CHECK(run.instances.len >= 1);
+    FAILS(cimhare_report_run(report, 1, &run), ARGUMENT);
+    cimhare_not_run not_run;
+    OK(cimhare_report_not_run(report, 0, &not_run));
+    CHECK(is(not_run.shape_file, "r.ttl") && is(not_run.shape, "http://s#R") && not_run.instance == NONE);
+    CHECK(has(not_run.reason, "sh:pattern"));
+    FAILS(cimhare_report_not_run(report, 1, &not_run), ARGUMENT);
+    cimhare_report_free(report);
+
+    OK(cimhare_shapes_load(&file, 1, &shapes));
+    options.scope = 9;
+    FAILS(cimhare_validate(ds, shapes, &options, &report), ARGUMENT);
+    options.scope = CIMHARE_SCOPE_AUTO;
+    options.instances = &NONE;
+    options.instance_count = 1;
+    FAILS(cimhare_validate(ds, shapes, &options, &report), ARGUMENT);
+    FAILS(cimhare_validate(ds, NULL, NULL, &report), ARGUMENT);
+    cimhare_shapes_free(shapes);
+    file = (cimhare_input){str("/no/such.ttl"), NULL, 0};
+    FAILS(cimhare_shapes_load(&file, 1, &shapes), IO);
+    file = (cimhare_input){model, NULL, 0};
+    FAILS(cimhare_shapes_load(&file, 1, &shapes), FORMAT);
+    cimhare_shapes_free(NULL);
+    cimhare_report_free(NULL);
+  }
+
   /* writing, and an edit that outlives its dataset */
   cimhare_str out = str(argv[3]);
   OK(cimhare_write(ds, out, true));

@@ -1,0 +1,349 @@
+// SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+//! Which shapes run on which instances.
+//!
+//! A shape file is about one instance, or about a model: the files of one operator that go together, or those of
+//! all operators merged. The models come from the headers: see [`models`].
+
+use crate::load::{Kind, ShapeFile, Shapes};
+use crate::{NotRun, Run, Scope};
+use cimhare_io::Header;
+use cimhare_store::{Dataset, InstanceId};
+use hashbrown::{HashMap, HashSet};
+use std::collections::BTreeSet;
+
+/// Files that describe the equipment of one operator together.
+const EQUIPMENT: [&str; 5] = ["EQ", "OP", "SC", "EQBD", "EQ_BD"];
+const BOUNDARY: [&str; 4] = ["EQBD", "EQ_BD", "TPBD", "TP_BD"];
+
+/// What a header says of an instance.
+struct Member<'d> {
+    id: InstanceId,
+    keywords: Vec<&'d str>,
+    /// Those of the dataset that it depends on.
+    depends: Vec<usize>,
+    /// Those that it replaces.
+    supersedes: Vec<usize>,
+    /// The time it is for.
+    scenario: Option<&'d str>,
+}
+impl Member<'_> {
+    fn is(&self, keywords: &[&str]) -> bool {
+        self.keywords.iter().any(|k| keywords.contains(k))
+    }
+    /// An EQ that is not only a boundary.
+    fn is_eq(&self) -> bool {
+        self.is(&["EQ"])
+    }
+    fn is_state(&self) -> bool {
+        self.is(&["SSH", "TP", "SV"]) && !self.is_eq()
+    }
+}
+
+/// Files that belong together.
+struct Model {
+    members: BTreeSet<usize>,
+    merged: bool,
+}
+
+/// The same for all spellings of a model id.
+fn key(id: &str) -> &str {
+    let id = id.trim();
+    let id = id.strip_prefix("urn:uuid:").unwrap_or(id);
+    let id = id.strip_prefix('#').unwrap_or(id);
+    id.strip_prefix('_').unwrap_or(id)
+}
+
+fn members<'d>(ds: &'d Dataset, among: &[InstanceId]) -> Vec<Member<'d>> {
+    let headers: Vec<_> = among.iter().map(|i| Header::of(ds.instance(*i))).collect();
+    let mut by_id: HashMap<&str, usize> = HashMap::new();
+    for (n, h) in headers.iter().enumerate() {
+        if let Some(h) = h {
+            by_id.entry(key(h.id)).or_insert(n);
+        }
+    }
+    // if only the file that supersedes another one is loaded, it stands for both
+    let mut replaced = by_id.clone();
+    for (n, h) in headers.iter().enumerate() {
+        for old in h.iter().flat_map(|h| &h.supersedes) {
+            replaced.entry(key(old)).or_insert(n);
+        }
+    }
+    let find = |ids: &[&str], among: &HashMap<&str, usize>| -> Vec<usize> {
+        ids.iter()
+            .filter_map(|i| among.get(key(i)).copied())
+            .collect()
+    };
+    among
+        .iter()
+        .zip(&headers)
+        .map(|(id, h)| Member {
+            id: *id,
+            keywords: ds
+                .instance(*id)
+                .profiles()
+                .filter_map(|p| p.keyword())
+                .collect(),
+            depends: h
+                .as_ref()
+                .map_or(vec![], |h| find(&h.dependent_on, &replaced)),
+            supersedes: h.as_ref().map_or(vec![], |h| find(&h.supersedes, &by_id)),
+            scenario: h.as_ref().and_then(|h| h.scenario_time),
+        })
+        .collect()
+}
+
+/// Everything that a file depends on, and itself.
+fn closure(all: &[Member<'_>], from: usize) -> BTreeSet<usize> {
+    let (mut out, mut open) = (BTreeSet::new(), vec![from]);
+    while let Some(n) = open.pop() {
+        if out.insert(n) {
+            open.extend(&all[n].depends);
+        }
+    }
+    out
+}
+
+/// The models in a dataset.
+///
+/// - **One operator:** an EQ, what it depends on (boundary, and an EQ that several share), other files that only depend on it (OP, SC, DL, GL,
+///   DY), and one state: an SV with the TP and SSH it depends on, or an SSH that no SV depends on, with its TP.
+/// - **Merged:** an SV that leads to several EQs, with all their files. Each SSH is replaced by the one that
+///   supersedes it, and that one also makes one more model of its operator.
+///
+/// An SSH and the one that supersedes it are never in one model: their values would contradict each other.
+fn models(all: &[Member<'_>]) -> Vec<Model> {
+    let reach: Vec<_> = (0..all.len()).map(|n| closure(all, n)).collect();
+    // the EQ of operators, without one that others share by depending on it
+    let eqs = |n: usize| {
+        let of: Vec<_> = reach[n].iter().filter(|m| all[**m].is_eq()).collect();
+        let shared = |m: usize| of.iter().any(|e| **e != m && reach[**e].contains(&m));
+        let own: Vec<_> = of.iter().map(|m| **m).filter(|m| !shared(*m)).collect();
+        own.into_iter()
+    };
+    let newest = |n: usize| {
+        let (mut at, mut seen) = (n, vec![n]);
+        while let Some(m) = (0..all.len()).find(|m| all[*m].supersedes.contains(&at)) {
+            if seen.contains(&m) {
+                break;
+            }
+            seen.push(m);
+            at = m;
+        }
+        at
+    };
+    // what some EQs have without any state
+    let fixed = |of: &[usize]| -> BTreeSet<usize> {
+        let needed = of.iter().flat_map(|e| reach[*e].iter().copied());
+        let needed = needed.filter(|m| !all[*m].is_state());
+        let others = (0..all.len()).filter(|n| {
+            let m = &all[*n];
+            !m.is_state()
+                && !m.is_eq()
+                && !m.is(&BOUNDARY)
+                && eqs(*n).next().is_some()
+                && eqs(*n).all(|e| of.contains(&e))
+        });
+        needed.chain(others).collect()
+    };
+    let mut out: Vec<Model> = vec![];
+    let mut add = |members: BTreeSet<usize>, merged| {
+        if !out.iter().any(|m| m.members == members) {
+            out.push(Model { members, merged });
+        }
+    };
+    let (mut solved, mut replacing) = (HashSet::new(), vec![]);
+    for v in (0..all.len()).filter(|n| all[*n].is(&["SV"])) {
+        let of: Vec<_> = eqs(v).collect();
+        match of[..] {
+            [] => {}
+            [e] => {
+                solved.extend(reach[v].iter().copied());
+                add(&fixed(&[e]) | &reach[v], false);
+            }
+            _ => {
+                let mut members = fixed(&of);
+                for m in reach[v].iter().copied() {
+                    match all[m].is(&["SSH"]) {
+                        true => {
+                            let new = newest(m);
+                            if new != m {
+                                replacing.push(new);
+                            }
+                            members.insert(new);
+                        }
+                        false => {
+                            members.insert(m);
+                        }
+                    }
+                }
+                add(members, true);
+            }
+        }
+    }
+    let shared =
+        |m: usize| (0..all.len()).any(|n| n != m && all[n].is_eq() && reach[n].contains(&m));
+    for e in (0..all.len()).filter(|n| all[*n].is_eq() && !shared(*n)) {
+        let own = |n: &usize| eqs(*n).eq([e]);
+        let states: Vec<_> = (0..all.len())
+            .filter(|n| all[*n].is(&["SSH"]) && !all[*n].is_eq())
+            .filter(own)
+            .filter(|n| !solved.contains(n))
+            .filter(|n| all[*n].supersedes.is_empty() || replacing.contains(n))
+            .collect();
+        let topologies: Vec<_> = (0..all.len())
+            .filter(|n| all[*n].is(&["TP"]) && !all[*n].is(&["SV"]) && !all[*n].is_eq())
+            .filter(own)
+            .collect();
+        for s in &states {
+            // the TP depends on it, or on the one it supersedes, or only on the EQ as in CGMES 2.4.15
+            let old = &all[*s].supersedes;
+            let goes_with = |t: &&usize| {
+                let ssh = reach[**t].iter().filter(|m| all[**m].is(&["SSH"]));
+                let ssh: Vec<_> = ssh.copied().collect();
+                match ssh.is_empty() {
+                    true => topologies.len() == 1 || all[**t].scenario == all[*s].scenario,
+                    false => ssh.contains(s) || ssh.iter().any(|x| old.contains(x)),
+                }
+            };
+            let mut members = fixed(&[e]);
+            members.insert(*s);
+            for t in topologies.iter().filter(goes_with) {
+                let of = reach[*t].iter().copied();
+                members.extend(of.filter(|m| !all[*m].is(&["SSH"]) || m == s));
+            }
+            add(members, false);
+        }
+        if states.is_empty() && !solved.iter().any(own) {
+            let mut members = fixed(&[e]);
+            for t in topologies {
+                members.extend(reach[t].iter().copied());
+            }
+            add(members, false);
+        }
+    }
+    out
+}
+
+/// What to run, and what cannot be run at all.
+pub(crate) fn plan(
+    ds: &Dataset,
+    shapes: &Shapes,
+    chosen: Option<&[InstanceId]>,
+    scope: Option<Scope>,
+) -> (Vec<Run>, Vec<NotRun>) {
+    let instances: Vec<InstanceId> = match chosen {
+        Some(all) => all.to_vec(),
+        None => ds.instances().map(|i| i.id()).collect(),
+    };
+    let (mut runs, mut not) = (vec![], vec![]);
+    let forced = |file, instances: Vec<InstanceId>, scope| Run {
+        file,
+        types: instances.clone(),
+        instances,
+        scope,
+        results: 0,
+    };
+    if let Some(scope) = scope {
+        for file in 0..shapes.files.len() {
+            match scope {
+                Scope::Instance => {
+                    runs.extend(instances.iter().map(|i| forced(file, vec![*i], scope)));
+                }
+                _ if instances.is_empty() => {}
+                _ => runs.push(forced(file, instances.clone(), scope)),
+            }
+        }
+        return (runs, not);
+    }
+    let all = members(ds, &instances);
+    let models = models(&all);
+    let ids = |of: &BTreeSet<usize>| of.iter().map(|m| all[*m].id).collect::<Vec<_>>();
+    // a file without a known profile can also have some: the boundary files of the Network Codes do
+    let equipment = |m: &&Member<'_>| m.is(&EQUIPMENT) || m.keywords.is_empty();
+    let family: Vec<_> = all.iter().filter(equipment).map(|m| m.id).collect();
+    let is_for = |f: &ShapeFile, m: &Member<'_>| {
+        let one = |f: &ShapeFile| {
+            let k = f.keywords.as_ref();
+            k.is_none_or(|k| k.iter().any(|k| m.keywords.contains(&k.as_str())))
+        };
+        match f.is_for_siblings() {
+            true => shapes.files.iter().any(|o| {
+                o.keywords.is_some()
+                    && !o.is_for_siblings()
+                    && o.authority() == f.authority()
+                    && one(o)
+            }),
+            false => one(f),
+        }
+    };
+    for (n, f) in shapes.files.iter().enumerate() {
+        let matching = all.iter().filter(|m| is_for(f, m));
+        if f.kind == Kind::Instance {
+            for m in matching {
+                // equipment refers to that of the boundary, but the lists of allowed classes leave out
+                // those of other profiles
+                let equipment = f.keywords.is_some() && m.is(&EQUIPMENT);
+                let types = match equipment {
+                    true => family.clone(),
+                    false => vec![m.id],
+                };
+                runs.push(Run {
+                    types,
+                    ..forced(n, vec![m.id], Scope::Instance)
+                });
+            }
+            continue;
+        }
+        let states: Vec<_> = matching
+            .clone()
+            .filter(|m| m.is_state())
+            .map(|m| m.id)
+            .collect();
+        let matching: Vec<_> = matching.map(|m| m.id).collect();
+        for m in &models {
+            let solved = m.members.iter().any(|m| all[*m].is(&["SV"]));
+            let fits = match (f.kind, m.merged) {
+                (Kind::Solved, false) => solved,
+                (_, true) => f.is_for_merged(),
+                _ => true,
+            };
+            let members = ids(&m.members);
+            if fits && members.iter().any(|i| matching.contains(i)) {
+                let scope = match m.merged {
+                    true => Scope::Merged,
+                    false => Scope::Model,
+                };
+                runs.push(forced(n, members, scope));
+            }
+        }
+        // those of a merged model only are no gap: the shapes are not for it
+        let placed = |i: &InstanceId| {
+            models
+                .iter()
+                .any(|m| m.members.iter().any(|m| all[*m].id == *i))
+        };
+        for i in states.iter().filter(|i| !placed(i)) {
+            not.push(NotRun {
+                file: Some(n),
+                shape: None,
+                instance: Some(*i),
+                reason: "its header leads to no EQ, so it is in no model".into(),
+            });
+        }
+    }
+    // files that no shapes are for, because nothing is known about them
+    for m in &all {
+        if m.keywords.is_empty() {
+            not.push(NotRun {
+                file: None,
+                shape: None,
+                instance: Some(m.id),
+                reason:
+                    "it names no profile of the profile set, so only shapes for all files run on it"
+                        .into(),
+            });
+        }
+    }
+    (runs, not)
+}

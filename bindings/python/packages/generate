@@ -14,12 +14,12 @@ e="$root/ENTSOE/profiles"
 if command -v cygpath >/dev/null; then e="$(cygpath -m "$e")"; fi
 program="${CIMHARE_PROGRAM:-$root/target/release/cimhare}"
 dist="$here/cimhare-entsoe"
-gen() { # module profiles
-  "$program" --no-cache --profiles "$2" codegen --name "$1" --lang python --out "$dist/build/codegen"
+gen() { # module profiles shapes
+  "$program" --no-cache --profiles "$2" codegen --name "$1" --shapes "$3" --lang python --out "$dist/build/codegen"
   mkdir -p "$dist/python/cimhare_entsoe/$1"
   cp -R "$dist/build/codegen/python/$1/." "$dist/python/cimhare_entsoe/$1/"
 }
-gen cgmes24 "$e/cgmes-2.4.15/CGMES/Original/RDFS"
+gen cgmes24 "$e/cgmes-2.4.15/CGMES/Original/RDFS" "$e/cgmes-2.4.15/CGMES/Enchanced/SHACL"
 # the folder also has an older header profile and drafts of the next edition: only the current files, as in the
 # pom.xml of the Java package
 cgmes3=""
@@ -27,15 +27,15 @@ for p in DiagramLayout Dynamics Equipment EquipmentBoundary GeographicalLocation
   StateVariables SteadyStateHypothesis Topology; do
   cgmes3+="${cgmes3:++}$e/cgmes-3.0/CGMES/RDFS/61970-600-2_$p-AP-Voc-RDFS2020.rdf"
 done
-gen cgmes3 "$cgmes3"
-gen nc25 "$e/ncp-2.5.0/NCP/RDFS+$e/ncp-2.5.0/NCP/PROF"
+gen cgmes3 "$cgmes3" "$e/cgmes-3.0-ap/CGMES/SHACL"
+gen nc25 "$e/ncp-2.5.0/NCP/RDFS+$e/ncp-2.5.0/NCP/PROF" "$e/ncp-2.5.0/NCP/SHACL"
 
 cp "$root/LICENSE" "$root/NOTICE" "$dist/"
 # the profiles are a work of ENTSO-E under Apache-2.0: its NOTICE goes with them. It is the same for all sets
 for p in cgmes-2.4.15 cgmes-3.0; do
   cmp "$e/$p/NOTICE.txt" "$e/ncp-2.5.0/NOTICE.txt"
 done
-{ echo "This package contains profiles (RDFS and PROF files) of the ENTSO-E Application Profiles Library,"
+{ echo "This package contains profiles (RDFS and PROF files) and SHACL shapes of the ENTSO-E Application Profiles Library,"
   echo "https://github.com/entsoe/application-profiles-library, under the Apache License 2.0 (see LICENSE),"
   echo "and code and documentation generated from them. Its NOTICE follows."
   echo

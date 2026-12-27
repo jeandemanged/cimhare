@@ -40,6 +40,7 @@ use crate::columns::{self, Column, Values};
 use crate::meta::{ClassId, Datatype, ProfileSet};
 use crate::names::{self, NameError};
 use crate::query::{Cell, Rows};
+use crate::shacl::{Report, ValidationResult};
 use crate::store::{Dataset, ObjectId};
 
 /// Why a table or a file could not be made.
@@ -190,6 +191,63 @@ fn query_column(ds: &Dataset, rows: &Rows, i: usize) -> ArrayRef {
         let text = |c: Option<&Cell>| c.map(|c| c.text(ds));
         Arc::new(cells().map(text).collect::<LargeStringArray>())
     }
+}
+
+/// The results of a validation, one row per result: `object`, `class`, `property`, `value`, `expected`, `severity`,
+/// `message`, `constraint`, `shape`, `shape_name`, `shape_file` and `file`, all text; values that repeat are
+/// `Dictionary(Int32, Utf8)`.
+///
+/// # Errors
+/// Only if Arrow refuses the data, which would be a bug.
+pub fn report_table(ds: &Dataset, report: &Report) -> Result<RecordBatch, ExportError> {
+    type Get<'a> = Box<dyn Fn(ValidationResult<'_>) -> Option<String> + 'a>;
+    let get = |f: fn(ValidationResult<'_>) -> Option<String>| Box::new(f) as Get<'_>;
+    // with whether the values repeat
+    let columns: [(&str, bool, Get<'_>); 12] = [
+        ("object", false, Box::new(|r| Some(r.object(ds)))),
+        ("class", true, get(|r| r.class().map(str::to_owned))),
+        ("property", true, get(|r| r.property())),
+        ("value", false, Box::new(|r| r.value().map(|v| v.text(ds)))),
+        ("expected", true, get(|r| Some(r.expected()))),
+        (
+            "severity",
+            true,
+            get(|r| Some(r.severity().name().to_owned())),
+        ),
+        ("message", true, get(|r| Some(r.message()))),
+        ("constraint", true, get(|r| Some(r.constraint().to_owned()))),
+        ("shape", true, get(|r| Some(r.shape().iri().to_owned()))),
+        (
+            "shape_name",
+            true,
+            get(|r| Some(r.shape().name().to_owned())),
+        ),
+        (
+            "shape_file",
+            true,
+            get(|r| Some(r.file().name().to_owned())),
+        ),
+        (
+            "file",
+            true,
+            Box::new(|r| r.instance().map(|i| ds.instance(i).info().name.clone())),
+        ),
+    ];
+    let (mut fields, mut arrays) = (vec![], vec![]);
+    for (name, repeats, get) in columns {
+        let values = report.results().map(get);
+        let array: ArrayRef = match repeats {
+            true => {
+                let mut b = StringDictionaryBuilder::<Int32Type>::new();
+                values.for_each(|v| b.append_option(v));
+                Arc::new(b.finish())
+            }
+            false => Arc::new(values.collect::<LargeStringArray>()),
+        };
+        fields.push(Field::new(name, array.data_type().clone(), true));
+        arrays.push(array);
+    }
+    Ok(RecordBatch::try_new(Arc::new(Schema::new(fields)), arrays)?)
 }
 
 /// The table of the objects whose class is exactly `class`, with [`default_columns`].

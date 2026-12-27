@@ -12,6 +12,7 @@ import java.lang.invoke.MethodType;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
@@ -28,6 +29,7 @@ public final class GeneratedCode {
     private final String directory, setName;
     private final String[] profileFiles;
     private volatile ProfileSet profiles;
+    private Shapes shapes;
 
     /**
      * The classes of a package.
@@ -50,6 +52,18 @@ public final class GeneratedCode {
         synchronized (this) {
             if (profiles == null) profiles = load();
             return profiles;
+        }
+    }
+    /** The SHACL shapes that came with the code, in {@code shapes.zip}, read the first time. */
+    public synchronized Shapes shapes() {
+        if (shapes != null) return shapes;
+        var resource = directory + "/shapes.zip";
+        try (var in = lookup.lookupClass().getClassLoader().getResourceAsStream(resource)) {
+            if (in == null) throw new NoSuchElementException("no resource " + resource);
+            shapes = Shapes.load(List.of(Input.of("shapes.zip", in.readAllBytes())));
+            return shapes;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
     /** Copies the profiles to a temporary directory, to read them through the disk cache. */

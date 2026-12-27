@@ -10,7 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Tutorial, chapter 10: docs/pages/tutorial/differences.md. */
+/** Tutorial, chapter 11: docs/pages/tutorial/differences.md. */
 class DifferencesTest extends MicroGrid {
     @Test
     void read() {

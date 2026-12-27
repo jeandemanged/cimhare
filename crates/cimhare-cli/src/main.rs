@@ -8,6 +8,7 @@ mod profiles;
 mod query;
 mod roundtrip;
 mod show;
+mod validate;
 
 use cimhare::binding;
 use cimhare::io::{self, Input, Loaded, Mode, ReadOptions};
@@ -23,7 +24,7 @@ use std::sync::Arc;
 #[command(
     name = "cimhare",
     version,
-    after_help = "Exit code: 0 success, 1 a difference was found, 2 the command could not run."
+    after_help = "Exit code: 0 success, 1 a difference or a violation was found, 2 the command could not run."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -40,6 +41,8 @@ enum Command {
     Roundtrip(roundtrip::Options),
     /// Run a SPARQL query on a model
     Query(query::Options),
+    /// Check a model with SHACL shapes
+    Validate(validate::Options),
     /// Show the profiles imported from RDFS files
     Profiles,
     /// Generate typed classes for one profile set
@@ -138,6 +141,7 @@ fn main() -> ExitCode {
         Command::Inspect(o) => inspect::run(o, &cli.common, &mut out),
         Command::Roundtrip(o) => roundtrip::run(o, &cli.common, &mut out),
         Command::Query(o) => query::run(o, &cli.common, &mut out),
+        Command::Validate(o) => validate::run(o, &cli.common, &mut out),
         Command::Profiles => profiles::run(&cli.common, &mut out),
         Command::Codegen(o) => codegen::run(o, &cli.common, &mut out),
     };

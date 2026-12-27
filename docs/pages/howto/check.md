@@ -18,5 +18,5 @@ This lists what is wrong or incomplete in files you received:
 - **Unresolved objects:** a file is missing, often the boundary.
 - **Conflicts:** two files give different values for the same property.
 
-These are checks of the data itself. cimhare does not yet check the rules (SHACL) that ENTSO-E publishes with the
-profiles.
+These are checks of the data itself. To check the rules that ENTSO-E publishes with the profiles, [validate the
+model](../tutorial/validate.md).

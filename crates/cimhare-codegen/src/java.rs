@@ -21,6 +21,8 @@ pub struct Options {
     pub set_name: String,
     /// Names of the RDFS files the caller copies into `src/main/resources/<package>/profiles/`; empty if none.
     pub profile_files: Vec<String>,
+    /// Whether the caller puts SHACL shapes into `src/main/resources/<package>/shapes.zip`.
+    pub shapes: bool,
     /// cimhare version that generated it.
     pub version: String,
 }
@@ -39,6 +41,13 @@ impl Options {
 /// Where the profiles go, relative to the output directory.
 pub fn profiles_dir(package: &str) -> String {
     format!("src/main/resources/{}/profiles", package.replace('.', "/"))
+}
+/// Where the shapes go.
+pub fn shapes_file(package: &str) -> String {
+    format!(
+        "src/main/resources/{}/shapes.zip",
+        package.replace('.', "/")
+    )
 }
 
 /// Checks a package name against Java's rules.
@@ -386,6 +395,16 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
         w,
         "    /** Reads files, also from memory. */\n    public static {dataset} read(io.github.jeandemanged.cimhare.ReadOptions options, java.util.List<io.github.jeandemanged.cimhare.Input> inputs) {{\n        return wrap(io.github.jeandemanged.cimhare.Dataset.read(java.util.List.of(profileSet()), options, inputs));\n    }}"
     );
+    if options.shapes {
+        let _ = writeln!(
+            w,
+            "    /** The SHACL shapes that came with the code. */\n    public static io.github.jeandemanged.cimhare.Shapes shapes() {{\n        return {bindings}.CODE.shapes();\n    }}"
+        );
+        let _ = writeln!(
+            w,
+            "    /** Checks the dataset with the SHACL shapes that came with the code. */\n    public io.github.jeandemanged.cimhare.Report validate() {{\n        return validate(shapes());\n    }}"
+        );
+    }
     for c in &model.classes {
         let (n, pl, s) = (&c.name, &c.plural, &c.singular);
         let _ = writeln!(

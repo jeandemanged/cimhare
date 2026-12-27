@@ -13,6 +13,7 @@ mod journal;
 mod object;
 mod profiles;
 mod query;
+mod shacl;
 mod shared;
 mod value;
 
@@ -49,6 +50,14 @@ fn _cimhare(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<dataset::DifferenceConflict>()?;
     m.add_class::<query::QueryResult>()?;
     m.add_class::<query::Row>()?;
+    m.add_function(wrap_pyfunction!(shacl::load_shapes, m)?)?;
+    m.add_class::<shacl::Shapes>()?;
+    m.add_class::<shacl::ShapeFile>()?;
+    m.add_class::<shacl::ShapeProblem>()?;
+    m.add_class::<shacl::Report>()?;
+    m.add_class::<shacl::ValidationResult>()?;
+    m.add_class::<shacl::ShapeRun>()?;
+    m.add_class::<shacl::NotRun>()?;
     m.add_class::<object::Object>()?;
     m.add_class::<object::Objects>()?;
     m.add_class::<object::Targets>()?;

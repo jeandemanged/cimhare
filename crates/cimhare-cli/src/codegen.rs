@@ -3,6 +3,8 @@
 //! `cimhare codegen`
 
 use crate::{Common, Failure, Outcome, split};
+use cimhare::io::Input;
+use cimhare::shacl::Shapes;
 use cimhare_codegen::{Lang, Model, java, python};
 use clap::Args;
 use std::io::Write;
@@ -25,6 +27,9 @@ pub(crate) struct Options {
     /// Leave out the profiles; then reading needs them given
     #[arg(long)]
     no_profiles: bool,
+    /// SHACL shapes to put into the package, for `validate` without an argument; join several with +
+    #[arg(long, value_name = "PATH")]
+    shapes: Option<String>,
     /// Root package of the Java code, such as com.example.grid.cgmes3
     #[arg(long, value_name = "PACKAGE")]
     java_package: Option<String>,
@@ -42,6 +47,10 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
         .iter()
         .filter_map(|f| f.file_name().map(|n| n.to_string_lossy().into_owned()))
         .collect();
+    let shapes = match &o.shapes {
+        Some(s) => Some(pack_shapes(&split(s).1)?),
+        None => None,
+    };
     for lang in &o.lang {
         match lang.as_str() {
             "python" => {
@@ -49,6 +58,7 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
                 let mut options = python::Options::new(&o.name, &o.name);
                 options.version = env!("CARGO_PKG_VERSION").into();
                 options.sources = file_names.clone();
+                options.shapes = shapes.is_some();
                 let dir = o.out.join("python");
                 for (path, text) in python::generate(&model, &options) {
                     let p = dir.join(path);
@@ -59,6 +69,9 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
                 }
                 if !o.no_profiles {
                     copy_profiles(&files, &dir.join(&o.name).join("profiles"))?;
+                }
+                if let Some(zip) = &shapes {
+                    std::fs::write(dir.join(&o.name).join("shapes.zip"), zip)?;
                 }
                 writeln!(
                     out,
@@ -81,6 +94,14 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
                 let mut options = java::Options::new(package, &o.name, &o.name);
                 options.version = env!("CARGO_PKG_VERSION").into();
                 options.profile_files = copied;
+                options.shapes = shapes.is_some();
+                if let Some(zip) = &shapes {
+                    let to = dir.join(java::shapes_file(package));
+                    if let Some(parent) = to.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::write(to, zip)?;
+                }
                 for (path, text) in java::generate(&model, &options)? {
                     let p = dir.join(path);
                     if let Some(parent) = p.parent() {
@@ -102,6 +123,25 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
     Ok(Outcome::Fine)
 }
 
+/// A zip with the Turtle files, always the same for the same files. Checks that they can be read.
+fn pack_shapes(sources: &[PathBuf]) -> Result<Vec<u8>, Failure> {
+    let inputs: Vec<_> = sources.iter().cloned().map(Input::Path).collect();
+    Shapes::load(&inputs)?;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .last_modified_time(zip::DateTime::default());
+    let mut names = std::collections::HashSet::new();
+    for (path, data) in cimhare::io::turtle_files(&inputs)? {
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+        if !names.insert(name.to_owned()) {
+            return Err(format!("two shape files are named {name}").into());
+        }
+        zip.start_file(name, options)?;
+        zip.write_all(&data)?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
 /// Copies the RDFS files, flattened, so that the package can read alone.
 fn copy_profiles(files: &[PathBuf], to: &Path) -> Result<Vec<String>, Failure> {
     std::fs::create_dir_all(to)?;

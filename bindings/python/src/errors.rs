@@ -63,6 +63,13 @@ pub(crate) fn query(e: cimhare::query::QueryError) -> PyErr {
     }
 }
 
+pub(crate) fn shapes(e: cimhare::shacl::ShapesError) -> PyErr {
+    match e {
+        cimhare::shacl::ShapesError::Read(e) => model(ModelError::Read(e)),
+        e => ReadError::new_err(e.to_string()),
+    }
+}
+
 pub(crate) fn export(e: cimhare::arrow::ExportError) -> PyErr {
     use cimhare::arrow::ExportError;
     match e {

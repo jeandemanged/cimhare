@@ -10,6 +10,12 @@ the C ABI and the binary format.
   and the crate `cimhare-query`. `SELECT` and `ASK` of SPARQL 1.1 run on the dataset itself, with the types of the
   profiles, and give objects and numbers. A result warns about parts of the query that cannot match, and goes to Arrow
   in Python. With text values, queries written for stores that do not know the profiles run as they are.
+- SHACL validation: `ds.validate(shapes)` in Python and Java, with `load_shapes` and `Shapes.load`; `cimhare validate` on
+  the command line; `cimhare_shapes_load` and `cimhare_validate` in C; and the crate `cimhare-shacl`. Shapes run on what
+  they are for: one file, the model of an operator, or the merged model. The report lists what could not be checked, such
+  as rules in SPARQL, which do not run yet.
+- `cimhare-entsoe` contains ENTSO-E's shapes, so that `ds.validate()` needs no argument, and `shapes()` gives them.
+  `cimhare codegen --shapes` puts shapes into your own packages.
 
 ## 0.2.0 – 2026-12-27
 

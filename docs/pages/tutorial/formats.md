@@ -1,4 +1,4 @@
-# 11. Formats
+# 12. Formats
 
 | Format | Read | Write | Use |
 | --- | --- | --- | --- |
@@ -9,7 +9,7 @@
 | Binary, `.chb` | yes | yes | cache, only for cimhare |
 | Arrow | no | yes | analysis, see [chapter 4](columns.md#arrow) |
 
-Difference models are read and written in CIM/XML only: see [chapter 10](differences.md).
+Difference models are read and written in CIM/XML only: see [chapter 11](differences.md).
 
 ## TriG and Turtle
 

@@ -1,4 +1,4 @@
-# 15. Generate your own classes
+# 16. Generate your own classes
 
 The classes of `cimhare-entsoe` are made by the program `cimhare`. It does the same for other profiles, such as your extensions or
 another version. CGMES and the Network Codes together are not possible yet.

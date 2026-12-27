@@ -22,7 +22,7 @@ final class Native {
     static final int OK = 0, ARGUMENT = 1, NOT_FOUND = 2, IO = 3, FORMAT = 4, EDIT = 5, QUERY = 7, TIMEOUT = 8;
     // value types
     static final int T_NONE = 0, T_FLOAT = 1, T_INTEGER = 2, T_BOOLEAN = 3, T_TEXT = 4, T_ENUMERATION = 5, T_OBJECT = 6,
-            T_COMPOUND = 7, T_INVALID = 8;
+            T_COMPOUND = 7, T_INVALID = 8, T_IRI = 9;
 
     static final StructLayout STR = MemoryLayout.structLayout(ADDRESS.withName("ptr"), JAVA_LONG.withName("len"));
     static final StructLayout IDS = STR;
@@ -35,7 +35,8 @@ final class Native {
     static final long OBJECT_INFO = 40, READ_OPTIONS = 56, APPLIED = 32, DIFFERENCE_CONFLICT = 96, INPUT = 32, ALIAS = 32, PROFILES_INFO = 32, CHECKPOINT_INFO = 32, PART = 112, WARNING = 64, WRITE_OPTIONS = 56, MISSING = 16,
             WRITE_REPORT = 64, WRITTEN = 64, INSTANCE_INFO = 176, CONFLICT = 24, LINK = 12, DELETION = 48, NEW_FILE = 144, COLUMN = 80, CLASS_INFO = 184, PROPERTY_INFO = 144, PROFILE_INFO = 208, RESOURCE_INFO = 136, ENUM_INFO = 64,
             LITERAL_INFO = 56, COMMIT = 48, CHANGE = 64,
-            EVENT = 48, QUERY_OPTIONS = 32, RESULT_INFO = 48, RESULT_COLUMN = 32;
+            EVENT = 48, QUERY_OPTIONS = 32, RESULT_INFO = 48, RESULT_COLUMN = 32,
+            SHAPES_INFO = 16, SHAPE_FILE = 48, VALIDATE_OPTIONS = 24, REPORT_INFO = 32, VALIDATION_RESULT = 344;
 
     private static final Linker LINKER = Linker.nativeLinker();
     private static final SymbolLookup LIB = load();
@@ -123,6 +124,17 @@ final class Native {
     static final MethodHandle result_describe = status("cimhare_result_describe", ADDRESS, ADDRESS);
     static final MethodHandle result_column = status("cimhare_result_column", ADDRESS, JAVA_LONG, ADDRESS);
     static final MethodHandle result_free = fn("cimhare_result_free", null, ADDRESS);
+    static final MethodHandle shapes_load = status("cimhare_shapes_load", ADDRESS, JAVA_LONG, ADDRESS);
+    static final MethodHandle shapes_describe = status("cimhare_shapes_describe", ADDRESS, ADDRESS);
+    static final MethodHandle shapes_file = status("cimhare_shapes_file", ADDRESS, JAVA_LONG, ADDRESS);
+    static final MethodHandle shapes_problem = status("cimhare_shapes_problem", ADDRESS, JAVA_LONG, ADDRESS);
+    static final MethodHandle shapes_free = fn("cimhare_shapes_free", null, ADDRESS);
+    static final MethodHandle validate = status("cimhare_validate", ADDRESS, ADDRESS, ADDRESS, ADDRESS);
+    static final MethodHandle report_describe = status("cimhare_report_describe", ADDRESS, ADDRESS);
+    static final MethodHandle report_result = status("cimhare_report_result", ADDRESS, ADDRESS, JAVA_LONG, ADDRESS);
+    static final MethodHandle report_run = status("cimhare_report_run", ADDRESS, JAVA_LONG, ADDRESS);
+    static final MethodHandle report_not_run = status("cimhare_report_not_run", ADDRESS, JAVA_LONG, ADDRESS);
+    static final MethodHandle report_free = fn("cimhare_report_free", null, ADDRESS);
     static final MethodHandle write_arrow = status("cimhare_write_arrow", ADDRESS, STR, ADDRESS);
     static final MethodHandle edit_header = status("cimhare_edit_header", ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG);
     static final MethodHandle instances = status("cimhare_instances", ADDRESS, ADDRESS);

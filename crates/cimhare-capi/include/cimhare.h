@@ -339,6 +339,35 @@ typedef enum cimhare_format {
 } cimhare_format;
 
 /**
+ * On what shapes run.
+ */
+enum cimhare_scope
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  /**
+   * Each shape file on what it is for, by its name and the headers of the instances.
+   */
+  CIMHARE_SCOPE_AUTO = 0,
+  /**
+   * All shapes on each instance by itself.
+   */
+  CIMHARE_SCOPE_INSTANCE = 1,
+  /**
+   * All shapes on all instances together.
+   */
+  CIMHARE_SCOPE_TOGETHER = 2,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum cimhare_scope cimhare_scope;
+#else
+typedef uint32_t cimhare_scope;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
  * A position in the journal of a dataset. Commits are recorded from the oldest checkpoint held on.
  */
 typedef struct cimhare_checkpoint cimhare_checkpoint;
@@ -359,9 +388,19 @@ typedef struct cimhare_edit cimhare_edit;
 typedef struct cimhare_profiles cimhare_profiles;
 
 /**
+ * What `cimhare_validate` found. Complete: it does not depend on later changes, except that its objects are ids.
+ */
+typedef struct cimhare_report cimhare_report;
+
+/**
  * Result of a query. Complete: it does not depend on later changes, except that its objects are ids.
  */
 typedef struct cimhare_result cimhare_result;
+
+/**
+ * SHACL shapes, for any number of datasets with any profiles.
+ */
+typedef struct cimhare_shapes cimhare_shapes;
 
 /**
  * Columns of values.
@@ -1466,6 +1505,202 @@ typedef struct cimhare_result_values {
   const char *text;
 } cimhare_result_values;
 
+/**
+ * How many files and problems there are.
+ */
+typedef struct cimhare_shapes_info {
+  /**
+   * Number of files, for `cimhare_shapes_file`.
+   */
+  size_t file_count;
+  /**
+   * Number of problems, for `cimhare_shapes_problem`.
+   */
+  size_t problem_count;
+} cimhare_shapes_info;
+
+/**
+ * A shape file with the files that it imports.
+ */
+typedef struct cimhare_shape_file {
+  /**
+   * File name.
+   */
+  struct cimhare_str name;
+  /**
+   * IRI of its version; `ptr` is NULL if it gives none.
+   */
+  struct cimhare_str iri;
+  /**
+   * Keyword of the profile it is for, such as `SSH`; `ptr` is NULL if it is for all.
+   */
+  struct cimhare_str profile;
+} cimhare_shape_file;
+
+/**
+ * Something of a shape file that cannot be checked.
+ */
+typedef struct cimhare_shape_problem {
+  /**
+   * File name.
+   */
+  struct cimhare_str file;
+  /**
+   * IRI of the shape; `ptr` is NULL for the whole file.
+   */
+  struct cimhare_str shape;
+  /**
+   * What is wrong.
+   */
+  struct cimhare_str reason;
+} cimhare_shape_problem;
+
+/**
+ * Options of `cimhare_validate`. All zero is the default.
+ */
+typedef struct cimhare_validate_options {
+  /**
+   * Only these instances, as if the others were not loaded; NULL means all.
+   */
+  const uint32_t *instances;
+  /**
+   * Number of `instances`.
+   */
+  size_t instance_count;
+  /**
+   * A `cimhare_scope`.
+   */
+  uint32_t scope;
+  /**
+   * Number of threads; 0 means one per core.
+   */
+  uint32_t threads;
+} cimhare_validate_options;
+
+/**
+ * Size of a report.
+ */
+typedef struct cimhare_report_info {
+  /**
+   * Whether there are no results, and nothing that could not be checked.
+   */
+  bool conforms;
+  /**
+   * Number of results, for `cimhare_report_result`.
+   */
+  size_t result_count;
+  /**
+   * Number of runs, for `cimhare_report_run`.
+   */
+  size_t run_count;
+  /**
+   * Number of things that could not be checked, for `cimhare_report_not_run`.
+   */
+  size_t not_run_count;
+} cimhare_report_info;
+
+/**
+ * Something that does not conform to a shape.
+ */
+typedef struct cimhare_validation_result {
+  /**
+   * What was checked: an `OBJECT`, or an `IRI` for the model of a header.
+   */
+  struct cimhare_value object;
+  /**
+   * Name of its class; `ptr` is NULL for none.
+   */
+  struct cimhare_str class_name;
+  /**
+   * The property, or the path as SPARQL writes it; `ptr` is NULL for a shape about the object itself.
+   */
+  struct cimhare_str property;
+  /**
+   * IRI of the property; `ptr` is NULL for a longer path.
+   */
+  struct cimhare_str property_iri;
+  /**
+   * The value that does not conform; `NONE` if it is about how many there are.
+   */
+  struct cimhare_value value;
+  /**
+   * `Violation`, `Warning`, `Info`, or the IRI of another one.
+   */
+  struct cimhare_str severity;
+  /**
+   * The message of the shape.
+   */
+  struct cimhare_str message;
+  /**
+   * What the constraint expects, such as `at least 1 needed, has 0`.
+   */
+  struct cimhare_str expected;
+  /**
+   * The constraint of SHACL, such as `MinCount`.
+   */
+  struct cimhare_str constraint;
+  /**
+   * IRI of the shape.
+   */
+  struct cimhare_str shape;
+  /**
+   * Its name, or the last part of its IRI.
+   */
+  struct cimhare_str shape_name;
+  /**
+   * Name of the file with the shape.
+   */
+  struct cimhare_str shape_file;
+  /**
+   * The instance with the object; `UINT32_MAX` if it is in none.
+   */
+  uint32_t instance;
+} cimhare_validation_result;
+
+/**
+ * A shape file that ran on some instances.
+ */
+typedef struct cimhare_run {
+  /**
+   * Name of the shape file.
+   */
+  struct cimhare_str shape_file;
+  /**
+   * `instance`, `model` for the files of one operator, `merged` for the model of several, or `together`.
+   */
+  struct cimhare_str scope;
+  /**
+   * What it ran on.
+   */
+  struct cimhare_ids instances;
+  /**
+   * Number of results.
+   */
+  size_t result_count;
+} cimhare_run;
+
+/**
+ * Something that could not be checked.
+ */
+typedef struct cimhare_not_run {
+  /**
+   * Name of the shape file; `ptr` is NULL if it is not about one.
+   */
+  struct cimhare_str shape_file;
+  /**
+   * IRI of the shape; `ptr` is NULL if it is not about one.
+   */
+  struct cimhare_str shape;
+  /**
+   * The instance that is not checked; `UINT32_MAX` if it is not about one.
+   */
+  uint32_t instance;
+  /**
+   * Why.
+   */
+  struct cimhare_str reason;
+} cimhare_not_run;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -2165,6 +2400,79 @@ enum cimhare_status cimhare_result_column(const struct cimhare_result *result,
  * Frees a result and its arrays.
  */
 void cimhare_result_free(struct cimhare_result *result);
+
+/**
+ * Reads SHACL files in Turtle, also from directories and zips. Free the shapes with `cimhare_shapes_free`.
+ */
+enum cimhare_status cimhare_shapes_load(const struct cimhare_input *files,
+                                        size_t file_count,
+                                        struct cimhare_shapes **out);
+
+/**
+ * The numbers of files and problems.
+ */
+enum cimhare_status cimhare_shapes_describe(const struct cimhare_shapes *shapes,
+                                            struct cimhare_shapes_info *out);
+
+/**
+ * A shape file, by number. Files that others import are not listed.
+ */
+enum cimhare_status cimhare_shapes_file(const struct cimhare_shapes *shapes,
+                                        size_t index,
+                                        struct cimhare_shape_file *out);
+
+/**
+ * A problem, by number.
+ */
+enum cimhare_status cimhare_shapes_problem(const struct cimhare_shapes *shapes,
+                                           size_t index,
+                                           struct cimhare_shape_problem *out);
+
+/**
+ * Frees shapes. Reports stay valid.
+ */
+void cimhare_shapes_free(struct cimhare_shapes *shapes);
+
+/**
+ * Checks a dataset with shapes. `options` can be NULL. Free the report with `cimhare_report_free`.
+ */
+enum cimhare_status cimhare_validate(const struct cimhare_dataset *dataset,
+                                     const struct cimhare_shapes *shapes,
+                                     const struct cimhare_validate_options *options,
+                                     struct cimhare_report **out);
+
+/**
+ * The size of a report, and whether the dataset conforms.
+ */
+enum cimhare_status cimhare_report_describe(const struct cimhare_report *report,
+                                            struct cimhare_report_info *out);
+
+/**
+ * A result, by number. `dataset` is the one that was checked.
+ */
+enum cimhare_status cimhare_report_result(const struct cimhare_dataset *dataset,
+                                          const struct cimhare_report *report,
+                                          size_t index,
+                                          struct cimhare_validation_result *out);
+
+/**
+ * A run, by number.
+ */
+enum cimhare_status cimhare_report_run(const struct cimhare_report *report,
+                                       size_t index,
+                                       struct cimhare_run *out);
+
+/**
+ * Something that could not be checked, by number.
+ */
+enum cimhare_status cimhare_report_not_run(const struct cimhare_report *report,
+                                           size_t index,
+                                           struct cimhare_not_run *out);
+
+/**
+ * Frees a report.
+ */
+void cimhare_report_free(struct cimhare_report *report);
 
 /**
  * A Float or Decimal attribute. `present` says whether a file gives a value; if not, `out` is left

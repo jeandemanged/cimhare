@@ -36,7 +36,7 @@ prefix_with_name = true
 
 [export]
 prefix = ""
-include = ["cimhare_headers", "cimhare_check", "cimhare_header_field", "cimhare_format", "cimhare_class_usage", "cimhare_role"]
+include = ["cimhare_headers", "cimhare_check", "cimhare_header_field", "cimhare_format", "cimhare_class_usage", "cimhare_role", "cimhare_scope"]
 
 [parse]
 parse_deps = false

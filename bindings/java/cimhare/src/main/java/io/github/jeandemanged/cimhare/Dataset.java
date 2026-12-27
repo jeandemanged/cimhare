@@ -561,6 +561,37 @@ public class Dataset implements AutoCloseable {
     }
 
     /**
+     * Checks the dataset with SHACL shapes:
+     *
+     * <pre>{@code
+     * for (var r : ds.validate(Shapes.load(Path.of("CGMES/SHACL"))).results()) {
+     *     System.out.println(r.severity() + " " + r.iri() + " " + r.property() + " " + r.message());
+     * }
+     * }</pre>
+     *
+     * <p>Each shape file runs on what it is for, by its name and the headers of the files: those of a profile on each
+     * file with that profile, those across profiles on the files of each operator and on the merged model.
+     * {@link Report#runs} has what ran, and {@link ValidateOptions#withScope} chooses instead.
+     * <p>In an open edit it sees the dataset as it was before.
+     */
+    public Report validate(Shapes shapes, ValidateOptions options) {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(ADDRESS);
+            Native.invoke(Native.validate, pointer(), shapes.pointer(), options.segment(arena, this), out);
+            var report = out.get(ADDRESS, 0);
+            try {
+                return new Report(this, report);
+            } finally {
+                Native.raw(Native.report_free, report);
+            }
+        }
+    }
+    /** The same with default options. */
+    public Report validate(Shapes shapes) {
+        return validate(shapes, ValidateOptions.defaults());
+    }
+
+    /**
      * Writes one Arrow IPC file per class with objects into a directory, made if needed: {@code ACLineSegment.arrow},
      * … with one row per object and one column per property, for analysis with DuckDB, Polars, pandas or Arrow
      * Java. It cannot be read back: values are merged across files. Existing files are not overwritten.

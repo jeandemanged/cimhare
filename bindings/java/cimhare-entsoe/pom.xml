@@ -11,12 +11,12 @@
   </parent>
   <artifactId>cimhare-entsoe</artifactId>
   <name>cimhare ENTSO-E</name>
-  <description>Typed classes of cimhare for CGMES 2.4.15, CGMES 3.0 and NC 2.5, generated from the ENTSO-E profiles, which come with them</description>
+  <description>Typed classes of cimhare for CGMES 2.4.15, CGMES 3.0 and NC 2.5, generated from the ENTSO-E profiles, which come with them, and their SHACL shapes</description>
   <licenses>
     <license>
       <name>Apache-2.0</name>
       <url>https://www.apache.org/licenses/LICENSE-2.0</url>
-      <comments>The ENTSO-E profiles and their text: Apache-2.0, (c) ENTSO-E</comments>
+      <comments>The ENTSO-E profiles, their text and SHACL shapes: Apache-2.0, (c) ENTSO-E</comments>
     </license>
   </licenses>
 
@@ -58,6 +58,8 @@
                 <argument>codegen</argument>
                 <argument>--name</argument>
                 <argument>cgmes24</argument>
+                <argument>--shapes</argument>
+                <argument>${entsoe}/profiles/cgmes-2.4.15/CGMES/Enchanced/SHACL</argument>
                 <argument>--lang</argument>
                 <argument>java</argument>
                 <argument>--java-package</argument>
@@ -79,6 +81,8 @@
                 <argument>codegen</argument>
                 <argument>--name</argument>
                 <argument>cgmes3</argument>
+                <argument>--shapes</argument>
+                <argument>${entsoe}/profiles/cgmes-3.0-ap/CGMES/SHACL</argument>
                 <argument>--lang</argument>
                 <argument>java</argument>
                 <argument>--java-package</argument>
@@ -100,6 +104,8 @@
                 <argument>codegen</argument>
                 <argument>--name</argument>
                 <argument>nc25</argument>
+                <argument>--shapes</argument>
+                <argument>${entsoe}/profiles/ncp-2.5.0/NCP/SHACL</argument>
                 <argument>--lang</argument>
                 <argument>java</argument>
                 <argument>--java-package</argument>

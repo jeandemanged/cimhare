@@ -71,6 +71,16 @@ The answer is often in a table, while CIM is a web of objects.
 - **Links in both directions.** Go from a line to its terminals as easily as from a terminal to its line, although the
   files only store one of the two.
 
+### Know that it is right before you send it
+
+ENTSO-E publishes hundreds of rules with its profiles, as SHACL shapes. Checking them should not take another tool.
+
+- **`ds.validate()`** checks a model with these rules, which come with the packages. Each one runs on what it is for: a
+  file, the model of an operator, or the merged grid.
+- **Results you can act on.** Get the object, the property, the value and what the rule expects. What could not be
+  checked is listed too: rules written in SPARQL do not run yet.
+- **Your own rules** work the same way.
+
 ### Change a model without fear
 
 A wrong value is best found when you type it, not when the receiver rejects the file.
@@ -241,14 +251,13 @@ In rough order; nothing here is promised for a date.
 - **More languages:** a Julia binding, and typed classes for Julia, C++ and Rust.
 - **Conversion between profile versions:** compare profile sets, a mapping format and engine, and a curated
   CGMES 2.4.15 to 3.0 conversion; `cimhare convert`.
-- **Validation:** the SHACL constraints that ENTSO-E publishes with its profiles (found through PROF), checked
-  directly on the dataset; `cimhare validate`.
+- **Validation:** the rules that are written in SPARQL, the rest of SHACL, and reports in the standard format.
 - **Possibly later:** JSON-LD, if CIM data starts being exchanged in it, and packages on crates.io.
 
 ## Licence
 
 Copyright 2026 Damien Jeandemange. Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
-`cimhare-entsoe` also contains the ENTSO-E profiles, under the Apache License 2.0, © ENTSO-E. The ENTSO-E test data
+`cimhare-entsoe` also contains the ENTSO-E profiles and their SHACL shapes, under the Apache License 2.0, © ENTSO-E. The ENTSO-E test data
 that the tests use is fetched, not part of this repository.
 
 cimhare is not made or endorsed by ENTSO-E.

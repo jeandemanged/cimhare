@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// Paths and bytes. `first` is the number of the first one, for names.
-fn inputs(all: &Bound<'_, PyTuple>, first: usize) -> PyResult<Vec<Input>> {
+pub(crate) fn inputs(all: &Bound<'_, PyTuple>, first: usize) -> PyResult<Vec<Input>> {
     let one = |(i, v): (usize, Bound<'_, PyAny>)| {
         if let Ok(b) = v.cast::<PyBytes>() {
             return Ok(Input::Bytes {
@@ -572,6 +572,18 @@ impl Dataset {
         values: &str,
     ) -> PyResult<crate::query::QueryResult> {
         crate::query::run(py, &self.data, text, instances, timeout, values)
+    }
+    /// Checks the dataset with SHACL shapes.
+    #[pyo3(signature = (shapes, *, instances=None, scope=None, threads=0))]
+    fn validate(
+        &self,
+        py: Python<'_>,
+        shapes: &Bound<'_, crate::shacl::Shapes>,
+        instances: Option<Vec<Py<Instance>>>,
+        scope: Option<&str>,
+        threads: usize,
+    ) -> PyResult<crate::shacl::Report> {
+        crate::shacl::run(py, &self.data, shapes.get(), instances, scope, threads)
     }
     /// Writes one Arrow IPC file per class into a directory: `ACLineSegment.arrow`, … Returns the paths.
     fn to_arrow(&self, py: Python<'_>, path: PathBuf) -> PyResult<Vec<PathBuf>> {

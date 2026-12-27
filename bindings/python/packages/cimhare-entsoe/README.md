@@ -30,6 +30,9 @@ with ds.edit("New impedance"):
     line.set_r(2.5)
     line.set_x(70)
 
+for result in ds.validate().results:                 # with the SHACL shapes of ENTSO-E
+    print(result.object, result.message)
+
 ds.write("out/", profiles=[cgmes3.Profiles.EQ])      # the edited EQ file, with a new header
 ```
 
@@ -47,7 +50,7 @@ This is a beta: the API can still change between 0.x versions.
 - [Source code](https://github.com/jeandemanged/cimhare) and [issues](https://github.com/jeandemanged/cimhare/issues)
 - [Changelog](https://github.com/jeandemanged/cimhare/blob/main/CHANGELOG.md)
 
-Copyright 2026 Damien Jeandemange. Apache License 2.0. The profiles are © ENTSO-E, also under the Apache License 2.0
+Copyright 2026 Damien Jeandemange. Apache License 2.0. The profiles and shapes are © ENTSO-E, also under the Apache License 2.0
 (see NOTICE-ENTSOE).
 
 cimhare is not made or endorsed by ENTSO-E.

@@ -23,6 +23,7 @@ cimhare = { path = "../cimhare", features = ["arrow"] }
 cimhare-codegen = { path = "../cimhare-codegen" }
 clap = { version = "4", features = ["derive", "env"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+zip = { version = "7", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3"

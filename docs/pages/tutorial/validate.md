@@ -1,0 +1,100 @@
+# 9. Validate
+
+ENTSO-E publishes the rules for its profiles as [SHACL](https://www.w3.org/TR/shacl/) shapes: which attributes are
+mandatory, which values are allowed, what must fit together across files. The package `cimhare-entsoe` contains them.
+
+=== "Python"
+
+    ```python
+    --8<-- "test_validate.py:validate"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "ValidateTest.java:validate"
+    ```
+
+MicroGrid is ENTSO-E's own test model, and still has 17 results: its SSH gives no `mRID` for some equipment, which the
+shapes for SSH ask for.
+
+## Find a mistake
+
+A result says what is wrong, where, and which rule says so. A negative resistance is a valid number, but no valid value
+for a line:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_validate.py:mistake"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "ValidateTest.java:mistake"
+    ```
+
+- **The message** is the one of the shape. What the rule expects is often clearer, as it has the limit.
+- **The severity** is `Violation`, `Warning` or `Info`.
+- **The report is a copy.** Later edits do not change it.
+
+## What ran, and what did not
+
+A rule for one file is wrong for all files together, and the other way round. So each shape file runs on what it is for:
+
+| Scope | Shapes | Run on |
+| --- | --- | --- |
+| `instance` | those of a profile, such as SSH | each file with that profile |
+| `model` | those across profiles, and for a model with or without its solution | the files of one operator that go together, by their headers |
+| `merged` | those that also hold for all operators | the files of a merged model, with the updated SSH of each operator |
+
+=== "Python"
+
+    ```python
+    --8<-- "test_validate.py:scope"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "ValidateTest.java:scope"
+    ```
+
+cimhare does not run all rules yet: those written in SPARQL are missing. The report lists every rule that did not run,
+and a dataset only conforms if there are none. So with the shapes of ENTSO-E, look at the results instead.
+
+## Your own rules
+
+Write shapes in Turtle, and load them from files, folders or zips:
+
+```turtle
+--8<-- "line-length.ttl"
+```
+
+=== "Python"
+
+    ```python
+    --8<-- "test_validate.py:own"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "ValidateTest.java:own"
+    ```
+
+The scope `together` runs them on all files as one model. The other choice, `instance`, takes each file by itself.
+
+## What is supported
+
+| | |
+| --- | --- |
+| Supported | Cardinality, datatype, node kind, class, lists of values, ranges, lengths, comparison of two properties, `sh:and`, `sh:or`, `sh:xone`, `sh:not`, `sh:node`, closed and qualified shapes; paths with `^`, `/` and `|`; all targets of SHACL Core |
+| Listed as not run | `sh:sparql`, targets by SPARQL, `sh:pattern`, `sh:equals`, `sh:disjoint`, `sh:languageIn`, `sh:uniqueLang`, paths with `*`, `+` and `?` |
+
+- **Subclasses:** a shape for a class also checks its subclasses, unless the shapes for the same profile have others for
+  them. ENTSO-E lists each class with the shapes that are for it: those for a regulating control do not fit a tap changer
+  control.
+- **Numbers** are checked as cimhare reads them. A value that is no number is a wrong `sh:datatype`.
+- **References to files that are not loaded**, such as the boundary, can give results. Load them too.

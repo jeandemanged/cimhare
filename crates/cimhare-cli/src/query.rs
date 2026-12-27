@@ -108,7 +108,7 @@ fn lines<'a>(ds: &'a Dataset, rows: &'a Rows) -> impl Iterator<Item = Vec<String
     let all = rows.iter().map(move |r| r.iter().map(text).collect());
     std::iter::once(rows.names.clone()).chain(all)
 }
-fn value(ds: &Dataset, c: Option<&Cell>) -> Json {
+pub(crate) fn value(ds: &Dataset, c: Option<&Cell>) -> Json {
     match c {
         None => Json::Null,
         Some(Cell::Object(o)) => show::reference(ds, *o),
