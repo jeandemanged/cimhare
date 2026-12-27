@@ -5,7 +5,7 @@
 use crate::shape::{Compiled, Path, Rule, Severity, ShapeId, Sparql, Target};
 use cimhare_query::{Node, NodeKind, Part, QueryError, Sees, Select, Solution, Triples};
 use hashbrown::{HashMap, HashSet};
-use oxrdf::Term;
+use oxrdf::{Literal, Term};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -27,8 +27,8 @@ pub(crate) struct Raw<'d> {
     pub count: Option<usize>,
     /// The language with several texts, for the constraint on that.
     pub language: Option<String>,
-    /// If the shape has no fixed one.
-    pub message: Option<String>,
+    /// Those that the shape does not have, in all languages.
+    pub messages: Vec<Literal>,
 }
 
 struct Ready<'d> {
@@ -424,9 +424,12 @@ impl<'d> Check<'_, 'd> {
             if self.says_failed(shape, &s) {
                 continue;
             }
-            let message = match s.get("message") {
-                Some(m) => Some(t.text(m)),
-                None => q.message.as_ref().map(|m| self.filled(m, &s)),
+            let messages = match s.get("message") {
+                Some(m) => vec![match t.term(m) {
+                    Term::Literal(l) => l,
+                    _ => Literal::new_simple_literal(t.text(m)),
+                }],
+                None => q.messages.iter().map(|m| self.filled(m, &s)).collect(),
             };
             let property = s.get("path").filter(|p| p.kind() == NodeKind::Iri);
             found(Raw {
@@ -440,15 +443,15 @@ impl<'d> Check<'_, 'd> {
                 property: property.cloned(),
                 count: None,
                 language: None,
-                message,
+                messages,
                 focus: s.this,
             });
         }
     }
     /// A message with the values of a solution in place of `{?name}` and `{$name}`.
-    fn filled(&self, message: &str, s: &Solution<'d>) -> String {
+    fn filled(&self, message: &Literal, s: &Solution<'d>) -> Literal {
         let mut out = String::new();
-        let mut rest = message;
+        let mut rest = message.value();
         while let Some(at) = rest.find('{') {
             out.push_str(&rest[..at]);
             rest = &rest[at..];
@@ -466,7 +469,11 @@ impl<'d> Check<'_, 'd> {
                 }
             }
         }
-        out + rest
+        out += rest;
+        match message.language() {
+            Some(l) => Literal::new_language_tagged_literal_unchecked(out, l),
+            None => Literal::new_typed_literal(out, message.datatype()),
+        }
     }
     fn conforms(&self, id: ShapeId, n: &Node<'d>, depth: usize) -> bool {
         // most shapes are not deeper, and checked once
@@ -628,7 +635,7 @@ impl<'d> Check<'_, 'd> {
             property: None,
             count: None,
             language: None,
-            message: None,
+            messages: vec![],
         };
         // what is not known of one value says nothing about the others
         let unsure = &self.known.unsure;

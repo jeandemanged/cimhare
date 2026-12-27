@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a validation found.
 
-use crate::shape::{Path as PropertyPath, Rule, Shape, ShapeId, local};
+use crate::shape::{Path as PropertyPath, Rule, Shape, ShapeId, local, shown};
 use crate::{Severity, ShapeFile, ShapeInfo, Shapes, path_text};
 use cimhare_io::WriteError;
 use cimhare_query::Cell;
 use cimhare_store::{Dataset, InstanceId};
 use hashbrown::HashSet;
+use oxrdf::Literal;
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -129,7 +130,8 @@ pub(crate) struct Found {
     pub count: Option<usize>,
     pub language: Option<String>,
     pub instance: Option<InstanceId>,
-    pub message: Option<String>,
+    /// Those that the shape does not have, in all languages.
+    pub messages: Vec<Literal>,
 }
 /// What makes two results the same.
 type Key = (
@@ -140,7 +142,8 @@ type Key = (
     Cell,
     Option<Cell>,
     Option<String>,
-    Option<String>,
+    Vec<Literal>,
+    [Option<Box<str>>; 2],
     Option<String>,
 );
 impl Found {
@@ -154,7 +157,8 @@ impl Found {
             focus,
             value,
             self.property.clone(),
-            self.message.clone(),
+            self.messages.clone(),
+            [self.focus_datatype.clone(), self.datatype.clone()],
             self.language.clone(),
         )
     }
@@ -312,10 +316,9 @@ impl<'r> ValidationResult<'r> {
     }
     /// The message of the shape, or what the constraint expects if it has none.
     pub fn message(self) -> String {
-        match self.found.message.as_ref().or(self.data().message.as_ref()) {
-            Some(m) => m.clone(),
-            None => self.expected(),
-        }
+        let own = shown(&self.found.messages);
+        own.or_else(|| self.data().message.clone())
+            .unwrap_or_else(|| self.expected())
     }
     /// What the constraint expects, with the limit that the message of the shape often leaves out.
     pub fn expected(self) -> String {

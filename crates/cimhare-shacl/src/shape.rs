@@ -5,7 +5,7 @@
 use crate::graph::{Graph, OWL, RDF, SH, TYPE, iri, literal};
 use cimhare_query::Select;
 use hashbrown::{HashMap, HashSet};
-use oxrdf::{NamedNode, Term};
+use oxrdf::{Literal, NamedNode, Term};
 use regex::Regex;
 use std::cell::Cell;
 use std::hash::Hash;
@@ -121,9 +121,11 @@ impl PartialEq for Pattern {
 /// A constraint in SPARQL.
 #[derive(PartialEq, Debug)]
 pub(crate) struct Sparql {
+    /// The node of the constraint.
+    pub node: Term,
     pub select: Select,
-    /// Of the constraint itself.
-    pub message: Option<String>,
+    /// Of the constraint itself, in all languages.
+    pub messages: Vec<Literal>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -248,6 +250,8 @@ pub(crate) struct Shape {
     pub description: Option<String>,
     pub severity: Severity,
     pub message: Option<String>,
+    /// The same in all languages.
+    pub messages: Vec<Literal>,
     pub path: Option<Path<Term>>,
     pub rules: Vec<Rule<Term>>,
 }
@@ -361,6 +365,14 @@ fn declared(g: &Graph, s: &Term) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+/// The text in English, or in any other language.
+pub(crate) fn shown<'l>(all: impl IntoIterator<Item = &'l Literal> + Clone) -> Option<String> {
+    let english = |l: &&Literal| l.language().is_none_or(|l| l.starts_with("en"));
+    let one = all.clone().into_iter().find(english);
+    let one = one.or_else(|| all.into_iter().next());
+    one.map(|l| l.value().trim().to_owned())
 }
 
 struct Compiler<'g> {
@@ -631,7 +643,13 @@ impl Compiler<'_> {
         let select = Select::constraint(&text, &self.prefixes(c));
         Ok(Some(Sparql {
             select: select.map_err(|e| format!("sh:sparql: {e}"))?,
-            message: self.text(c, "message"),
+            node: c.clone(),
+            messages: self
+                .graph
+                .sh(c, "message")
+                .filter_map(literal)
+                .cloned()
+                .collect(),
         }))
     }
     /// The prefixes for a query: those that its ontologies declare, and what these import.
@@ -659,9 +677,7 @@ impl Compiler<'_> {
     /// The text of a property in English, or in any other language.
     fn text(&self, s: &Term, name: &str) -> Option<String> {
         let all: Vec<_> = self.graph.sh(s, name).filter_map(literal).collect();
-        let english = |l: &&&oxrdf::Literal| l.language().is_none_or(|l| l.starts_with("en"));
-        let one = all.iter().find(english).or(all.first());
-        one.map(|l| l.value().trim().to_owned())
+        shown(all)
     }
     fn is_off(&self, s: &Term) -> bool {
         self.graph.sh(s, "deactivated").any(boolean)
@@ -718,6 +734,7 @@ impl Compiler<'_> {
             description: text("description"),
             severity: severity(g, s),
             message: text("message"),
+            messages: g.sh(s, "message").filter_map(literal).cloned().collect(),
             path,
             rules: vec![],
         };

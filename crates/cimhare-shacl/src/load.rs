@@ -148,6 +148,7 @@ struct Read {
     graph: Graph,
 }
 /// The file that an import means: by its IRI, else by its name, and of several the one next to the importing file.
+const NOT_LOADED: &str = "which is not loaded";
 fn find(read: &[Read], by: usize, import: &str) -> Result<usize, &'static str> {
     let named = |g: &Graph| {
         let ontology = g.subjects().filter(|s| g.has_type(s, OWL, "Ontology"));
@@ -165,7 +166,7 @@ fn find(read: &[Read], by: usize, import: &str) -> Result<usize, &'static str> {
         fits.retain(|n| directory(*n) == directory(by));
     }
     match fits[..] {
-        [] => Err("which is not loaded"),
+        [] => Err(NOT_LOADED),
         [one, ref more @ ..] if more.iter().all(|n| read[*n].data == read[one].data) => Ok(one),
         _ => Err("which could be several of the files"),
     }
@@ -214,8 +215,7 @@ impl Shapes {
                             imported.insert((n, m));
                             open.push(m);
                         }
-                        // prefixes of a query that are in the same file
-                        Err(_) if declares(&read[at].graph, &import) => {}
+                        Err(NOT_LOADED) if is_for_prefixes(&read[at].graph, &import) => {}
                         Err(e) if at == n => {
                             early.push((n, format!("imports {import}, {e}")));
                         }
@@ -409,12 +409,17 @@ fn imports(g: &Graph) -> Vec<String> {
     let all = all.filter(|n| n.trim_end_matches('#') != SH.trim_end_matches('#'));
     all.map(str::to_owned).collect()
 }
-/// Whether a file has the prefixes of an ontology.
-fn declares(g: &Graph, ontology: &str) -> bool {
-    let named = |s: &&Term| iri(s).is_some_and(|n| n.as_str() == ontology);
-    g.subjects()
-        .filter(named)
-        .any(|s| g.sh(s, "declare").next().is_some())
+/// Whether only a node with prefixes for queries imports something, and the file has the prefixes of that too: then
+/// nothing is missing without it. An ontology imports shapes.
+fn is_for_prefixes(g: &Graph, import: &str) -> bool {
+    let named = |t: &Term| iri(t).is_some_and(|n| n.as_str() == import);
+    let prefixes: HashSet<&Term> = g.subjects().flat_map(|s| g.sh(s, "prefixes")).collect();
+    let mut by = g
+        .subjects()
+        .filter(|s| g.values(s, OWL, "imports").any(named));
+    by.all(|s| prefixes.contains(s) && !g.has_type(s, OWL, "Ontology"))
+        && g.subjects()
+            .any(|s| named(s) && g.sh(s, "declare").next().is_some())
 }
 fn keyword(g: &Graph) -> Option<String> {
     let all = g.subjects().filter(|s| g.has_type(s, OWL, "Ontology"));

@@ -3,7 +3,7 @@
 //! The report as the standard has it: `sh:ValidationReport`, in Turtle.
 
 use crate::graph::{RDF, SH};
-use crate::shape::{Path, ShapeId};
+use crate::shape::{Path, Rule, ShapeId};
 use crate::{Report, Severity, ValidationResult};
 use cimhare_query::{Cell, Node, Triples};
 use cimhare_store::Dataset;
@@ -18,28 +18,39 @@ const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 fn iri(namespace: &str, name: &str) -> NamedNode {
     NamedNode::new_unchecked(format!("{namespace}{name}"))
 }
-/// The node for an IRI that a file gives. Identifiers such as `_1` are relative ones, and characters that no IRI can have
-/// are written as RDF/XML readers do.
+/// The node for an IRI that a file gives. Identifiers such as `_1` are relative ones. What no IRI can have is encoded.
 fn node(iri: &str) -> Term {
-    let has_scheme = iri.split_once(':').is_some_and(|(scheme, _)| {
-        let mut all = scheme.chars();
-        all.next().is_some_and(|c| c.is_ascii_alphabetic())
-            && all.all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
-    });
-    let mut out = String::from(if has_scheme || iri.starts_with('#') {
-        ""
-    } else {
-        "#"
-    });
-    for c in iri.chars() {
-        match c {
-            '\0'..=' ' | '<' | '>' | '"' | '{' | '}' | '|' | '^' | '`' | '\\' => {
-                out += &format!("%{:02X}", u32::from(c));
+    let is_valid = |iri: &str| match iri.starts_with('#') {
+        true => NamedNode::new(format!("http://cimhare.invalid/{iri}")).is_ok(),
+        false => NamedNode::new(iri).is_ok(),
+    };
+    let encoded = |iri: &str, is_fine: fn(char) -> bool| {
+        let mut out = String::new();
+        for c in iri.chars() {
+            match is_fine(c) {
+                true => out.push(c),
+                false => {
+                    let mut bytes = [0; 4];
+                    let all = c.encode_utf8(&mut bytes).bytes();
+                    all.for_each(|b| out += &format!("%{b:02X}"));
+                }
             }
-            c => out.push(c),
         }
-    }
-    NamedNode::new_unchecked(out).into()
+        out
+    };
+    let relative = || {
+        let name = iri.strip_prefix('#').unwrap_or(iri);
+        // first as little as possible
+        let some = |c: char| c > ' ' && !"<>\"{}|^`\\[]#%\u{7f}".contains(c);
+        let some = format!("#{}", encoded(name, some));
+        match is_valid(&some) {
+            true => some,
+            false => format!("#{}", encoded(name, |c| c.is_ascii_alphanumeric())),
+        }
+    };
+    let direct = [iri.to_owned(), format!("#{iri}")];
+    let direct = direct.into_iter().find(|i| is_valid(i));
+    NamedNode::new_unchecked(direct.unwrap_or_else(relative)).into()
 }
 fn typed(text: String, datatype: &str) -> Term {
     Literal::new_typed_literal(text, NamedNode::new_unchecked(datatype)).into()
@@ -116,7 +127,10 @@ fn term(c: &Cell, datatype: Option<&str>, ds: &Dataset) -> Term {
         Cell::Integer(i) => typed(i.to_string(), "integer"),
         Cell::Boolean(b) => typed(b.to_string(), "boolean"),
         Cell::LangText { text, language } => {
-            Literal::new_language_tagged_literal_unchecked(text, language.to_ascii_lowercase())
+            // XML does not check them
+            let tagged = Literal::new_language_tagged_literal(text, language);
+            tagged
+                .unwrap_or_else(|_| Literal::new_simple_literal(text))
                 .into()
         }
         c => typed(c.text(ds), "string"),
@@ -215,11 +229,24 @@ impl<W: Write> Writer<W> {
             s => iri(SH, s.name()),
         };
         self.sh(s, "resultSeverity", &severity.into())?;
-        let message = Literal::new_simple_literal(x.message()).into();
-        self.sh(s, "resultMessage", &message)?;
+        let own = [&f.messages, &x.data().messages];
+        match own.into_iter().find(|m| !m.is_empty()) {
+            Some(all) => {
+                for m in all {
+                    self.sh(s, "resultMessage", &m.clone().into())?;
+                }
+            }
+            None => {
+                let message = Literal::new_simple_literal(x.expected()).into();
+                self.sh(s, "resultMessage", &message)?;
+            }
+        }
         let component = format!("{}ConstraintComponent", x.constraint());
         let component = iri(SH, &component).into();
         self.sh(s, "sourceConstraintComponent", &component)?;
+        if let Some(Rule::Sparql(q)) = x.data().rules.get(f.rule) {
+            self.sh(s, "sourceConstraint", &q.node)?;
+        }
         self.sh(s, "sourceShape", &shape(&x.data().label))
     }
 }

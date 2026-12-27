@@ -1871,3 +1871,140 @@ fn turtle() {
     let again = r.write_turtle(&ds, &file).unwrap_err();
     assert!(again.to_string().ends_with("exists"));
 }
+
+/// The triples of a report, which a strict reader must accept.
+fn written(ds: &Dataset, r: &Report) -> Vec<String> {
+    let mut text = vec![];
+    r.to_turtle(ds, &mut text).unwrap();
+    let reader = oxttl::TurtleParser::new()
+        .with_base_iri("http://b/")
+        .unwrap();
+    let all = reader.for_slice(&text);
+    all.map(|t| t.unwrap().to_string()).collect()
+}
+
+#[test]
+fn turtle_of_strange_identifiers() {
+    let ids = [
+        "#_a[1]",
+        "#_100%",
+        "#other.xml#b",
+        "#a b",
+        "#%41",
+        "#é",
+        "x:y[",
+        "#ok",
+    ];
+    let body: String = ids
+        .iter()
+        .map(|i| format!("<c:Line rdf:about=\"{i}\"><c:Line.r>-1</c:Line.r></c:Line>"))
+        .collect();
+    let ds = dataset(&[("a", &body)]);
+    let s = shapes(&[(
+        "t.ttl",
+        "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:minInclusive 0.0 .",
+    )]);
+    let r = together(&ds, &s);
+    assert_eq!(r.results().len(), ids.len());
+    let all = written(&ds, &r);
+    let mut nodes: Vec<_> = all
+        .iter()
+        .filter(|t| t.contains("shacl#focusNode>"))
+        .collect();
+    nodes.sort();
+    nodes.dedup();
+    assert_eq!(nodes.len(), ids.len(), "{nodes:#?}");
+    for node in [
+        "<http://b/#ok>",
+        "<http://b/#_a%5B1%5D>",
+        "<http://b/#_100%25>",
+        "<http://b/#%41>",
+    ] {
+        assert!(
+            nodes.iter().any(|n| n.ends_with(node)),
+            "{node}: {nodes:#?}"
+        );
+    }
+}
+
+#[test]
+fn turtle_of_messages_and_queries() {
+    let ds = dataset(&[("a", A)]);
+    let query = |more: &str| {
+        format!(
+            "sh:select 'SELECT $this ?value {{ $this <http://example.org/ext#extra> ?value }}' {more}"
+        )
+    };
+    let s = shapes(&[(
+        "t.ttl",
+        &format!(
+            "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path x:extra ; sh:maxCount 0 ; sh:message 'Falsch'@de , 'Wrong'@en .
+            s:S a sh:NodeShape ; sh:targetClass c:Line ; sh:sparql s:Q1 , s:Q2 .
+            s:Q1 {} . s:Q2 {} .",
+            query(""),
+            query("; sh:message 'has {?value}'@en , 'hat {?value}'@de")
+        ),
+    )]);
+    let r = together(&ds, &s);
+    assert_eq!((r.results().len(), s.problems()), (3, &[][..]));
+    let mut shown: Vec<_> = r.results().map(ValidationResult::message).collect();
+    shown.sort();
+    assert!(
+        shown.contains(&"Wrong".into()) && shown.contains(&"has 1".into()),
+        "{shown:?}"
+    );
+    let all = written(&ds, &r);
+    let ends = |end: &str| all.iter().filter(|t| t.ends_with(end)).count();
+    for message in [
+        "\"Falsch\"@de",
+        "\"Wrong\"@en",
+        "\"has 1\"@en",
+        "\"hat 1\"@de",
+    ] {
+        assert_eq!(
+            ends(&format!("resultMessage> {message}")),
+            1,
+            "{message}: {all:#?}"
+        );
+    }
+    for q in ["Q1", "Q2"] {
+        assert_eq!(
+            ends(&format!(
+                "sourceConstraint> <http://example.org/shapes#{q}>"
+            )),
+            1
+        );
+    }
+}
+
+/// The same text with another datatype is another value.
+#[test]
+fn equals_of_other_types() {
+    let ds = dataset(&[(
+        "a",
+        "<c:Line rdf:ID=\"_1\"><c:Line.r>abc</c:Line.r><x:extra>abc</x:extra></c:Line>",
+    )]);
+    let rule =
+        "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:equals x:extra .";
+    assert_eq!(check(&ds, rule), ["_1 Line.r abc Equals"; 2]);
+}
+
+/// Prefixes for an ontology in the file do not make up for its shapes.
+#[test]
+fn missing_import_with_prefixes() {
+    let declare = "<http://lib> sh:declare [ sh:prefix 'c' ; sh:namespace 'http://example.org/cim#'^^xsd:anyURI ] .";
+    let shape = "s:S a sh:NodeShape ; sh:targetClass c:Line ; sh:sparql [ sh:prefixes s:O ; sh:select 'SELECT $this { $this c:none 1 }' ] .";
+    let reasons = |head: &str| {
+        let s = shapes(&[(
+            "f.ttl",
+            &format!("{head} owl:imports <http://lib> . {declare} {shape}"),
+        )]);
+        let all: Vec<_> = s.problems().iter().map(|p| p.reason.clone()).collect();
+        all
+    };
+    let missing = "imports http://lib, which is not loaded";
+    assert_eq!(reasons("s:O a owl:Ontology ;"), [missing]);
+    assert_eq!(reasons("s:other")[0], missing);
+    // only for the prefixes
+    assert_eq!(reasons("s:O"), NONE);
+}

@@ -243,7 +243,7 @@ fn found<'d>(ds: &Dataset, t: &Triples<'d>, r: &Run, run: usize, raw: Raw<'d>) -
         property: raw.property.map(|p| t.text(&p)),
         count: raw.count,
         language: raw.language,
-        message: raw.message,
+        messages: raw.messages,
         instance,
     }
 }

@@ -144,6 +144,7 @@ fn results(g: &Graph, report: &Term) -> (String, Vec<String>) {
             "value",
             "resultSeverity",
             "sourceConstraintComponent",
+            "sourceConstraint",
             "sourceShape",
         ];
         let rest = rest.map(text).join(" ");
