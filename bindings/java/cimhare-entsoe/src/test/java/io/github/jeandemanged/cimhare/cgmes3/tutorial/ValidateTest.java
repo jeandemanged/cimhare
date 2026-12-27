@@ -6,6 +6,7 @@ import io.github.jeandemanged.cimhare.*;
 import io.github.jeandemanged.cimhare.cgmes3.*;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -18,8 +19,11 @@ class ValidateTest extends MicroGrid {
             // --8<-- [start:validate]
             Report report = ds.validate();
 
-            assertEquals(17, report.results().size());
-            for (ValidationResult r : report.results()) {
+            List<ValidationResult> violations = report.results().stream()
+                    .filter(r -> r.severity().equals("Violation"))
+                    .toList();
+            assertEquals(17, violations.size());
+            for (ValidationResult r : violations) {
                 assertEquals("IdentifiedObject.mRID-cardinality", r.shapeName());
                 assertEquals(ds.instance("SSH"), r.instance());
             }
@@ -63,7 +67,8 @@ class ValidateTest extends MicroGrid {
 
             // what could not be checked
             assertFalse(report.conforms());
-            assertTrue(report.notRun().stream().anyMatch(n -> n.reason().equals("sh:sparql is not supported yet")));
+            assertEquals(1, report.notRun().size());
+            assertEquals("sh:length is not a constraint of SHACL", report.notRun().get(0).reason());
             // --8<-- [end:scope]
         }
     }
@@ -81,6 +86,23 @@ class ValidateTest extends MicroGrid {
             assertEquals(List.of(45.0, 100.0), lengths);
             assertTrue(report.notRun().isEmpty()); // every rule ran
             // --8<-- [end:own]
+        }
+    }
+
+    @Test
+    void sparql() {
+        var folder = ENTSOE.resolveSibling("docs/examples");
+        try (var ds = belgium()) {
+            // --8<-- [start:sparql]
+            Shapes shapes = Shapes.load(folder.resolve("resistance.ttl"));
+            var options = ValidateOptions.defaults()
+                    .withScope(ValidateOptions.Scope.TOGETHER)
+                    .withTimeout(Duration.ofMinutes(1));
+            Report report = ds.validate(shapes, options);
+
+            assertEquals(1, report.results().size());
+            assertEquals("The resistance 0.24 is more than a tenth of the reactance 2.", report.results().get(0).message());
+            // --8<-- [end:sparql]
         }
     }
 }

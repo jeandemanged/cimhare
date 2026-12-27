@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com> -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns:cim="http://iec.ch/TC57/2013/CIM-schema-cim16#"
+         xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#">
+<!-- -8<- [start:header] -->
+<md:FullModel rdf:about="urn:uuid:4f3a1d0c-6f0e-4d5e-9a53-0d7c1b6a0001">
+  <md:Model.profile>http://entsoe.eu/CIM/EquipmentCore/3/1</md:Model.profile>
+</md:FullModel>
+<!-- -8<- [end:header] -->
+<!-- -8<- [start:unit] -->
+<cim:HydroGeneratingUnit rdf:ID="_4f3a1d0c-6f0e-4d5e-9a53-0d7c1b6a0002">
+  <cim:GeneratingUnit.nominalP>120</cim:GeneratingUnit.nominalP>
+  <cim:HydroGeneratingUnit.energyConversionCapability rdf:resource="http://iec.ch/TC57/2013/CIM-schema-cim16#HydroEnergyConversionKind.generator"/>
+</cim:HydroGeneratingUnit>
+<!-- -8<- [end:unit] -->
+<!-- -8<- [start:control] -->
+<cim:RegulatingControl rdf:ID="_4f3a1d0c-6f0e-4d5e-9a53-0d7c1b6a0003">
+  <!-- this terminal is in no file -->
+  <cim:RegulatingControl.Terminal rdf:resource="#_4f3a1d0c-6f0e-4d5e-9a53-0d7c1b6a0009"/>
+</cim:RegulatingControl>
+<!-- -8<- [end:control] -->
+<!-- -8<- [start:limits] -->
+<cim:OperationalLimitSet rdf:ID="_4f3a1d0c-6f0e-4d5e-9a53-0d7c1b6a0004">
+  <cim:OperationalLimitSet.Terminal rdf:resource="#_4f3a1d0c-6f0e-4d5e-9a53-0d7c1b6a0005"/>
+</cim:OperationalLimitSet>
+<cim:Terminal rdf:ID="_4f3a1d0c-6f0e-4d5e-9a53-0d7c1b6a0005"/>
+<!-- -8<- [end:limits] -->
+<!-- -8<- [start:substation] -->
+<cim:Substation rdf:ID="_4f3a1d0c-6f0e-4d5e-9a53-0d7c1b6a0006"/>
+<!-- -8<- [end:substation] -->
+</rdf:RDF>

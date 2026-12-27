@@ -366,7 +366,12 @@ fn not_run() {
     assert!(not.iter().any(|n| n.1.starts_with("sh:or: ")), "{not:?}");
     assert_eq!(found, NONE);
     for (body, reason) in [
-        ("sh:sparql [ sh:select 'x' ]", "sh:sparql is not supported"),
+        ("sh:sparql [ sh:select 'x' ]", "sh:sparql: "),
+        ("sh:sparql [ sh:message 'x' ]", "without sh:select"),
+        (
+            "sh:sparql [ sh:select 'SELECT $this { $this a q:x }' ]",
+            "the prefix q: is not declared",
+        ),
         ("sh:length 3", "sh:length is not a constraint"),
         ("sh:maxCount 1, 2", "more than one sh:maxCount"),
         ("sh:nodeKind s:x", "is not a kind of node"),
@@ -691,6 +696,41 @@ fn unrelated_files() {
     );
 }
 
+/// Only shapes in the same file as those for a class make them not hold for a subclass.
+#[test]
+fn subclasses() {
+    let ds = dataset(&[("a", A)]);
+    let head = |n: &str, more: &str| {
+        format!(
+            "<http://example.org/{n}> a owl:Ontology ; owl:versionIRI <http://example.org/{n}/1> ; dcat:keyword 'EQ' {more} . "
+        )
+    };
+    let thing = "s:T a sh:NodeShape ; sh:targetClass c:Thing ; sh:in ('never') . ";
+    let line = "s:L a sh:NodeShape ; sh:targetClass c:Line ; sh:nodeKind sh:IRI . ";
+    let count = |files: &[(&str, &str)]| {
+        let shapes = shapes(files);
+        assert_eq!(shapes.problems(), []);
+        together(&ds, &shapes).len()
+    };
+    let (one, two) = (head("one", ""), head("two", ""));
+    // three lines and a pin
+    let (things, lines) = (format!("{one}{thing}"), format!("{two}{line}"));
+    assert_eq!(count(&[("one.ttl", &things)]), 4);
+    assert_eq!(count(&[("one.ttl", &format!("{things}{line}"))]), 1);
+    let off = format!("{things}{line} s:L sh:deactivated true .");
+    assert_eq!(count(&[("one.ttl", &off)]), 4);
+    // of the same publication and profile, or imported
+    assert_eq!(count(&[("one.ttl", &things), ("two.ttl", &lines)]), 4);
+    let imports = head("one", "; owl:imports <http://example.org/two>");
+    let imports = format!("{imports}{thing}");
+    assert_eq!(count(&[("one.ttl", &imports), ("two.ttl", &lines)]), 4);
+    // the imported file keeps its own
+    let both = format!("{two}{thing}{line}");
+    let imports = head("one", "; owl:imports <http://example.org/two>");
+    let other = format!("{imports} s:O a sh:NodeShape ; sh:targetClass c:Pin ; sh:in ('never') .");
+    assert_eq!(count(&[("one.ttl", &other), ("two.ttl", &both)]), 2);
+}
+
 /// The text of a value must be valid also if the data gives its type.
 #[test]
 fn given_types() {
@@ -795,4 +835,641 @@ fn small_but_expensive() {
         "{all:?}"
     );
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+const DECLARE: &str = "s:o sh:declare [ sh:prefix 'c' ; sh:namespace 'http://example.org/cim#' ] , [ sh:prefix 'x' ; sh:namespace 'http://example.org/ext#' ] .\n";
+/// Results of a query of a property shape for all lines, with the messages.
+fn queried(query: &str, more: &str) -> Vec<String> {
+    let ds = dataset(&[("a", A), ("b", B)]);
+    let s = shapes(&[(
+        "q.ttl",
+        &format!(
+            "{DECLARE} s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:sparql [ a sh:SPARQLConstraint ; sh:prefixes s:o ; sh:select \"\"\"{query}\"\"\" ; {more} ] ."
+        ),
+    )]);
+    assert_eq!(s.problems(), [], "{query}");
+    let r = together(&ds, &s);
+    assert_eq!(
+        r.not_run().count(),
+        0,
+        "{query}: {:?}",
+        r.not_run().collect::<Vec<_>>()
+    );
+    let line = |x: ValidationResult<'_>| {
+        let value = x.value().map_or("-".into(), |v| v.text(&ds));
+        let property = x.property().unwrap_or("-".into());
+        format!(
+            "{} {property} {value} {}: {}",
+            x.object(&ds),
+            x.constraint(),
+            x.message()
+        )
+    };
+    let mut all: Vec<_> = r.results().map(line).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn sparql() {
+    let more = "SELECT $this ?value ?name { $this $PATH ?value . OPTIONAL { $this c:Thing.name ?name } FILTER(?value > 1) }";
+    let r = queried(
+        more,
+        "sh:message 'of {$this}: {?value}, {?name}, {?none} {x'",
+    );
+    assert_eq!(
+        r,
+        [
+            "_1 Line.r 1.5 SPARQL: of _1: 1.5, one, {?none} {x",
+            "_1 Line.r 1.5 SPARQL: of _1: 1.5, other, {?none} {x"
+        ]
+    );
+    // what a query says itself
+    let own = "SELECT $this ?path ?message { $this c:Line.r ?r . FILTER(?r < 0) BIND(c:Thing.name AS ?path) BIND('own' AS ?message) }";
+    assert_eq!(
+        queried(own, "sh:message 'm'"),
+        ["_3 Thing.name - SPARQL: own"]
+    );
+    assert_eq!(queried(more, "sh:deactivated true"), NONE);
+    // a node shape: the value is the object
+    let ds = dataset(&[("a", A), ("b", B)]);
+    let body =
+        |rest: &str| format!("{DECLARE} s:S a sh:NodeShape ; sh:targetClass c:Pin ; {rest} .");
+    let q = "sh:sparql [ sh:prefixes s:o ; sh:select 'SELECT $this { $this c:Pin.Line ?l . ?l a c:Pin }' ]";
+    assert_eq!(check(&ds, &body(q)), ["_s - _s SPARQL"]);
+    // inside another shape it runs for each value
+    let not = body(&format!("sh:not [ {q} ]"));
+    assert_eq!(check(&ds, &not), ["_p - _p Not", "_q - _q Not"]);
+    let property = body(&format!(
+        "sh:property [ sh:path c:Pin.Line ; sh:node [ {} ] ]",
+        q.replace("c:Pin.Line ?l . ?l a c:Pin", "a c:Pin")
+    ));
+    assert_eq!(check(&ds, &property), ["_s Pin.Line _p Node"]);
+    // values without an identity of their own
+    let street = body("sh:deactivated true").replace("c:Pin ;", "c:Line ;")
+        + "s:A a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.address ; sh:property s:B .
+           s:B a sh:PropertyShape ; sh:path x:Street ; sh:sparql [ sh:prefixes s:o ; sh:select 'SELECT $this ?value { $this $PATH ?value }' ] .";
+    assert_eq!(check(&ds, &street).len(), 1);
+}
+
+#[test]
+fn sparql_paths() {
+    let ds = dataset(&[("a", A), ("b", B)]);
+    let found = |path: &str| {
+        let body = format!(
+            "{DECLARE} s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path {path} ;
+             sh:sparql [ sh:prefixes s:o ; sh:select 'SELECT $this ?value {{ $this $PATH ?value . BIND(1 AS ?PATHS) }}' ] ."
+        );
+        let all = check(&ds, &body);
+        let value = |l: &String| {
+            let parts: Vec<_> = l.split(' ').collect();
+            format!("{}:{}", parts[0], parts[parts.len() - 2])
+        };
+        all.iter().map(value).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(found("[ sh:inversePath c:Pin.Line ]"), "_1:_p _1:_q");
+    assert_eq!(
+        found("( [ sh:inversePath c:Pin.Line ] c:Thing.name )"),
+        "_1:p"
+    );
+    assert_eq!(
+        found("[ sh:alternativePath ( x:extra c:Thing.name ) ]"),
+        "_1:one _1:other _3:1 _3:three"
+    );
+}
+
+#[test]
+fn sparql_targets() {
+    let ds = dataset(&[("a", A), ("b", B)]);
+    let target = |select: &str| {
+        format!(
+            "{DECLARE} s:S a sh:NodeShape ; sh:target [ a sh:SPARQLTarget ; sh:prefixes s:o ; sh:select '{select}' ] ; sh:in ('never') ."
+        )
+    };
+    let r = check(
+        &ds,
+        &target("SELECT ?this { ?p c:Pin.Line ?this . ?this a c:Line }"),
+    );
+    assert_eq!(r, ["_1 - _1 In"]);
+    let bad = |body: &str| {
+        let r = together(&ds, &shapes(&[("t.ttl", body)]));
+        let all = r.not_run().map(|n| n.1.reason().to_owned());
+        all.collect::<Vec<_>>().join("; ")
+    };
+    assert!(bad(&target("SELECT ?x { ?x a c:Line }")).contains("it does not select $this"));
+    let r = bad("s:S a sh:NodeShape ; sh:target [ a s:Other ] ; sh:in ('never') .");
+    assert!(r.contains("only targets with a query"), "{r}");
+    // the shape itself is complete
+    let body = "s:S a sh:NodeShape ; sh:target [ a s:Other ] ; sh:in ('one') .
+        s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Thing.name ; sh:node s:S .";
+    let r = together(&ds, &shapes(&[("t.ttl", body)]));
+    assert_eq!(
+        lines(&ds, &r),
+        ["_1 Thing.name other Node", "_3 Thing.name three Node"]
+    );
+}
+
+/// Prefixes that another file declares, and a query that is too slow.
+#[test]
+fn sparql_not_run() {
+    let ds = dataset(&[("a", A)]);
+    let rule = |select: &str| {
+        format!(
+            "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Thing.name ; sh:minCount 1 ; sh:sparql [ sh:prefixes s:o ; sh:select '{select}' ] ."
+        )
+    };
+    let one = rule("SELECT $this { $this c:Line.r ?r . FILTER(?r < 0) }");
+    let s = shapes(&[("a.ttl", &one), ("b.ttl", DECLARE)]);
+    assert_eq!(s.problems(), []);
+    assert_eq!(
+        lines(&ds, &together(&ds, &s)),
+        ["_2 Thing.name - MinCount", "_3 Thing.name - SPARQL"]
+    );
+    // two files that do not agree
+    let other = "s:o sh:declare [ sh:prefix 'c' ; sh:namespace 'http://other#' ] .";
+    let s = shapes(&[("a.ttl", &one), ("b.ttl", DECLARE), ("c.ttl", other)]);
+    assert!(
+        s.problems()[0]
+            .reason
+            .contains("the prefix c: is not declared")
+    );
+
+    let many: String = (0..12).map(|n| format!("?a{n} ?b{n} ?c{n} . ")).collect();
+    let slow = format!(
+        "{DECLARE}{}",
+        rule(&format!(
+            "SELECT $this (COUNT(*) AS ?n) {{ $this a c:Line . {many} }} GROUP BY $this"
+        ))
+    );
+    let options = ValidateOptions {
+        scope: Some(Scope::Together),
+        timeout: Some(std::time::Duration::from_millis(50)),
+        ..ValidateOptions::default()
+    };
+    let r = validate(&ds, &shapes(&[("a.ttl", &slow)]), &options);
+    let not: Vec<_> = r.not_run().map(|n| n.1).collect();
+    assert_eq!(not.len(), 1);
+    assert_eq!(not[0].shape(), Some("http://example.org/shapes#P"));
+    assert!(
+        not[0].reason().starts_with("sh:sparql: "),
+        "{}",
+        not[0].reason()
+    );
+    // the rest of the shape is checked
+    assert_eq!(lines(&ds, &r), ["_2 Thing.name - MinCount"]);
+    assert!(!r.conforms());
+
+    // whether a line conforms to it is not known: nothing is said about that
+    let ds = dataset(&[("a", A), ("b", B)]);
+    let slow = "SELECT $this ?failure { $this a c:Line . BIND(true AS ?failure) }";
+    let shape = format!(
+        "{DECLARE} s:Q sh:sparql [ sh:prefixes s:o ; sh:select '{slow}' ] . s:Ok sh:nodeKind sh:IRI . s:No sh:nodeKind sh:BlankNode .
+         s:Deep sh:node s:Q ."
+    );
+    let nested = |rule: &str| {
+        let body = format!("{shape} s:S a sh:NodeShape ; sh:targetClass c:Line ; {rule} .");
+        let r = together(&ds, &shapes(&[("a.ttl", &body)]));
+        assert!(
+            r.not_run().any(|n| n.1.reason().contains("that it failed")),
+            "{rule}"
+        );
+        lines(&ds, &r).len()
+    };
+    for rule in [
+        "sh:not s:Q",
+        "sh:not s:Deep",
+        "sh:not [ sh:not s:Q ]",
+        "sh:xone (s:Ok s:Q)",
+        "sh:and (s:Ok s:Q)",
+        "sh:property [ sh:path c:Line.r ; sh:minCount 0 ; sh:node s:Ok ] ; sh:not s:Q",
+    ] {
+        let expected = if rule.contains("s:Ok ] ;") { 3 } else { 0 };
+        assert_eq!(nested(rule), expected, "{rule}");
+    }
+    // certain in any case
+    assert_eq!(nested("sh:and (s:Q s:No)"), 3);
+}
+
+/// What is certain is reported, whatever a query that failed could have said about others.
+#[test]
+fn certain() {
+    let ds = dataset(&[("a", A), ("b", B)]);
+    let fails = "SELECT $this ?failure { $this a c:Pin . BIND(true AS ?failure) }";
+    // of the pins of line 1, `_p` may conform to s:F, and `_q` does not
+    let found = |of: &str, rule: &str| {
+        let body = format!(
+            "{DECLARE} s:F sh:in ({of}) ; sh:sparql [ sh:prefixes s:o ; sh:select '{fails}' ] . s:Z sh:nodeKind sh:BlankNode . s:I sh:nodeKind sh:IRI .
+             s:P a sh:PropertyShape ; sh:targetNode <#_1> ; sh:path [ sh:inversePath c:Pin.Line ] ; {rule} ."
+        );
+        let r = together(&ds, &shapes(&[("t.ttl", &body)]));
+        assert_eq!(r.not_run().count(), 1, "{rule}");
+        lines(&ds, &r)
+    };
+    let not = |s: &str, c: &str| {
+        let value = |l: &String| {
+            assert!(l.ends_with(c), "{l}");
+            l.split(' ').rev().nth(1).unwrap().to_owned()
+        };
+        [found("<#_p>", s), found("<#_q>", s)]
+            .map(|all| all.iter().map(value).collect::<Vec<_>>().join(" "))
+    };
+    assert_eq!(not("sh:or (s:Z s:F)", "Or"), ["_q", "_p"]);
+    assert_eq!(not("sh:or (s:F s:I)", "Or"), ["", ""]);
+    assert_eq!(not("sh:xone (s:Z s:F)", "Xone"), ["_q", "_p"]);
+    assert_eq!(not("sh:xone (s:I s:F s:I)", "Xone"), ["_p _q", "_p _q"]);
+    assert_eq!(not("sh:node s:F", "Node"), ["_q", "_p"]);
+    assert_eq!(not("sh:not s:F", "Not"), ["", ""]);
+    // one or none of the two
+    let count = |n: &str| found("<#_p>", &format!("sh:qualifiedValueShape s:F ; {n}")).len();
+    assert_eq!(count("sh:qualifiedMinCount 2"), 1);
+    assert_eq!(count("sh:qualifiedMinCount 1"), 0);
+    assert_eq!(count("sh:qualifiedMaxCount 0"), 0);
+}
+
+#[test]
+fn sparql_literals() {
+    let ds = dataset(&[("a", A)]);
+    for test in ["$this = -2.0", "$this = -2", "$this < 0"] {
+        let body = format!(
+            "{DECLARE} s:S a sh:NodeShape ; sh:targetObjectsOf c:Line.r ; sh:sparql [ sh:prefixes s:o ; sh:select 'SELECT $this {{ FILTER({test}) }}' ] ."
+        );
+        assert_eq!(check(&ds, &body), ["-2 - -2 SPARQL"], "{test}");
+    }
+}
+
+/// Queries see of other files what paths do: what something is that is referred to, and nothing else.
+#[test]
+fn sparql_other_files() {
+    let ds = dataset(&[
+        ("a", A),
+        ("b", B),
+        (
+            "c",
+            r##"<x:New rdf:ID="_n"><x:New.to rdf:resource="urn:uuid:a"/></x:New>"##,
+        ),
+    ]);
+    let ids: Vec<_> = ds.instances().map(|i| i.id()).collect();
+    let each = |body: &str| {
+        let options = ValidateOptions {
+            scope: Some(Scope::Instance),
+            instances: Some(vec![ids[1]]),
+            ..ValidateOptions::default()
+        };
+        let r = validate(
+            &ds,
+            &shapes(&[("t.ttl", &format!("{DECLARE}{body}"))]),
+            &options,
+        );
+        assert_eq!(
+            r.not_run().count(),
+            0,
+            "{:?}",
+            r.not_run().collect::<Vec<_>>()
+        );
+        lines(&ds, &r)
+    };
+    let rule = |select: &str| {
+        format!("s:o sh:declare [ sh:prefix 'md' ; sh:namespace 'http://iec.ch/TC57/61970-552/ModelDescription/1#' ] .
+            s:S a sh:NodeShape ; sh:targetClass c:Pin ; sh:sparql [ sh:prefixes s:o ; sh:select 'SELECT DISTINCT $this ?value {{ {select} }}' ] .")
+    };
+    // other data is not there, and the other lines are not either
+    assert_eq!(
+        each(&rule("$this c:Pin.Line ?l . ?l c:Line.r ?value")),
+        NONE
+    );
+    assert_eq!(
+        each(&rule("$this c:Pin.Line ?l . ?value a c:Line")),
+        ["_q - _1 SPARQL", "_s - _1 SPARQL"]
+    );
+}
+
+/// Of a target in SPARQL, what every dataset has says nothing about the profiles.
+#[test]
+fn sparql_target_of_others() {
+    let ds = dataset(&[("a", A)]);
+    for (class, known) in [("http://other#Foo", 0), ("http://example.org/cim#Line", 1)] {
+        let body = format!(
+            "s:S a sh:NodeShape ; sh:in ('never') ; sh:target [ sh:select 'SELECT ?this {{ ?this a/<http://www.w3.org/2000/01/rdf-schema#subClassOf>* <{class}> }}' ] ."
+        );
+        let r = together(&ds, &shapes(&[("t.ttl", &body)]));
+        let foreign = r
+            .not_run()
+            .filter(|n| n.1.reason().starts_with("neither the profile set"))
+            .count();
+        assert_eq!((r.runs().len(), foreign), (known, 1 - known), "{class}");
+    }
+}
+
+/// The time is for all nodes together, and one node for which a query fails says nothing about others.
+#[test]
+fn sparql_inside() {
+    let line = |n: usize| format!(r##"<c:Line rdf:ID="_l{n}"><c:Line.r>{n}</c:Line.r></c:Line>"##);
+    let lines_: String = (0..3_000).map(line).collect();
+    let ds = dataset(&[("a", &lines_)]);
+    let run = |query: &str, timeout: u64| {
+        let body = format!(
+            "{DECLARE} s:N sh:sparql [ sh:prefixes s:o ; sh:select '{query}' ] . s:S a sh:NodeShape ; sh:targetClass c:Line ; sh:node s:N ."
+        );
+        let options = ValidateOptions {
+            scope: Some(Scope::Together),
+            timeout: Some(std::time::Duration::from_millis(timeout)),
+            ..ValidateOptions::default()
+        };
+        let start = std::time::Instant::now();
+        let r = validate(&ds, &shapes(&[("t.ttl", &body)]), &options);
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+        (r.len(), r.not_run().count())
+    };
+    // compares each with each: slow for one, and much too slow for each by itself
+    assert_eq!(
+        run(
+            "SELECT $this { $this c:Line.r ?r . FILTER(?r > 10) }",
+            5_000
+        ),
+        (2_989, 0)
+    );
+    let slow = "SELECT $this (COUNT(*) AS ?n) { $this a c:Line . ?a ?b ?c . ?d ?e ?f . ?g ?h ?i } GROUP BY $this";
+    assert_eq!(run(slow, 200), (0, 1));
+    let some =
+        "SELECT $this ?failure { $this c:Line.r ?r . BIND(?r < 5 AS ?failure) FILTER(?r < 10) }";
+    assert_eq!(run(some, 5_000), (5, 1));
+}
+
+/// Numbers that look random, the same each time.
+struct Random(u64);
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) % n as u64) as usize
+    }
+}
+/// The same condition as queries, written in several ways, and without one.
+const SAME: [(&[&str], &str); 6] = [
+    (
+        &[
+            "$this c:Line.r ?r . FILTER(?r > 3)",
+            "OPTIONAL { $this c:Line.r ?r } FILTER(?r > 3)",
+            "$this (c:Line.r|c:none) ?r . FILTER(?r > 3)",
+            "{ SELECT $this (MAX(?r) AS ?m) { $this c:Line.r ?r } GROUP BY $this HAVING(BOUND(?m) && ?m > 3) }",
+            "FILTER EXISTS { SELECT $this (MAX(?r) AS ?m) { $this c:Line.r ?r } GROUP BY $this HAVING(?m > 3) }",
+        ],
+        "sh:property [ sh:path c:Line.r ; sh:maxInclusive 3.0 ]",
+    ),
+    (
+        &[
+            "FILTER NOT EXISTS { $this c:Thing.name ?n }",
+            "OPTIONAL { $this c:Thing.name ?n } FILTER(!BOUND(?n))",
+            "$this c:none? $this FILTER NOT EXISTS { $this c:Thing.name ?n }",
+        ],
+        "sh:property [ sh:path c:Thing.name ; sh:minCount 1 ]",
+    ),
+    (
+        &[
+            "FILTER NOT EXISTS { $this a ?c }",
+            "OPTIONAL { $this a ?c } FILTER(!BOUND(?c))",
+            "FILTER NOT EXISTS { $this (a|c:none) ?c }",
+            "FILTER NOT EXISTS { $this ?p ?c . ?p ?q ?r } FILTER NOT EXISTS { $this ?p ?c FILTER(STRENDS(STR(?p), \"#type\")) }",
+            "BIND($this AS ?t) FILTER NOT EXISTS { ?t a ?c }",
+            "{ SELECT $this (COUNT(?c) AS ?n) { OPTIONAL { $this a ?c } } GROUP BY $this } FILTER(?n = 0)",
+        ],
+        "sh:property [ sh:path rdf:type ; sh:minCount 1 ]",
+    ),
+    (
+        &[
+            "OPTIONAL { $this c:Pin.Line ?l } FILTER(BOUND(?l))",
+            "$this c:Pin.Line ?l",
+            "$this c:Pin.Line+ ?l",
+            "?l ^c:Pin.Line $this",
+        ],
+        "sh:property [ sh:path c:Pin.Line ; sh:maxCount 0 ]",
+    ),
+    (
+        &[
+            "$this c:Pin.Line ?l FILTER NOT EXISTS { ?l a c:Line }",
+            "OPTIONAL { $this c:Pin.Line ?l } FILTER(BOUND(?l) && NOT EXISTS { ?l a c:Line })",
+            "OPTIONAL { $this c:Pin.Line ?l } OPTIONAL { ?l a ?t } FILTER(BOUND(?l) && !BOUND(?t))",
+            "$this c:Pin.Line ?l . BIND(?l AS ?m) FILTER NOT EXISTS { ?m (a|c:none) c:Line }",
+            "?l ^c:Pin.Line $this FILTER NOT EXISTS { ?l a/<http://www.w3.org/2000/01/rdf-schema#subClassOf>* c:Line }",
+            "{ SELECT $this ?l { $this ((c:Pin.Line)|(c:none/a)) ?l } } FILTER NOT EXISTS { ?x a c:Line FILTER(?x = ?l && EXISTS { $this c:Pin.Line ?x }) } FILTER NOT EXISTS { ?l a c:Line }",
+        ],
+        "sh:property [ sh:path c:Pin.Line ; sh:node [ sh:property [ sh:path rdf:type ; sh:hasValue c:Line ] ] ]",
+    ),
+    (
+        &[
+            "?p c:Pin.Line $this . ?q c:Pin.Line $this . FILTER(STR(?p) < STR(?q))",
+            "{ SELECT $this (COUNT(?p) AS ?n) { ?p c:Pin.Line $this } GROUP BY $this HAVING(?n > 1) }",
+            "{ SELECT $this (COUNT(?p) AS ?n) { $this ^c:Pin.Line ?p } GROUP BY $this } FILTER(?n > 1)",
+        ],
+        "sh:property [ sh:path [ sh:inversePath c:Pin.Line ] ; sh:maxCount 1 ]",
+    ),
+];
+/// A shape with random parts, whose conditions `leaf` writes.
+fn random(r: &mut Random, depth: usize, leaf: &dyn Fn(usize, usize) -> String) -> String {
+    if depth == 0 || r.below(5) == 0 {
+        return leaf(r.below(SAME.len()), r.below(60));
+    }
+    let kind = r.below(9);
+    let mut inner = || format!("[ {} ]", random(r, depth - 1, leaf));
+    match kind {
+        0 => format!("sh:not {}", inner()),
+        1 => format!("sh:and ({} {})", inner(), inner()),
+        2 => format!("sh:or ({} {})", inner(), inner()),
+        3 => format!("sh:xone ({} {})", inner(), inner()),
+        4 => format!("sh:node {}", inner()),
+        5 => format!("sh:property [ sh:path c:Pin.Line ; sh:node {} ]", inner()),
+        6 => format!(
+            "sh:property [ sh:path [ sh:inversePath c:Pin.Line ] ; sh:node {} ]",
+            inner()
+        ),
+        7 => format!(
+            "sh:property [ sh:path c:Pin.Line ; sh:qualifiedValueShape {} ; sh:qualifiedMinCount 1 ]",
+            inner()
+        ),
+        _ => format!(
+            "sh:property [ sh:path [ sh:inversePath c:Pin.Line ] ; sh:qualifiedValueShape {} ; sh:qualifiedMaxCount 1 ]",
+            inner()
+        ),
+    }
+}
+/// Lines and pins in three files, some of which refer to those of others, or to nothing.
+fn random_files(r: &mut Random) -> Vec<String> {
+    let mut files = vec![String::new(); 3];
+    for n in 0..8 {
+        let value = match r.below(3) {
+            0 => String::new(),
+            _ => format!("<c:Line.r>{}</c:Line.r>", r.below(7)),
+        };
+        let name = ["", "<c:Thing.name>n</c:Thing.name>"][r.below(2)];
+        files[r.below(3)] += &format!(r##"<c:Line rdf:ID="_l{n}">{value}{name}</c:Line>"##);
+        let to: String = (0..r.below(3))
+            .map(|_| format!(r##"<c:Pin.Line rdf:resource="#_l{}"/>"##, r.below(10)))
+            .collect();
+        let name = ["", "<c:Thing.name>n</c:Thing.name>"][r.below(2)];
+        files[r.below(3)] += &format!(r##"<c:Pin rdf:ID="_p{n}">{to}{name}</c:Pin>"##);
+    }
+    files
+}
+
+/// Random shapes find the same with queries as without, however these are nested.
+#[test]
+fn random_shapes() {
+    let (mut found, mut sure) = (0, 0);
+    for seed in 0..400 {
+        let r = &mut Random(seed);
+        let files = random_files(r);
+        let names = ["a", "b", "c"];
+        let files: Vec<_> = names
+            .iter()
+            .zip(&files)
+            .map(|(n, f)| (*n, f.as_str()))
+            .collect();
+        let ds = dataset(&files);
+        let after = r.0;
+        let body = |leaf: &dyn Fn(usize, usize) -> String| {
+            let r = &mut Random(after);
+            let shape = random(r, 4, leaf);
+            format!(
+                "{DECLARE} s:O a owl:Ontology ; dcat:keyword 'EQ' . s:S a sh:NodeShape ; sh:targetClass c:Line , c:Pin ; sh:node [ {shape} ] ."
+            )
+        };
+        // one of the ways to write it
+        let way = |n: usize, way: usize| SAME[n].0[way % SAME[n].0.len()];
+        let query = |n: usize, k: usize| {
+            format!(
+                "sh:sparql [ sh:prefixes s:o ; sh:select 'SELECT $this {{ {} }}' ]",
+                way(n, k)
+            )
+        };
+        let plain = |n: usize, _: usize| SAME[n].1.to_owned();
+        let run = |body: &str, scope| {
+            let options = ValidateOptions {
+                scope,
+                ..ValidateOptions::default()
+            };
+            let r = validate(&ds, &shapes(&[("t.ttl", body)]), &options);
+            (lines(&ds, &r), r.not_run().count())
+        };
+        // without a scope, each file by itself, with the classes of the others
+        for scope in [Some(Scope::Together), Some(Scope::Instance), None] {
+            let (queries, not_run) = run(&body(&query), scope);
+            let expected = run(&body(&plain), scope).0;
+            assert_eq!(not_run, 0);
+            assert_eq!(
+                queries,
+                expected,
+                "{seed} {scope:?}: {}\n{files:?}",
+                body(&query)
+            );
+            found += expected.len();
+        }
+        // where the queries fail for some, only what holds whether these conform or not
+        let fails = |n: usize, k: usize| {
+            format!(
+                "sh:sparql [ sh:prefixes s:o ; sh:select 'SELECT $this ?failure {{ {{ {} }} UNION {{ $this c:Thing.name ?any . BIND(true AS ?failure) }} }}' ]",
+                way(n, k)
+            )
+        };
+        let violate = |n: usize, _: usize| {
+            format!(
+                "{} ; sh:not [ sh:property [ sh:path c:Thing.name ; sh:minCount 1 ] ]",
+                SAME[n].1
+            )
+        };
+        let certain = run(&body(&fails), Some(Scope::Together)).0;
+        for all in [&plain as &dyn Fn(usize, usize) -> String, &violate] {
+            let all = run(&body(all), Some(Scope::Together)).0;
+            let wrong: Vec<_> = certain.iter().filter(|c| !all.contains(c)).collect();
+            assert!(
+                wrong.is_empty(),
+                "{seed} {wrong:?}: {}\n{files:?}",
+                body(&plain)
+            );
+        }
+        sure += certain.len();
+    }
+    assert!(sure > 200, "{sure}");
+    assert!(found > 1_000, "{found}");
+}
+
+/// Prefixes that other files declare, and imports that they state.
+#[test]
+fn prefixes_of_others() {
+    let ds = dataset(&[("a", A)]);
+    let run = |all: &[&str]| {
+        let rule = "s:S a sh:NodeShape ; sh:targetClass c:Line ; sh:sparql [ sh:prefixes s:o ; sh:select 'SELECT $this { $this k:Line.r ?r }' ] .";
+        let own = format!("{rule} {}", all[0]);
+        let mut files = vec![("a.ttl", own.as_str())];
+        files.extend(["b.ttl", "c.ttl"].into_iter().zip(all[1..].iter().copied()));
+        let r = together(&ds, &shapes(&files));
+        (
+            r.len(),
+            r.not_run().filter(|n| n.1.reason().contains("k:")).count(),
+        )
+    };
+    let k = "sh:declare [ sh:prefix 'k' ; sh:namespace 'http://example.org/cim#' ] .";
+    let z = "s:o sh:declare [ sh:prefix 'zz' ; sh:namespace 'http://z#' ] .";
+    let found = run(&[&format!("s:o {k}")]);
+    assert_eq!(found.1, 0);
+    assert!(found.0 > 0);
+    assert_eq!(run(&[z, &format!("s:o {k}")]), found);
+    let import = format!("s:o owl:imports s:base . s:base {k}");
+    assert_eq!(run(&[z, &import]), found);
+    assert_eq!(
+        run(&["", "s:o owl:imports s:base .", &format!("s:base {k}")]),
+        found
+    );
+    // the own one, and none if others do not agree
+    let other = "s:o sh:declare [ sh:prefix 'k' ; sh:namespace 'http://z#' ] .";
+    assert_eq!(run(&[&format!("s:o {k}"), other]), found);
+    assert_eq!(run(&[z, &format!("s:o {k}"), other]), (0, 1));
+}
+
+/// `?PATH` is the same as `$PATH`, and paths see the same in queries as without.
+#[test]
+fn path_variable() {
+    let ds = dataset(&[("a", A)]);
+    let run = |select: &str| {
+        check(
+            &ds,
+            &format!(
+                "{DECLARE} s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:sparql [ sh:prefixes s:o ; sh:select '{select}' ] ."
+            ),
+        )
+    };
+    let expected = run("SELECT $this ?value { $this $PATH ?value }");
+    assert!(!expected.is_empty());
+    assert_eq!(run("SELECT $this ?value { $this ?PATH ?value }"), expected);
+    assert_eq!(
+        run("SELECT $this ?value { $this ?PATH ?value OPTIONAL { $this c:none ?PATHS } }"),
+        expected
+    );
+}
+
+/// The time is for all shapes that use a rule.
+#[test]
+fn shared_time() {
+    let line = |n: usize| format!(r##"<c:Line rdf:ID="_l{n}"><c:Line.r>{n}</c:Line.r></c:Line>"##);
+    let all: String = (0..2_000).map(line).collect();
+    let ds = dataset(&[("a", &all)]);
+    let slow = "SELECT $this (COUNT(*) AS ?n) { $this a c:Line . ?a ?b ?c . ?d ?e ?f . ?g ?h ?i } GROUP BY $this";
+    let mut body = format!(
+        "{DECLARE} s:P sh:path c:Line.r ; sh:sparql [ sh:prefixes s:o ; sh:select '{slow}' ] ."
+    );
+    for n in 0..12 {
+        body += &format!(" s:S{n} a sh:NodeShape ; sh:targetClass c:Line ; sh:property s:P .");
+    }
+    let options = ValidateOptions {
+        scope: Some(Scope::Together),
+        timeout: Some(std::time::Duration::from_millis(500)),
+        threads: 1,
+        ..ValidateOptions::default()
+    };
+    let shapes = shapes(&[("t.ttl", &body)]);
+    let start = std::time::Instant::now();
+    let r = validate(&ds, &shapes, &options);
+    assert_eq!((r.len(), r.not_run().count()), (0, 1));
+    assert!(start.elapsed().as_millis() < 3_000, "{:?}", start.elapsed());
 }

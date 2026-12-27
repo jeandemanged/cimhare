@@ -891,6 +891,13 @@ int main(int argc, char **argv) {
     OK(cimhare_shapes_load(&file, 1, &shapes));
     options.scope = 9;
     FAILS(cimhare_validate(ds, shapes, &options, &report), ARGUMENT);
+    options.scope = CIMHARE_SCOPE_TOGETHER;
+    options.timeout = 60;
+    OK(cimhare_validate(ds, shapes, &options, &report));
+    cimhare_report_free(report);
+    options.timeout = -1;
+    FAILS(cimhare_validate(ds, shapes, &options, &report), ARGUMENT);
+    options.timeout = 0;
     options.scope = CIMHARE_SCOPE_AUTO;
     options.instances = &NONE;
     options.instance_count = 1;

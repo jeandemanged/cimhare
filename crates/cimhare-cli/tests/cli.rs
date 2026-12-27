@@ -347,6 +347,27 @@ fn validate() {
     let (_, out, _) = cli(&format!("{} --json", args.replace("together", "instance")));
     let j: Json = serde_json::from_str(&out).unwrap();
     assert_eq!(j["results"].as_array().unwrap().len(), 3);
+    let query = "@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix c: <http://example.org/cim#> .
+        <http://s#Q> a sh:NodeShape ; sh:targetClass c:Pin ; sh:sparql [ sh:message 'of {$this}' ; sh:select 'SELECT $this { $this a ?c }' ] .";
+    std::fs::write(&shapes, query).unwrap();
+    let (code, out, err) = cli(&format!("{args} --timeout 60 --json"));
+    assert_eq!(code, 1, "{err}");
+    let j: Json = serde_json::from_str(&out).unwrap();
+    assert_eq!(j["results"][0]["constraint"], "SPARQL");
+    assert!(
+        j["results"][0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("of ")
+    );
+    // each result with its own message
+    let (_, out, _) = cli(&args);
+    for r in j["results"].as_array().unwrap() {
+        let message = r["message"].as_str().unwrap();
+        assert_eq!(out.matches(message).count(), 1, "{message}: {out}");
+    }
+    assert!(j["results"].as_array().unwrap().len() > 1);
+    assert_eq!(cli(&format!("{args} --timeout -1")).0, 2);
     assert_eq!(cli("validate MODELS --shapes OUT").0, 2);
     assert_eq!(cli("validate MODELS").0, 2);
 }

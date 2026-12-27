@@ -902,6 +902,8 @@ class SmallTest {
 
             assertEquals(List.of(), ds.validate(shapes, together.withFiles()).results());
             assertEquals(report.results(), ds.validate(shapes, together.withThreads(1)).results());
+            assertEquals(report.results(), ds.validate(shapes, together.withTimeout(Duration.ofMinutes(1))).results());
+            assertThrows(IllegalArgumentException.class, () -> together.withTimeout(Duration.ZERO));
             try (var other = read()) {
                 var foreign = together.withFiles(other.instances().get(0));
                 assertThrows(IllegalArgumentException.class, () -> ds.validate(shapes, foreign));

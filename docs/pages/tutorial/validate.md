@@ -15,10 +15,11 @@ mandatory, which values are allowed, what must fit together across files. The pa
     --8<-- "ValidateTest.java:validate"
     ```
 
-MicroGrid is ENTSO-E's own test model, and still has 17 results. They are lines, busbars and transformers that the SSH
+MicroGrid is ENTSO-E's own test model, and still has results. Six are for information: identifiers of the boundary that are
+not written as they should be. The 17 violations are lines, busbars and transformers that the SSH
 lists as `cim:Equipment`, only to say whether they are in service. The shape for that class asks for an `mRID` there too,
 while CIM/XML already identifies the object by `rdf:about`. The objects do have their `mRID`, in the EQ. You can expect
-these results for other models, and ignore them.
+these violations for other models, and ignore them.
 
 ## Find a mistake
 
@@ -63,8 +64,8 @@ A rule for one file is wrong for all files together, and the other way round. So
     --8<-- "ValidateTest.java:scope"
     ```
 
-cimhare does not run all rules yet: those written in SPARQL are missing. The report lists every rule that did not run,
-and a dataset only conforms if there are none. So with the shapes of ENTSO-E, look at the results instead.
+The report lists every rule that did not run, and a dataset only conforms if there are none. With the shapes of ENTSO-E for
+CGMES 3.0 there is always one, which uses `sh:length`: that does not exist in SHACL. So look at the results instead.
 
 ## Your own rules
 
@@ -90,6 +91,31 @@ it is for that profile too:
 
 The scope `together` runs them on all files as one model. The other choice, `instance`, takes each file by itself.
 
+### Rules in SPARQL
+
+A rule that compares several values, or follows references, is often easier as a query. It looks for what is wrong:
+`$this` is the object to check, `$PATH` the property of the shape, and each solution is a result. Values of the solution
+can be in the message:
+
+```turtle
+--8<-- "resistance.ttl"
+```
+
+=== "Python"
+
+    ```python
+    --8<-- "test_validate.py:sparql"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "ValidateTest.java:sparql"
+    ```
+
+The prefixes of the query are those that `sh:prefixes` names, not those of the file. A query on a large model can take
+long. With a timeout, one that takes longer is listed as not run.
+
 ## Which version of the shapes
 
 | Module | Shapes of ENTSO-E |
@@ -104,11 +130,15 @@ To use another version, load its files as [your own rules](#your-own-rules).
 
 | | |
 | --- | --- |
-| Supported | Cardinality, datatype, node kind, class, lists of values, ranges, lengths, comparison of two properties, `sh:and`, `sh:or`, `sh:xone`, `sh:not`, `sh:node`, closed and qualified shapes; paths with `^`, `/` and `|`; all targets of SHACL Core |
-| Listed as not run | `sh:sparql`, targets by SPARQL, `sh:pattern`, `sh:equals`, `sh:disjoint`, `sh:languageIn`, `sh:uniqueLang`, paths with `*`, `+` and `?` |
+| Supported | Cardinality, datatype, node kind, class, lists of values, ranges, lengths, comparison of two properties, `sh:and`, `sh:or`, `sh:xone`, `sh:not`, `sh:node`, closed and qualified shapes; paths with `^`, `/` and `\|`; all targets of SHACL Core; rules and targets in SPARQL (`sh:sparql`, `sh:SPARQLTarget`) |
+| Listed as not run | `sh:pattern`, `sh:equals`, `sh:disjoint`, `sh:languageIn`, `sh:uniqueLang`, paths with `*`, `+` and `?` |
 
-- **Subclasses:** a shape for a class also checks its subclasses, unless the shapes for the same profile have others for
-  them. ENTSO-E lists each class with the shapes that are for it: those for a regulating control do not fit a tap changer
-  control.
+- **Subclasses:** a shape for a class also checks its subclasses, unless the same file has other shapes for them. ENTSO-E
+  repeats for each class what holds for it: the shapes for a regulating control do not fit a tap changer control. In your
+  own files, too, repeat for a subclass what should hold for both.
+- **In queries**, `MINUS`, `SERVICE` and `VALUES` for `$this` are not allowed, as in the standard. `HAVING` can use the names
+  that `SELECT` gives, as ENTSO-E's rules do. A query sees the files that the rule runs on. Of what it
+  follows from there to other files, it sees the class, as paths do; `?x a cim:Substation` alone lists only the own files.
 - **Numbers** are checked as cimhare reads them. A value that is no number is a wrong `sh:datatype`.
 - **References to files that are not loaded**, such as the boundary, can give results. Load them too.
+- **Other SHACL tools** can give other results for some rules: see [the differences, with examples](../howto/shacl-tools.md).

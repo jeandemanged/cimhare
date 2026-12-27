@@ -1115,6 +1115,9 @@ def test_validate(ds: cimhare.Dataset) -> None:
     ds["_2"].r = 0.5
     assert r.value == 1.5 and r.iri == "_1"
     good = ds.validate(shapes, scope="instance", threads=1)
+    assert ds.validate(shapes, scope="together", timeout=60).results == ds.validate(shapes, scope="together").results
+    with pytest.raises(ValueError, match="timeout"):
+        ds.validate(shapes, timeout=-1)
     assert good.conforms and good.results == () and len(good.runs) == len(ds.instances)
     assert ds.validate(shapes, instances=[]).runs == []
 

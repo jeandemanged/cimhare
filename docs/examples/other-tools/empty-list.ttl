@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+
+@prefix cim: <http://iec.ch/TC57/2013/CIM-schema-cim16#> .
+@prefix ex: <http://example.org/rules#> .
+@prefix md: <http://iec.ch/TC57/61970-552/ModelDescription/1#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# --8<-- [start:rule]
+ex:OperationalLimitSet.Terminal a sh:PropertyShape ;
+    sh:targetClass cim:OperationalLimitSet ;
+    sh:path ( cim:OperationalLimitSet.Terminal rdf:type ) ;
+    sh:in () .
+# --8<-- [end:rule]

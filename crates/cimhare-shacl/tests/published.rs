@@ -64,11 +64,13 @@ impl Set {
     }
 }
 const MRID: &str = "IdentifiedObject.mRID-cardinality";
-fn only(n: usize) -> BTreeMap<String, usize> {
-    BTreeMap::from([(MRID.to_owned(), n)])
+/// So many without mRID, and these.
+fn and(n: usize, more: &[(&str, usize)]) -> BTreeMap<String, usize> {
+    let all = more.iter().copied().chain([(MRID, n)]);
+    all.map(|(name, n)| (name.to_owned(), n)).collect()
 }
 
-/// The models conform, except that no SSH has the mRID that its shapes ask for.
+/// No SSH has the mRID that its shapes ask for. The rest is from rules in SPARQL, and correct.
 #[test]
 fn cgmes3() {
     let Some(root) = root() else { return };
@@ -76,15 +78,39 @@ fn cgmes3() {
     assert_eq!(s.shapes.files().len(), 74);
     let at = |p: &str| vec![format!("{V3}/{p}")];
     let (found, scopes) = s.check(&at("MicroGrid/MicroGid-BaseCase/MicroGrid-BaseCase-Merged"));
-    assert_eq!(found, only(27));
+    let micro = [
+        ("C:456:SSH:NA:singleActivePowerSlack", 1),
+        ("C:600:ALL:NA:GENC4", 6),
+        ("C:600:EQ:Substation:count", 1),
+    ];
+    assert_eq!(found, and(27, &micro));
     assert!(scopes["instance"] > 0 && scopes["merged"] > 0, "{scopes:?}");
     // each SSH of an operator, and the one that supersedes it in the merged model
     let mut type3 = at("MicroGrid/MicroGrid-Type3/IGMs");
     type3.extend(at("MicroGrid/MicroGrid-Type3/CGMs"));
-    assert_eq!(s.check(&type3).0, only(1056));
-    assert_eq!(s.check(&at("FullGrid/FullGrid-Merged")).0, only(61));
-    assert_eq!(s.check(&at("Svedala/Svedala-Merged")).0, only(271));
-    assert_eq!(s.check(&at("RealGrid/RealGrid-Merged")).0, only(9070));
+    let expected = [
+        ("C:456:SSH:NA:singleActivePowerSlack", 48),
+        ("C:456:SV:SvPowerFlow.p:synchronousMachine", 1),
+        // the TP of the Netherlands uses seven nodes that only the one of Belgium has, each hour
+        ("C:600:ALL:NA:FBOD4", 7 * 24),
+        ("C:600:ALL:NA:GENC4", 6),
+        ("C:600:EQ:Substation:count", 1),
+    ];
+    assert_eq!(s.check(&type3).0, and(1056, &expected));
+    let full = [
+        ("C:301:EQ:ACLineSegment:baseVoltage", 5),
+        ("C:301:SSH:CsConverter.targetAlpha:applicability", 1),
+        ("C:301:SSH:CsConverter.targetGamma:applicability", 1),
+    ];
+    assert_eq!(s.check(&at("FullGrid/FullGrid-Merged")).0, and(61, &full));
+    let svedala = [
+        ("C:452:EQ:SynchronousMachine.type:condenser", 1),
+        ("C:600:ALL:NA:FBOD4", 1),
+    ];
+    assert_eq!(s.check(&at("Svedala/Svedala-Merged")).0, and(271, &svedala));
+    // its EQ does not depend on the boundary
+    let real = [("C:600:ALL:NA:PROF10", 1)];
+    assert_eq!(s.check(&at("RealGrid/RealGrid-Merged")).0, and(9070, &real));
 
     // all operators share one EQ with common data, which makes none of them a merged model
     let grid = "models/relicapgrid/Instance";
@@ -117,11 +143,15 @@ fn cgmes24_and_network_codes() {
     );
     let sum = |operator: &str| {
         let path = format!("models/relicapgrid/Instance/{operator}/NetworkCode/cimxml");
-        s.check(&[path]).0.values().sum::<usize>()
+        let (mut found, _) = s.check(&[path]);
+        // Espheim: two references to a remedial action name a file instead. And references to the grid, which is not loaded, and how many objects each class has
+        let missing = found.remove("C:600:ALL:NA:FBOD4").unwrap_or(0);
+        assert!(found.remove("ClassCount").is_some());
+        (missing, found.values().sum::<usize>())
     };
     assert_eq!(
         ["Belgovia", "Espheim", "Galia", "Svedala"].map(sum),
-        [2, 3, 0, 8]
+        [(130, 2), (482, 5), (50, 0), (343, 8)]
     );
 }
 

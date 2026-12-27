@@ -702,6 +702,7 @@ class Dataset:
         *,
         instances: Sequence[Instance] | None = None,
         scope: Literal["instance", "together"] | None = None,
+        timeout: float | None = None,
         threads: int = 0,
     ) -> Report:
         """Checks the dataset with SHACL shapes, see `load_shapes`:
@@ -714,6 +715,9 @@ class Dataset:
         each file with that profile, those across profiles on the files of each operator and on the merged model.
         `Report.runs` has what ran. `scope` runs all shapes on each file by itself (`"instance"`), or on all files
         together, instead. `instances` limits it to some files, as if the others were not loaded.
+
+        `timeout` is in seconds, for each SPARQL query in a shape, on what it runs on: one that takes longer is in
+        `Report.not_run`.
 
         In an `edit` block it sees the dataset as it was before.
         """

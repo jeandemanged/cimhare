@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shapes, compiled from the triples of a file.
 
-use crate::graph::{Graph, SH, TYPE, iri, literal};
+use crate::graph::{Graph, OWL, SH, TYPE, iri, literal};
+use cimhare_query::Select;
 use hashbrown::{HashMap, HashSet};
 use oxrdf::Term;
 use std::cell::Cell;
 use std::hash::Hash;
+use std::sync::Arc;
 
 /// How serious a result is.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -82,6 +84,15 @@ pub(crate) enum Rule<T: Eq + Hash> {
         min: Option<u64>,
         max: Option<u64>,
     },
+    Sparql(Arc<Sparql>),
+}
+
+/// A constraint in SPARQL.
+#[derive(PartialEq, Debug)]
+pub(crate) struct Sparql {
+    pub select: Select,
+    /// Of the constraint itself.
+    pub message: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -90,6 +101,7 @@ pub(crate) enum Target<T> {
     Class(T),
     SubjectsOf(T),
     ObjectsOf(T),
+    Select(Arc<Select>),
 }
 
 impl<T> Path<T> {
@@ -133,6 +145,7 @@ impl<T: Eq + Hash> Rule<T> {
                 min: *min,
                 max: *max,
             },
+            R::Sparql(q) => R::Sparql(q.clone()),
         }
     }
     /// The shapes that it refers to.
@@ -172,6 +185,7 @@ impl<T: Eq + Hash> Rule<T> {
             R::Property(_) => "Property",
             R::Closed(_) => "Closed",
             R::Qualified { .. } => "QualifiedValueShape",
+            R::Sparql(_) => "SPARQL",
         }
     }
 }
@@ -201,11 +215,23 @@ pub(crate) struct Compiled {
     pub shapes: Vec<Shape>,
     /// Shapes with targets.
     pub roots: Vec<(ShapeId, Vec<Target<Term>>)>,
+    /// For each root, the file that gives it its targets, by its place in `classes`.
+    pub sources: Vec<usize>,
+    /// The target classes of each file: its own, and those it imports.
+    pub classes: Vec<HashSet<Term>>,
     pub skipped: Vec<Skipped>,
+}
+impl Compiled {
+    pub fn has_queries(&self) -> bool {
+        let mut rules = self.shapes.iter().flat_map(|s| &s.rules);
+        let mut targets = self.roots.iter().flat_map(|r| &r.1);
+        rules.any(|r| matches!(r, Rule::Sparql(_)))
+            || targets.any(|t| matches!(t, Target::Select(_)))
+    }
 }
 
 /// Everything of SHACL Core that needs no check of its own.
-const DESCRIBING: [&str; 14] = [
+const DESCRIBING: [&str; 15] = [
     "path",
     "name",
     "description",
@@ -220,9 +246,10 @@ const DESCRIBING: [&str; 14] = [
     "targetClass",
     "targetSubjectsOf",
     "targetObjectsOf",
+    "target",
 ];
 /// What a shape can have several of, which all hold.
-const SEVERAL: [&str; 11] = [
+const SEVERAL: [&str; 12] = [
     "class",
     "hasValue",
     "lessThan",
@@ -234,11 +261,10 @@ const SEVERAL: [&str; 11] = [
     "node",
     "property",
     "qualifiedValueShape",
+    "sparql",
 ];
 /// What else a shape can have but is not checked yet.
-const LATER: [&str; 10] = [
-    "sparql",
-    "target",
+const LATER: [&str; 8] = [
     "pattern",
     "languageIn",
     "uniqueLang",
@@ -249,8 +275,51 @@ const LATER: [&str; 10] = [
     "rule",
 ];
 
+/// What nodes say about the prefixes of queries.
+pub(crate) type Declared = HashMap<Term, Declaration>;
+#[derive(Default)]
+pub(crate) struct Declaration {
+    /// With an empty namespace if files contradict each other.
+    prefixes: Vec<(String, String)>,
+    imports: Vec<Term>,
+}
+
+/// Adds those of a file.
+pub(crate) fn declare(g: &Graph, all: &mut Declared) {
+    for s in g.subjects().filter(|s| iri(s).is_some()) {
+        let (prefixes, imports) = (declared(g, s), g.values(s, OWL, "imports"));
+        let imports: Vec<_> = imports.cloned().collect();
+        if prefixes.is_empty() && imports.is_empty() {
+            continue;
+        }
+        let known = all.entry_ref(s).or_default();
+        for (p, n) in prefixes {
+            match known.prefixes.iter_mut().find(|k| k.0 == p) {
+                Some(k) if k.1 != n => k.1.clear(),
+                Some(_) => {}
+                None => known.prefixes.push((p, n)),
+            }
+        }
+        known.imports.extend(imports);
+    }
+}
+fn declared(g: &Graph, s: &Term) -> Vec<(String, String)> {
+    let mut out = vec![];
+    for d in g.sh(s, "declare") {
+        let one = |name| g.sh(d, name).next().and_then(literal);
+        if let (Some(p), Some(n)) = (one("prefix"), one("namespace")) {
+            out.push((p.value().to_owned(), n.value().to_owned()));
+        }
+    }
+    out
+}
+
 struct Compiler<'g> {
     graph: &'g Graph,
+    /// The files that it was put together from, the main one first.
+    files: &'g [&'g Graph],
+    /// By all files: some of ENTSO-E use what only others declare.
+    declared: &'g Declared,
     out: Compiled,
     /// `None` while it is being compiled.
     known: HashMap<Term, Option<Result<ShapeId, String>>>,
@@ -260,25 +329,39 @@ struct Compiler<'g> {
     heights: Vec<usize>,
     /// Steps of the paths of the shape that is being compiled.
     steps: Cell<usize>,
+    /// Shapes with targets that cannot be used. They are complete for what refers to them.
+    untargeted: Vec<(String, String)>,
 }
 /// Parts of a path that refer to the same one more than once can make a short file very long.
 const LONGEST_PATH: usize = 1_000;
 /// Deeper than any real file; checking takes as many nested calls.
 const DEEPEST: usize = 100;
-const QUERIED: &str = "targets by SPARQL are not supported yet";
 
 /// Compiles the shapes with targets, but those of `elsewhere`, and all that they refer to.
-pub(crate) fn compile(graph: &Graph, elsewhere: &HashSet<Term>) -> Compiled {
+/// `files` are those that the graph was put together from.
+pub(crate) fn compile(
+    graph: &Graph,
+    files: &[&Graph],
+    elsewhere: &HashSet<Term>,
+    declared: &Declared,
+) -> Compiled {
     let mut c = Compiler {
         graph,
+        files,
+        declared,
         out: Compiled::default(),
         known: HashMap::new(),
         depth: 0,
         heights: vec![],
         steps: Cell::new(0),
+        untargeted: vec![],
     };
     for s in graph.subjects().filter(|s| !elsewhere.contains(*s)) {
         c.root(s);
+    }
+    c.out.classes = files.iter().map(|g| c.target_classes(g)).collect();
+    for (shape, reason) in std::mem::take(&mut c.untargeted) {
+        c.out.skipped.push(Skipped { shape, reason });
     }
     c.out
 }
@@ -325,11 +408,22 @@ fn targets(g: &Graph, s: &Term) -> Vec<Target<Term>> {
 }
 /// The shapes to which a graph gives targets.
 pub(crate) fn targeted(g: &Graph) -> impl Iterator<Item = &Term> {
-    g.subjects()
-        .filter(|s| !targets(g, s).is_empty() || g.sh(s, "target").next().is_some())
+    g.subjects().filter(|s| has_targets(g, s))
+}
+fn has_targets(g: &Graph, s: &Term) -> bool {
+    !targets(g, s).is_empty() || g.sh(s, "target").next().is_some()
 }
 
 impl Compiler<'_> {
+    /// Of the shapes in a file that are not switched off.
+    fn target_classes(&self, g: &Graph) -> HashSet<Term> {
+        let on = g.subjects().filter(|s| !self.is_off(s));
+        let classes = on.flat_map(|s| targets(g, s)).filter_map(|t| match t {
+            Target::Class(c) => Some(c),
+            _ => None,
+        });
+        classes.collect()
+    }
     fn skip(&mut self, s: &Term, reason: impl Into<String>) {
         let skipped = Skipped {
             shape: label(s),
@@ -342,21 +436,85 @@ impl Compiler<'_> {
 
     fn root(&mut self, s: &Term) {
         let g = self.graph;
-        let targets = targets(g, s);
-        let queried = g.sh(s, "target").next().is_some();
-        if targets.is_empty() && !queried || self.is_off(s) {
+        let mut targets = targets(g, s);
+        if self.is_off(s) {
             return;
         }
-        if queried {
-            self.skip(s, QUERIED);
+        for t in g.sh(s, "target") {
+            match self.queried(t) {
+                Ok(q) => targets.push(Target::Select(Arc::new(q))),
+                Err(e) => self.untargeted.push((label(s), format!("sh:target: {e}"))),
+            }
         }
         if targets.is_empty() {
             return;
         }
         match self.shape(s) {
-            Ok(id) => self.out.roots.push((id, targets)),
+            Ok(id) => {
+                let source = self.files.iter().position(|f| has_targets(f, s));
+                self.out.roots.push((id, targets));
+                self.out.sources.push(source.unwrap_or(0));
+            }
             Err(e) => self.skip(s, e),
         }
+    }
+    /// A target in SPARQL.
+    fn queried(&self, t: &Term) -> Result<Select, String> {
+        let g = self.graph;
+        let is_query =
+            g.has_type(t, SH, "SPARQLTarget") || g.of(t).iter().all(|p| p.0.as_str() != TYPE);
+        let text = self.text(t, "select").filter(|_| is_query);
+        let text =
+            text.ok_or("only targets with a query, sh:SPARQLTarget with sh:select, are supported")?;
+        Select::target(&text, &self.prefixes(t)).map_err(|e| e.to_string())
+    }
+    /// A constraint in SPARQL. `None` if it is deactivated.
+    fn sparql(&self, c: &Term, path: Option<&Path<Term>>) -> Result<Option<Sparql>, String> {
+        if self.is_off(c) {
+            return Ok(None);
+        }
+        let mut text = self
+            .text(c, "select")
+            .ok_or("sh:sparql without sh:select")?;
+        if let Some(p) = path {
+            text = with_path(&text, &sparql_path(p));
+        } else if with_path(&text, "") != text {
+            return Err("sh:sparql with $PATH in a shape without sh:path".into());
+        }
+        let select = Select::constraint(&text, &self.prefixes(c));
+        Ok(Some(Sparql {
+            select: select.map_err(|e| format!("sh:sparql: {e}"))?,
+            message: self.text(c, "message"),
+        }))
+    }
+    /// The prefixes for a query: those that its ontologies declare, and what these import.
+    fn prefixes(&self, of: &Term) -> Vec<(String, String)> {
+        let g = self.graph;
+        let mut open: Vec<&Term> = g.sh(of, "prefixes").collect();
+        let (mut seen, mut out) = (HashSet::new(), vec![]);
+        while let Some(o) = open.pop() {
+            if !seen.insert(o) {
+                continue;
+            }
+            let own = declared(g, o);
+            if let Some(all) = self.declared.get(o) {
+                // of several, the one of the file with the query
+                let others = all.prefixes.iter().filter(|p| !p.1.is_empty());
+                out.extend(others.filter(|p| !own.iter().any(|q| q.0 == p.0)).cloned());
+                open.extend(&all.imports);
+            }
+            out.extend(own);
+        }
+        // of several, the one that is declared next to the query
+        out.reverse();
+        out
+    }
+    /// The text of a property in English, or in any other language.
+    fn text(&self, s: &Term, name: &str) -> Option<String> {
+        let all: Vec<_> = self.graph.sh(s, name).filter_map(literal).collect();
+        let english = |l: &&&oxrdf::Literal| l.language().is_none_or(|l| l.starts_with("en"));
+        let one = all.iter().find(english).or(all.first());
+        one.map(|l| l.value().trim().to_owned())
     }
     fn is_off(&self, s: &Term) -> bool {
         self.graph.sh(s, "deactivated").any(boolean)
@@ -405,12 +563,7 @@ impl Compiler<'_> {
             (None, _) => None,
             _ => return Err("more than one sh:path, not the same".into()),
         };
-        let text = |name: &'static str| -> Option<String> {
-            let all: Vec<_> = g.sh(s, name).filter_map(literal).collect();
-            let english = |l: &&&oxrdf::Literal| l.language().is_none_or(|l| l.starts_with("en"));
-            let one = all.iter().find(english).or(all.first());
-            one.map(|l| l.value().trim().to_owned())
-        };
+        let text = |name| self.text(s, name);
         let severity = match g.sh(s, "severity").next() {
             Some(Term::NamedNode(n)) => match n.as_str().strip_prefix(SH) {
                 Some("Info") => Severity::Info,
@@ -575,6 +728,10 @@ impl Compiler<'_> {
                     false => return Ok(None),
                 }
             }
+            "sparql" => match self.sparql(o, path)? {
+                Some(q) => R::Sparql(Arc::new(q)),
+                None => return Ok(None),
+            },
             "uniqueLang" if !boolean(o) => return Ok(None),
             // part of sh:pattern
             "flags" => return Ok(None),
@@ -603,7 +760,7 @@ impl Compiler<'_> {
         // also of shapes that were compiled before, for something else
         let inside = self.labels(id);
         let mut all = self.out.skipped.iter();
-        match all.find(|x| x.reason != QUERIED && inside.contains(&x.shape)) {
+        match all.find(|x| inside.contains(&x.shape)) {
             None => Ok(id),
             Some(m) => Err(format!("sh:{name}: {}", m.reason)),
         }
@@ -674,6 +831,38 @@ impl Compiler<'_> {
         }
         Ok(Path::Sequence(list(t)?))
     }
+}
+/// A path for the text of a query.
+fn sparql_path(p: &Path<Term>) -> String {
+    let join = |all: &[Path<Term>], with| {
+        let all: Vec<_> = all.iter().map(sparql_path).collect();
+        format!("({})", all.join(with))
+    };
+    match p {
+        Path::Property(p) => p.to_string(),
+        Path::Inverse(p) => format!("(^{})", sparql_path(p)),
+        Path::Sequence(all) => join(all, "/"),
+        Path::Alternative(all) => join(all, "|"),
+    }
+}
+/// Puts a path where the text has `$PATH`, which can also be `?PATH`.
+fn with_path(text: &str, path: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("PATH") {
+        let (before, after) = (&rest[..at], &rest[at + "PATH".len()..]);
+        // not a part of a longer name
+        let is_whole = !after.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+        match before.strip_suffix(['$', '?']) {
+            Some(before) if is_whole => {
+                out.push_str(before);
+                out.push_str(path);
+            }
+            _ => out.push_str(&rest[..at + "PATH".len()]),
+        }
+        rest = after;
+    }
+    out + rest
 }
 fn ends_in_type(p: &Path<Term>) -> bool {
     match p {

@@ -78,8 +78,8 @@ ENTSO-E publishes hundreds of rules with its profiles, as SHACL shapes. Checking
 - **`ds.validate()`** checks a model with these rules, which come with the packages. Each one runs on what it is for: a
   file, the model of an operator, or the merged grid.
 - **Results you can act on.** Get the object, the property, the value and what the rule expects. What could not be
-  checked is listed too: rules written in SPARQL do not run yet.
-- **Your own rules** work the same way.
+  checked is listed too.
+- **Your own rules** work the same way, also those written in SPARQL.
 
 ### Change a model without fear
 
@@ -251,7 +251,7 @@ In rough order; nothing here is promised for a date.
 - **More languages:** a Julia binding, and typed classes for Julia, C++ and Rust.
 - **Conversion between profile versions:** compare profile sets, a mapping format and engine, and a curated
   CGMES 2.4.15 to 3.0 conversion; `cimhare convert`.
-- **Validation:** the rules that are written in SPARQL, the rest of SHACL, and reports in the standard format.
+- **Validation:** the rest of SHACL, and reports in the standard format.
 - **Possibly later:** JSON-LD, if CIM data starts being exchanged in it, and packages on crates.io.
 
 ## Licence

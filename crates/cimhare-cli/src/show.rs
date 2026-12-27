@@ -69,7 +69,7 @@ pub(crate) fn more(out: &mut dyn Write, all: usize) -> io::Result<()> {
     }
 }
 
-pub(crate) fn json(out: &mut dyn Write, v: &Json) -> io::Result<()> {
+pub(crate) fn json(out: &mut dyn Write, v: &impl serde::Serialize) -> io::Result<()> {
     serde_json::to_writer_pretty(&mut *out, v)?;
     writeln!(out)
 }

@@ -34,7 +34,7 @@
 //!
 //! # What it can check
 //!
-//! The parts of SHACL Core that ENTSO-E uses. Not yet: `sh:sparql`, targets by SPARQL, `sh:pattern`, `sh:equals`,
+//! The parts of SHACL Core that ENTSO-E uses, `sh:sparql` with `SELECT`, and `sh:SPARQLTarget`. Not yet: `sh:pattern`, `sh:equals`,
 //! `sh:disjoint`, `sh:languageIn`, `sh:uniqueLang` and paths with `*`, `+` and `?`. Shapes with these are in
 //! [`Report::not_run`]. `sh:class` accepts the subclasses of the profile set.
 //! `sh:targetClass` selects them too, but not those that the shapes for the same profile list as targets of their
@@ -53,7 +53,7 @@ pub use report::{NotRun, Report, Run, Scope, ValidateOptions, ValidationResult};
 pub use shape::Severity;
 
 use check::{Bound, Check, Known, Raw};
-use cimhare_query::Triples;
+use cimhare_query::{Sees, Triples};
 use cimhare_store::{Dataset, InstanceId, ObjectId};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::Term;
@@ -92,44 +92,71 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
         .collect();
     // tasks next to each other use the same shapes and instances
     const TOGETHER: usize = 8;
+    let budgets = check::Budgets::default();
+    // only the queries need a large stack
+    let has_queries = runs
+        .iter()
+        .any(|r| shapes.files[r.file].compiled.has_queries());
     let results = load::in_parallel_with(
         tasks.len().div_ceil(TOGETHER),
         threads,
+        has_queries.then_some(cimhare_query::STACK),
         || (Triples::new(ds), HashMap::new()),
         |(triples, bound), n| {
-            let mut out = vec![];
+            let (mut out, mut failed) = (vec![], vec![]);
             let end = ((n + 1) * TOGETHER).min(tasks.len());
             for (run, root) in &tasks[n * TOGETHER..end] {
                 let r = &runs[*run];
                 let file = &shapes.files[r.file];
-                let bound = bound.entry(r.file).or_insert_with(|| {
-                    let others = shapes.files.iter();
-                    let others = others.filter(|o| !file.is_implicit() && o.goes_with(file));
-                    Bound::new(&file.compiled, others.flat_map(ShapeFile::classes), triples)
-                });
+                let bound = bound
+                    .entry(r.file)
+                    .or_insert_with(|| Bound::new(&file.compiled, file.is_implicit(), triples));
                 debug_assert!(*root < bound.roots());
+                let (part, types) = (triples.part(&r.instances), triples.part(&r.types));
+                let all = triples.part(&everything);
                 let check = Check {
                     triples,
                     shapes: bound,
-                    part: &triples.part(&r.instances),
-                    types: &triples.part(&r.types),
-                    all: &triples.part(&everything),
+                    part: &part,
+                    sees: Sees {
+                        part: &part,
+                        types: &types,
+                        all: &all,
+                    },
+                    all: &all,
                     known: Known::default(),
+                    timeout: options.timeout,
+                    run: *run,
+                    budgets: &budgets,
                 };
                 check.root(*root, &mut |raw| {
                     out.push(found(ds, triples, r, *run, raw));
                 });
+                let label = |s: u32| file.compiled.shapes[s as usize].label.clone();
+                failed.extend(check.known.failed().into_iter().map(|(s, reason)| NotRun {
+                    file: Some(r.file),
+                    shape: Some(label(s)),
+                    instance: None,
+                    reason,
+                }));
             }
-            out
+            (out, failed)
         },
     );
     // two shapes with targets can share one for a property
     let mut seen = HashSet::new();
     let mut all = vec![];
-    for f in results.into_iter().flatten() {
-        if seen.insert(f.key()) {
-            runs[f.run].results += 1;
-            all.push(f);
+    for (found, failed) in results {
+        for f in found {
+            if seen.insert(f.key()) {
+                runs[f.run].results += 1;
+                all.push(f);
+            }
+        }
+        for f in failed {
+            if !not_run.contains(&f) {
+                not_run.push(f);
+            }
         }
     }
     Report::new(shapes.clone(), all, runs, not_run)
@@ -159,6 +186,7 @@ fn found<'d>(ds: &Dataset, t: &Triples<'d>, r: &Run, run: usize, raw: Raw<'d>) -
         value: raw.value.map(|v| t.cell(&v)),
         property: raw.property.map(|p| t.text(&p)),
         count: raw.count,
+        message: raw.message,
         instance,
     }
 }
@@ -208,6 +236,11 @@ fn knows_any(t: &Triples<'_>, c: &Compiled) -> bool {
             Target::Class(c) => known(c, &|n| t.knows_class(n)),
             Target::SubjectsOf(p) | Target::ObjectsOf(p) => known(p, &|n| t.knows_property(n)),
             Target::Node(_) => true,
+            Target::Select(q) => {
+                let names = q.names();
+                let any = |n: &&str| t.knows_class(n) || t.knows_property(n);
+                names.is_empty() || names.iter().any(any)
+            }
         })
 }
 

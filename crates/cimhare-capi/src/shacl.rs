@@ -73,6 +73,9 @@ pub struct cimhare_validate_options {
     pub scope: u32,
     /// Number of threads; 0 means one per core.
     pub threads: u32,
+    /// Longest time in seconds for each query in a shape; 0 means no limit. A query that takes longer is among what could
+    /// not be checked.
+    pub timeout: f64,
 }
 /// Size of a report.
 #[repr(C)]
@@ -306,6 +309,7 @@ pub unsafe extern "C" fn cimhare_validate(
                     _ => return Err(argument("there is no such scope")),
                 };
                 options.threads = o.threads as usize;
+                options.timeout = crate::query::time_limit(o.timeout)?;
             }
             let report = validate(ds, &s.shapes, &options);
             out.write(Box::into_raw(Box::new(cimhare_report { report })));

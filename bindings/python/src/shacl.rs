@@ -31,6 +31,7 @@ pub(crate) fn run(
     shapes: &Shapes,
     instances: Option<Vec<Py<Instance>>>,
     scope: Option<&str>,
+    timeout: Option<f64>,
     threads: usize,
 ) -> PyResult<Report> {
     let ids = instances.map(|all| {
@@ -46,6 +47,7 @@ pub(crate) fn run(
             Some(_) => return Err(PyValueError::new_err("scope is instance or together")),
         },
         threads,
+        timeout: crate::query::time_limit(timeout)?,
     };
     // the IRIs are taken now: an object that is deleted later has none
     let (report, iris) = data.with_released(py, |ds, _| {

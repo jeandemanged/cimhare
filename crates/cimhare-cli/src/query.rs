@@ -39,6 +39,11 @@ pub(crate) struct Options {
     csv: bool,
 }
 
+pub(crate) fn time_limit(seconds: Option<f64>) -> Result<Option<Duration>, Failure> {
+    let limit = seconds.map(Duration::try_from_secs_f64).transpose();
+    Ok(limit.map_err(|e| format!("--timeout: {e}"))?)
+}
+
 pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<Outcome, Failure> {
     let text = match (&o.expression, &o.query) {
         (Some(text), _) => text.clone(),
@@ -52,9 +57,8 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
         }
         (None, None) => return Err("no query".into()),
     };
-    let timeout = o.timeout.map(Duration::try_from_secs_f64).transpose();
     let options = QueryOptions {
-        timeout: timeout.map_err(|e| format!("--timeout: {e}"))?,
+        timeout: time_limit(o.timeout)?,
         values: match o.text {
             true => Values::Text,
             false => Values::Typed,

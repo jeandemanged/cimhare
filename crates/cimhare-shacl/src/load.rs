@@ -3,7 +3,7 @@
 //! Reading shape files, and telling what each is for.
 
 use crate::graph::{Graph, OWL, SH, iri, literal};
-use crate::shape::{Compiled, Severity, Target, compile, local, targeted};
+use crate::shape::{Compiled, Declared, Severity, compile, declare, local, targeted};
 use cimhare_io::{Input, ReadError, turtle_files};
 use hashbrown::HashSet;
 use oxrdf::Term;
@@ -64,22 +64,6 @@ impl ShapeFile {
     /// Whether it is for all profiles of one publication: `ALL` in the Network Codes.
     pub(crate) fn is_for_siblings(&self) -> bool {
         self.keyword() == Some("ALL")
-    }
-    /// Whether the shapes of two files complement each other: those of one profile in one publication.
-    pub(crate) fn goes_with(&self, other: &ShapeFile) -> bool {
-        std::ptr::eq(self, other)
-            || self.authority().is_some()
-                && self.authority() == other.authority()
-                && self.keywords.is_some()
-                && self.keywords == other.keywords
-    }
-    /// Its target classes.
-    pub(crate) fn classes(&self) -> impl Iterator<Item = &Term> {
-        let all = self.compiled.roots.iter().flat_map(|r| &r.1);
-        all.filter_map(|t| match t {
-            Target::Class(c) => Some(c),
-            _ => None,
-        })
     }
     /// Whether its target classes stand for all their subclasses. Of the files of ENTSO-E for cross-profile references,
     /// `Explicit` lists all classes, and `Implicit` leaves them to the class hierarchy.
@@ -265,6 +249,8 @@ impl Shapes {
             let at = alone.iter().position(|a| *a == n);
             out.problem(at, &read[n].name, None, reason);
         }
+        let mut declared = Declared::new();
+        read.iter().for_each(|r| declare(&r.graph, &mut declared));
         let compiled = in_parallel(alone.len(), threads, |i| {
             let n = alone[i];
             // what imports it can change its shapes, such as deactivate them
@@ -276,12 +262,18 @@ impl Shapes {
             let parts = &parts[n];
             more.retain(|p| !parts.contains(p));
             if parts.len() == 1 && more.is_empty() {
-                return compile(&read[n].graph, &HashSet::new());
+                let graph = &read[n].graph;
+                return compile(graph, &[graph], &HashSet::new(), &declared);
             }
             let mut all = Graph::default();
             for p in parts.iter().chain(&more) {
                 all.merge(&read[*p].graph);
             }
+            let others = parts.iter().chain(&more).filter(|p| **p != n);
+            let files: Vec<&Graph> = std::iter::once(&n)
+                .chain(others)
+                .map(|p| &read[*p].graph)
+                .collect();
             // files that import each other all have the same shapes: each runs its own, and the first one also those
             // that they import from others
             let circle = |p: &usize| *p == n || imported.contains(&(*p, n));
@@ -301,7 +293,7 @@ impl Shapes {
             }
             let more = more.iter().flat_map(|p| targeted(&read[*p].graph));
             elsewhere.extend(more.filter(|s| !own.contains(s)).cloned());
-            compile(&all, &elsewhere)
+            compile(&all, &files, &elsewhere, &declared)
         });
         for (at, (n, compiled)) in alone.into_iter().zip(compiled).enumerate() {
             let r = &read[n];
@@ -474,12 +466,13 @@ pub(crate) fn in_parallel<R: Send>(
     threads: usize,
     f: impl Fn(usize) -> R + Sync,
 ) -> Vec<R> {
-    in_parallel_with(n, threads, || (), |(), n| f(n))
+    in_parallel_with(n, threads, None, || (), |(), n| f(n))
 }
-/// The same with something that each thread has for itself.
+/// The same with something that each thread has for itself. With `stack`, all of them have a stack of that size.
 pub(crate) fn in_parallel_with<S, R: Send>(
     n: usize,
     threads: usize,
+    stack: Option<usize>,
     start: impl Fn() -> S + Sync,
     f: impl Fn(&mut S, usize) -> R + Sync,
 ) -> Vec<R> {
@@ -495,10 +488,27 @@ pub(crate) fn in_parallel_with<S, R: Send>(
         }
     };
     let mut all = std::thread::scope(|s| {
-        let others: Vec<_> = (1..threads.clamp(1, n.max(1)))
-            .map(|_| s.spawn(work))
-            .collect();
-        let mut all = work();
+        let threads = threads.clamp(1, n.max(1));
+        let started = |_| {
+            let new = std::thread::Builder::new();
+            let new = match stack {
+                Some(size) => new.stack_size(size),
+                None => new,
+            };
+            new.spawn_scoped(s, work)
+        };
+        // without the large stack, the queries would end the process
+        let first = usize::from(stack.is_none());
+        // the system can refuse more; the others do the work of these
+        let others: Vec<_> = (first..threads).map_while(|n| started(n).ok()).collect();
+        assert!(
+            stack.is_none() || !others.is_empty(),
+            "the system does not have the memory for a thread"
+        );
+        let mut all = match stack {
+            Some(_) => vec![],
+            None => work(),
+        };
         for t in others {
             match t.join() {
                 Ok(r) => all.extend(r),

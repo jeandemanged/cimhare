@@ -37,14 +37,17 @@
 //!
 //! # What it can be
 //!
-//! `SELECT` and `ASK` of SPARQL 1.1. Not `CONSTRUCT`, `DESCRIBE`, `SERVICE` or updates.
+//! `SELECT` and `ASK` of SPARQL 1.1; `HAVING` can also use the names that `SELECT` gives. Not `CONSTRUCT`, `DESCRIBE`, `SERVICE` or updates.
 
 mod check;
+mod focus;
 mod limit;
 mod stack;
 mod term;
 mod triples;
 mod view;
+mod walk;
+mod wide;
 
 use check::Ambiguous;
 use cimhare_meta::LiteralId;
@@ -57,7 +60,8 @@ use std::hash::{Hash, Hasher};
 use std::time::Duration;
 use view::{BASE, View};
 
-pub use triples::{Node, NodeKind, Part, Triples};
+pub use focus::{STACK, Select, Solution};
+pub use triples::{Node, NodeKind, Part, Sees, Triples};
 
 /// How a query sees values.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -256,6 +260,7 @@ fn run(ds: &Dataset, text: &str, options: &QueryOptions) -> Result<Outcome, Quer
         view.restrict(&default, &named)
             .map_err(QueryError::UnknownModel)?;
     }
+    walk::names_of_groups(pattern);
     let set = ds.profile_set().clone();
     let warnings = check::Check::run(&view, &set, options.values, &ambiguous, pattern)?;
     let answer = limit::within(options.timeout, |token| evaluate(&query, &view, token))?;
