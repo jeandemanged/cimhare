@@ -41,6 +41,9 @@ pub(crate) struct Options {
     /// Objects to list for each shape
     #[arg(long, value_name = "N", default_value_t = 3)]
     examples: usize,
+    /// Also write the report as an sh:ValidationReport in Turtle, into a new file
+    #[arg(long, value_name = "FILE")]
+    report: Option<PathBuf>,
 }
 #[derive(Clone, Copy, ValueEnum)]
 enum Least {
@@ -80,6 +83,9 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
         ..ValidateOptions::default()
     };
     let report = validate(ds, &shapes, &options);
+    if let Some(path) = &o.report {
+        report.write_turtle(ds, path)?;
+    }
     if common.json {
         show::json(
             out,

@@ -884,7 +884,7 @@ class SmallTest {
     }
 
     @Test
-    void validate() {
+    void validate(@TempDir Path dir) throws Exception {
         var together = ValidateOptions.defaults().withScope(ValidateOptions.Scope.TOGETHER);
         try (var ds = read(); var shapes = shapes(SHAPES)) {
             assertEquals(List.of(new ShapeFile("r.ttl", null, null)), shapes.files());
@@ -899,6 +899,11 @@ class SmallTest {
                     ds.instances().get(0)), result);
             var run = new ShapeRun("r.ttl", "together", ds.instances(), report.results().size());
             assertEquals(List.of(run), report.runs());
+
+            var target = dir.resolve("report.ttl");
+            report.writeTurtle(target);
+            assertTrue(java.nio.file.Files.readString(target).contains("sh:conforms false"));
+            assertThrows(java.io.UncheckedIOException.class, () -> report.writeTurtle(target));
 
             assertEquals(List.of(), ds.validate(shapes, together.withFiles()).results());
             assertEquals(report.results(), ds.validate(shapes, together.withThreads(1)).results());
@@ -918,10 +923,10 @@ class SmallTest {
 
     @Test
     void shapesWithProblems() {
-        var text = SHAPES + "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:pattern 'x' .";
+        var text = SHAPES + "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:js 'x' .";
         try (var ds = read(); var shapes = shapes(text)) {
             var problem = shapes.problems().get(0);
-            assertEquals(new ShapeProblem("r.ttl", "http://s#P", "sh:pattern is not supported yet"), problem);
+            assertEquals(new ShapeProblem("r.ttl", "http://s#P", "sh:js is not supported"), problem);
             var options = ValidateOptions.defaults().withScope(ValidateOptions.Scope.INSTANCE);
             var notRun = ds.validate(shapes, options).notRun();
             assertEquals(List.of(new NotRun("r.ttl", problem.shape(), null, problem.reason())), notRun);

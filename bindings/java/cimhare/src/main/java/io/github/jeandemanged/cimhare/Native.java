@@ -134,6 +134,7 @@ final class Native {
     static final MethodHandle report_result = status("cimhare_report_result", ADDRESS, ADDRESS, JAVA_LONG, ADDRESS);
     static final MethodHandle report_run = status("cimhare_report_run", ADDRESS, JAVA_LONG, ADDRESS);
     static final MethodHandle report_not_run = status("cimhare_report_not_run", ADDRESS, JAVA_LONG, ADDRESS);
+    static final MethodHandle report_write_turtle = status("cimhare_report_write_turtle", ADDRESS, ADDRESS, STR);
     static final MethodHandle report_free = fn("cimhare_report_free", null, ADDRESS);
     static final MethodHandle write_arrow = status("cimhare_write_arrow", ADDRESS, STR, ADDRESS);
     static final MethodHandle edit_header = status("cimhare_edit_header", ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG);

@@ -8,6 +8,7 @@ use cimhare::query::Cell;
 use cimhare::shacl::{Report, Scope, Severity, Shapes, ShapesError, ValidateOptions, validate};
 use cimhare::store::Dataset;
 use std::num::NonZeroUsize;
+use std::path::Path;
 use std::sync::Arc;
 
 /// SHACL shapes, for any number of datasets with any profiles.
@@ -434,6 +435,23 @@ pub unsafe extern "C" fn cimhare_report_not_run(
             reason: cimhare_str::of(n.reason()),
         });
         Ok(())
+    })
+}
+/// Writes a report as an `sh:ValidationReport` in Turtle, into a new file. `dataset` is the one that was checked.
+/// `sh:conforms` is also false if something could not be checked: comments at the start say what.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_report_write_turtle(
+    dataset: *const cimhare_dataset,
+    report: *const cimhare_report,
+    path: cimhare_str,
+) -> cimhare_status {
+    call(|_| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (d, r, path) = unsafe { (get(dataset)?, &get(report)?.report, text(path)?) };
+        d.with(|ds| {
+            let done = r.write_turtle(ds, Path::new(path));
+            Ok(done.map_err(cimhare::binding::ModelError::from)?)
+        })
     })
 }
 /// Frees a report.

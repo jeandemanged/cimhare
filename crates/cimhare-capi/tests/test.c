@@ -837,7 +837,7 @@ int main(int argc, char **argv) {
     static const char ttl[] =
         "@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix c: <http://example.org/cim#> . @prefix s: <http://s#> .\n"
         "s:R a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:maxInclusive 1.0 ;\n"
-        "  sh:message 'too much' ; sh:name 'R' ; sh:pattern 'x' .\n";
+        "  sh:message 'too much' ; sh:name 'R' ; sh:js 'x' .\n";
     cimhare_input file = {str("r.ttl"), (const uint8_t *)ttl, sizeof ttl - 1};
     cimhare_shapes *shapes = NULL;
     cimhare_shapes_info about;
@@ -849,7 +849,7 @@ int main(int argc, char **argv) {
     OK(cimhare_shapes_file(shapes, 0, &shape_file));
     CHECK(is(shape_file.name, "r.ttl") && !shape_file.iri.ptr && !shape_file.profile.ptr);
     OK(cimhare_shapes_problem(shapes, 0, &problem));
-    CHECK(is(problem.file, "r.ttl") && is(problem.shape, "http://s#R") && has(problem.reason, "sh:pattern"));
+    CHECK(is(problem.file, "r.ttl") && is(problem.shape, "http://s#R") && has(problem.reason, "sh:js"));
     FAILS(cimhare_shapes_file(shapes, 1, &shape_file), ARGUMENT);
     FAILS(cimhare_shapes_problem(shapes, 1, &problem), ARGUMENT);
 
@@ -884,8 +884,13 @@ int main(int argc, char **argv) {
     cimhare_not_run not_run;
     OK(cimhare_report_not_run(report, 0, &not_run));
     CHECK(is(not_run.shape_file, "r.ttl") && is(not_run.shape, "http://s#R") && not_run.instance == NONE);
-    CHECK(has(not_run.reason, "sh:pattern"));
+    CHECK(has(not_run.reason, "sh:js"));
     FAILS(cimhare_report_not_run(report, 1, &not_run), ARGUMENT);
+    char target[4096];
+    snprintf(target, sizeof target, "%s-report.ttl", argv[3]);
+    OK(cimhare_report_write_turtle(ds, report, str(target)));
+    FAILS(cimhare_report_write_turtle(ds, report, str(target)), IO); /* it exists */
+    remove(target);
     cimhare_report_free(report);
 
     OK(cimhare_shapes_load(&file, 1, &shapes));

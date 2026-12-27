@@ -5,7 +5,11 @@ package io.github.jeandemanged.cimhare.cgmes3.tutorial;
 import io.github.jeandemanged.cimhare.*;
 import io.github.jeandemanged.cimhare.cgmes3.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 
@@ -87,6 +91,19 @@ class ValidateTest extends MicroGrid {
             List<String> reasons = report.notRun().stream().map(NotRun::reason).toList();
             assertTrue(reasons.contains("stopped at the limit of 5 results: there are more"));
             // --8<-- [end:choose]
+        }
+    }
+
+    @Test
+    void turtle(@TempDir Path folder) throws IOException {
+        try (var ds = belgium()) {
+            // --8<-- [start:turtle]
+            Report report = ds.validate();
+            report.writeTurtle(folder.resolve("report.ttl"));
+
+            String text = Files.readString(folder.resolve("report.ttl"));
+            assertTrue(text.contains("a sh:ValidationReport"));
+            // --8<-- [end:turtle]
         }
     }
 

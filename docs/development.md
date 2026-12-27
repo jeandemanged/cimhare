@@ -18,7 +18,7 @@
 | `docs` | The documentation site (`pages`, `examples`), notes on the C API and the command line, and this guide |
 | `fuzz` | Fuzz targets of every reader (cargo-fuzz) |
 | `tests/data` | Small test files written for cimhare |
-| `ENTSOE` | The ENTSO-E test data: fetched, not committed |
+| `ENTSOE` | The ENTSO-E test data and the SHACL tests of the W3C: fetched, not committed |
 
 Rules of the code:
 
@@ -42,7 +42,8 @@ Rules of the code:
 ## Test data
 
 The tests use the public ENTSO-E data: the CGMES conformity assessment test configurations, the profiles of the
-application profiles library (CGMES 2.4.15, CGMES 3.0, NC 2.5), CGMES-AP (CGMES 3.0 with PROF) and ReliCapGrid.
+application profiles library (CGMES 2.4.15, CGMES 3.0, NC 2.5), CGMES-AP (CGMES 3.0 with PROF) and ReliCapGrid. The SHACL tests
+of the W3C are fetched with it.
 Fetch it once:
 
 ```sh

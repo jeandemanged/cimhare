@@ -366,6 +366,7 @@ dependencies = [
  "oxrdf",
  "oxsdatatypes",
  "oxttl",
+ "regex",
  "tempfile",
  "thiserror",
 ]

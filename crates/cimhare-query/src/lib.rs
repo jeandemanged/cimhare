@@ -60,6 +60,7 @@ use std::hash::{Hash, Hasher};
 use std::time::Duration;
 use view::{BASE, View};
 
+pub use check::regex;
 pub use focus::{STACK, Select, Solution};
 pub use triples::{Node, NodeKind, Part, Sees, Triples};
 

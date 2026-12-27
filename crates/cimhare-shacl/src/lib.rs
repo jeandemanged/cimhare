@@ -34,9 +34,8 @@
 //!
 //! # What it can check
 //!
-//! The parts of SHACL Core that ENTSO-E uses, `sh:sparql` with `SELECT`, and `sh:SPARQLTarget`. Not yet: `sh:pattern`, `sh:equals`,
-//! `sh:disjoint`, `sh:languageIn`, `sh:uniqueLang` and paths with `*`, `+` and `?`. Shapes with these are in
-//! [`Report::not_run`]. `sh:class` accepts the subclasses of the profile set.
+//! SHACL Core, `sh:sparql` with `SELECT`, and `sh:SPARQLTarget`. The tests are those of the W3C, but for constraint
+//! components of one's own. Shapes with these, with JavaScript or with rules are in [`Report::not_run`]. `sh:class` accepts the subclasses of the profile set.
 //! `sh:targetClass` selects them too, but not those that the shapes for the same profile list as targets of their
 //! own: ENTSO-E's shapes for `RegulatingControl` are wrong for `TapChangerControl`, which has others.
 //! For `sh:nodeKind`, text that is an IRI is both a literal and an IRI, as files write it either way.
@@ -47,13 +46,16 @@ mod load;
 mod plan;
 mod report;
 mod shape;
+mod turtle;
+#[cfg(test)]
+mod w3c;
 
 pub use load::{Kind, ShapeFile, ShapeInfo, ShapeProblem, Shapes, ShapesError};
 pub use report::{NotRun, Report, Run, Scope, ValidateOptions, ValidationResult};
 pub use shape::Severity;
 
 use check::{Bound, Check, Known, Raw};
-use cimhare_query::{Sees, Triples};
+use cimhare_query::{Cell, Sees, Triples};
 use cimhare_store::{Dataset, InstanceId, ObjectId};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::Term;
@@ -64,6 +66,15 @@ use std::sync::Arc;
 
 /// Checks a dataset.
 pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -> Report {
+    validate_with(ds, shapes, options, &|| Triples::new(ds))
+}
+/// `triples` makes those of the dataset, for each thread.
+fn validate_with<'d>(
+    ds: &'d Dataset,
+    shapes: &Arc<Shapes>,
+    options: &ValidateOptions,
+    triples: &(dyn Fn() -> Triples<'d> + Sync),
+) -> Report {
     let everything: Vec<InstanceId> = match &options.instances {
         Some(all) => {
             let mut seen = HashSet::new();
@@ -72,7 +83,7 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
         None => ds.instances().map(|i| i.id()).collect(),
     };
     let (mut runs, mut not_run) = plan::plan(ds, shapes, &everything, options.scope);
-    drop_foreign(ds, shapes, &mut runs, &mut not_run);
+    drop_foreign(&triples(), shapes, &mut runs, &mut not_run);
     // an instance that nothing ran on would seem to conform
     let mut told: HashSet<InstanceId> = runs.iter().flat_map(|r| &r.instances).copied().collect();
     told.extend(not_run.iter().filter_map(|n| n.instance));
@@ -110,7 +121,7 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
         tasks.len().div_ceil(TOGETHER),
         threads,
         has_queries.then_some(cimhare_query::STACK),
-        || (Triples::new(ds), HashMap::new()),
+        || (triples(), HashMap::new()),
         |(triples, bound), n| {
             let (mut out, mut failed) = (vec![], vec![]);
             let end = ((n + 1) * TOGETHER).min(tasks.len());
@@ -208,9 +219,10 @@ fn found<'d>(ds: &Dataset, t: &Triples<'d>, r: &Run, run: usize, raw: Raw<'d>) -
     let focus = t.cell(&raw.focus);
     let instance = match (&r.instances[..], &focus) {
         ([one], _) => Some(*one),
-        (all, cimhare_query::Cell::Object(o)) => home(ds, *o, all),
+        (all, Cell::Object(o)) => home(ds, *o, all),
         _ => None,
     };
+    let value = raw.value.map(|v| (t.cell(&v), v));
     Found {
         run,
         file: r.file,
@@ -218,17 +230,20 @@ fn found<'d>(ds: &Dataset, t: &Triples<'d>, r: &Run, run: usize, raw: Raw<'d>) -
         rule: raw.rule,
         component: raw.component,
         class: match &focus {
-            cimhare_query::Cell::Object(o) => ds
+            Cell::Object(o) => ds
                 .object_by_id(*o)
                 .class()
                 .map(|c| c.local_name().to_owned()),
             _ => None,
         },
+        focus_datatype: turtle::datatype(t, &raw.focus, &focus),
         focus,
-        value: raw.value.map(|v| t.cell(&v)),
+        datatype: value.as_ref().and_then(|(c, v)| turtle::datatype(t, v, c)),
+        value: value.map(|v| v.0),
         property: raw.property.map(|p| t.text(&p)),
         count: raw.count,
-        message: raw.message,
+        language: raw.language,
+        messages: raw.messages,
         instance,
     }
 }
@@ -244,12 +259,11 @@ fn home(ds: &Dataset, o: ObjectId, among: &[InstanceId]) -> Option<InstanceId> {
 }
 
 /// Leaves out shape files that are for another profile set: they would find nothing, and seem to pass.
-fn drop_foreign(ds: &Dataset, shapes: &Shapes, runs: &mut Vec<Run>, not_run: &mut Vec<NotRun>) {
-    let t = Triples::new(ds);
+fn drop_foreign(t: &Triples<'_>, shapes: &Shapes, runs: &mut Vec<Run>, not_run: &mut Vec<NotRun>) {
     let mut foreign = HashSet::new();
     for n in runs.iter().map(|r| r.file).collect::<HashSet<_>>() {
         let c = &shapes.files[n].compiled;
-        if !c.roots.is_empty() && !knows_any(&t, c) {
+        if !c.roots.is_empty() && !knows_any(t, c) {
             foreign.insert(n);
         }
     }
@@ -289,8 +303,9 @@ fn knows_any(t: &Triples<'_>, c: &Compiled) -> bool {
 /// A path as SPARQL writes it, with the last part of each IRI.
 fn path_text(p: &Path<Term>) -> String {
     let inner = |p: &Path<Term>| match p {
-        Path::Sequence(_) | Path::Alternative(_) => format!("({})", path_text(p)),
-        p => path_text(p),
+        // ^a* is the same as (^a)*
+        Path::Property(_) | Path::Inverse(_) => path_text(p),
+        p => format!("({})", path_text(p)),
     };
     let join = |all: &[Path<Term>], with| all.iter().map(inner).collect::<Vec<_>>().join(with);
     match p {
@@ -302,5 +317,8 @@ fn path_text(p: &Path<Term>) -> String {
         Path::Inverse(p) => format!("^{}", inner(p)),
         Path::Sequence(all) => join(all, "/"),
         Path::Alternative(all) => join(all, "|"),
+        Path::ZeroOrMore(p) => format!("{}*", inner(p)),
+        Path::OneOrMore(p) => format!("{}+", inner(p)),
+        Path::ZeroOrOne(p) => format!("{}?", inner(p)),
     }
 }

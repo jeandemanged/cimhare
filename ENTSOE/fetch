@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
-# Fetches the ENTSO-E test data into this folder, pinned by ENTSOE/lock. Run it once; the tests that need
+# Fetches the ENTSO-E test data, and the SHACL tests of the W3C, into this folder, pinned by ENTSOE/lock. Run it once; the tests that need
 # the data skip without it. Needs bash, git, curl, and unzip, 7-Zip or Python to unpack.
 #
 #   conformity/  CGMES 2.4.15 and 3.0 conformity assessment test configurations  CC BY-SA 4.0, (c) ENTSO-E
 #   profiles/    RDFS, PROF and SHACL of CGMES 2.4.15, 3.0 and NC 2.5            Apache-2.0, (c) ENTSO-E
 #   models/      ReliCapGrid: CGMES 3.0 and NC models, as CIM/XML and TriG         CC BY-SA 4.0, (c) ENTSO-E
+#   w3c/         the test suite of SHACL            W3C Software and Document License, (c) W3C
 #
 # Repositories are checked out at a release tag, or at a commit where the repository has no tags. ENTSOE/lock
 # holds the commit each tag must point to, and the sha256 of each download: a moved tag or a changed file
@@ -62,4 +63,6 @@ checkout "$apl" ncp-2.5.0 profiles/ncp-2.5.0
 # CGMES 3.0 with its PROF files; this repository has no tags yet: a commit of its branch main
 checkout https://github.com/entsoe/CGMES-AP "$(want profiles/cgmes-3.0-ap)" profiles/cgmes-3.0-ap
 checkout https://github.com/entsoe/relicapgrid cgmes-3.0_ncp-2.5_tc-2.0 models/relicapgrid
-echo "ENTSO-E test data ready in $here"
+# its branch gh-pages; there are no tags
+checkout https://github.com/w3c/data-shapes "$(want w3c/data-shapes)" w3c/data-shapes
+echo "test data ready in $here"

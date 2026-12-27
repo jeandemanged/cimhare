@@ -1377,6 +1377,10 @@ class Report:
         """The results as a `pyarrow.Table`, all text: `object`, `class`, `property`, `value`, `expected`,
         `severity`, `message`, `constraint`, `shape`, `shape_name`, `shape_file` and `file`. Needs `pyarrow`
         (`pip install cimhare[arrow]`)."""
+    def write_turtle(self, path: Path) -> None:
+        """Writes it as an `sh:ValidationReport` in Turtle, the format of the standard, for other tools. The file
+        must not exist. `sh:conforms` is `conforms`, so also false if something could not be checked: comments at
+        the start of the file say what."""
 
 @final
 class ValidationResult:

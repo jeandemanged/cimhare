@@ -85,6 +85,13 @@ impl<'d> Triples<'d> {
         self.kind = self.iri(TYPE);
         self
     }
+    /// The same with more triples, as if an instance said them: a dataset cannot hold all of RDF, which the tests of
+    /// the standards need.
+    #[doc(hidden)]
+    pub fn with_more(self, instance: InstanceId, more: &[oxrdf::Triple]) -> Triples<'d> {
+        let view = self.view.with_more(instance, more);
+        Triples { view, ..self }.with_type()
+    }
     /// Some of its instances.
     pub fn part(&self, instances: &[InstanceId]) -> Part {
         let mut ids = instances.to_vec();
@@ -341,6 +348,13 @@ impl Node<'_> {
                     && (fits(0, name).is_none() || integer_fits(l.value(), name))
             }
             _ => false,
+        }
+    }
+    /// The language of a text, as it is written.
+    pub fn language(&self) -> Option<&str> {
+        match &self.0 {
+            Term::Lang(_, l) => Some(&l.0),
+            _ => None,
         }
     }
     /// Whether it is text that is an IRI: of a type that says so, or a full IRI.

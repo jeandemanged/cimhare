@@ -255,7 +255,10 @@ pub(crate) fn io_error(path: &Path) -> impl Fn(io::Error) -> WriteError + '_ {
 }
 
 /// Writes a new file. If that fails, no file is left.
-pub(crate) fn create(
+///
+/// # Errors
+/// If the file exists, or cannot be written.
+pub fn create(
     path: &Path,
     write: impl FnOnce(&mut dyn Write) -> Result<(), WriteError>,
 ) -> Result<(), WriteError> {

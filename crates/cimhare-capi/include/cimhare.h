@@ -2512,6 +2512,14 @@ enum cimhare_status cimhare_report_not_run(const struct cimhare_report *report,
                                            struct cimhare_not_run *out);
 
 /**
+ * Writes a report as an `sh:ValidationReport` in Turtle, into a new file. `dataset` is the one that was checked.
+ * `sh:conforms` is also false if something could not be checked: comments at the start say what.
+ */
+enum cimhare_status cimhare_report_write_turtle(const struct cimhare_dataset *dataset,
+                                                const struct cimhare_report *report,
+                                                struct cimhare_str path);
+
+/**
  * Frees a report.
  */
 void cimhare_report_free(struct cimhare_report *report);

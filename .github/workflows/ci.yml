@@ -84,6 +84,7 @@ jobs:
             ENTSOE/conformity
             ENTSOE/profiles
             ENTSOE/models
+            ENTSOE/w3c
           key: entsoe-${{ runner.os }}-${{ hashFiles('ENTSOE/lock', 'ENTSOE/fetch') }}
       - name: ENTSO-E test data
         run: ENTSOE/fetch

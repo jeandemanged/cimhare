@@ -578,12 +578,7 @@ public class Dataset implements AutoCloseable {
         try (var arena = Arena.ofConfined()) {
             var out = arena.allocate(ADDRESS);
             Native.invoke(Native.validate, pointer(), shapes.pointer(), options.segment(arena, this), out);
-            var report = out.get(ADDRESS, 0);
-            try {
-                return new Report(this, report);
-            } finally {
-                Native.raw(Native.report_free, report);
-            }
+            return new Report(this, new Handle(out.get(ADDRESS, 0), Native.report_free));
         }
     }
     /** The same with default options. */

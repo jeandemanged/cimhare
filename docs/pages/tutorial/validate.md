@@ -138,6 +138,24 @@ can be in the message:
 The prefixes of the query are those that `sh:prefixes` names, not those of the file. A query on a large model can take
 long. With a timeout, one that takes longer is listed as not run.
 
+## The report for other tools
+
+The standard has a format for reports, `sh:ValidationReport`, which other SHACL tools read:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_validate.py:turtle"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "ValidateTest.java:turtle"
+    ```
+
+There, `sh:conforms` is `false` also if a rule did not run. Comments at the start of the file list these.
+
 ## Which version of the shapes
 
 | Module | Shapes of ENTSO-E |
@@ -150,10 +168,34 @@ To use another version, load its files as [your own rules](#your-own-rules).
 
 ## What is supported
 
-| | |
-| --- | --- |
-| Supported | Cardinality, datatype, node kind, class, lists of values, ranges, lengths, comparison of two properties, `sh:and`, `sh:or`, `sh:xone`, `sh:not`, `sh:node`, closed and qualified shapes; paths with `^`, `/` and `\|`; all targets of SHACL Core; rules and targets in SPARQL (`sh:sparql`, `sh:SPARQLTarget`) |
-| Listed as not run | `sh:pattern`, `sh:equals`, `sh:disjoint`, `sh:languageIn`, `sh:uniqueLang`, paths with `*`, `+` and `?` |
+All of [SHACL Core](https://www.w3.org/TR/shacl/), and rules and targets in SPARQL (`sh:sparql`, `sh:SPARQLTarget`).
+
+The tests of cimhare include the [test suite of the W3C](https://w3c.github.io/data-shapes/data-shapes-test-suite/):
+113 of its 121 tests pass. The other 8 are about what the next two sections describe, and are
+[listed with their reasons](https://github.com/jeandemanged/cimhare/blob/main/crates/cimhare-shacl/src/w3c.rs).
+
+### Not supported
+
+A shape that uses one of these does not run. The report lists it with the reason, and `conforms` is false.
+
+- **Constraint components that a file defines itself** (`sh:ConstraintComponent`): new kinds of constraints, with parameters
+  of their own. Write the check as a rule in SPARQL (`sh:sparql`) instead. ENTSO-E's shapes have none.
+- **`$currentShape` and `$shapesGraph` in queries**, with which a query reads the shapes themselves. The standard makes them
+  optional. Write the values into the query instead.
+- **`sh:js`, `sh:rule` and `sh:expression`**, which are extensions and not part of the standard: checks in JavaScript, rules
+  that add data, and computed values. Use `sh:sparql` for checks.
+
+Imports are not downloaded. If a file imports (`owl:imports`) another one that is not among the loaded files, the report lists
+that too, and the other shapes of the file still run. Load both files together.
+
+### Where cimhare allows more than the standard
+
+- **Integers:** a value of the CIM type `Integer` is valid for `xsd:byte`, `xsd:positiveInteger` and the like if it is in their
+  range: 55 is a valid `xsd:byte`, 300 is not. The standard asks for the exact type, which CIM does not have.
+- **`VALUES` in queries** is allowed for other variables than `$this`. The standard forbids it for all.
+- **Subqueries** that do not use `$this` need not select it. In the standard, each one must.
+
+### Good to know
 
 - **Subclasses:** a shape for a class also checks its subclasses, unless the same file has other shapes for them. ENTSO-E
   repeats for each class what holds for it: the shapes for a regulating control do not fit a tap changer control. In your

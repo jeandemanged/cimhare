@@ -26,6 +26,7 @@ jobs:
             ENTSOE/conformity
             ENTSOE/profiles
             ENTSOE/models
+            ENTSOE/w3c
           key: entsoe-${{ runner.os }}-${{ hashFiles('ENTSOE/lock', 'ENTSOE/fetch') }}
       - run: ENTSOE/fetch
       - run: cargo test --release --workspace --all-features --exclude cimhare-python -- --ignored

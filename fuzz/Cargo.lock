@@ -273,6 +273,7 @@ dependencies = [
  "oxrdf",
  "oxsdatatypes",
  "oxttl",
+ "regex",
  "thiserror",
 ]
 

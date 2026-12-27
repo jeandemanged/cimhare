@@ -2,12 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a validation found.
 
-use crate::shape::{Path, Rule, Shape, ShapeId, local};
+use crate::shape::{Path as PropertyPath, Rule, Shape, ShapeId, local, shown};
 use crate::{Severity, ShapeFile, ShapeInfo, Shapes, path_text};
+use cimhare_io::WriteError;
 use cimhare_query::Cell;
 use cimhare_store::{Dataset, InstanceId};
 use hashbrown::HashSet;
+use oxrdf::Literal;
+use std::io::{self, Write};
 use std::num::NonZeroUsize;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -116,12 +120,18 @@ pub(crate) struct Found {
     pub rule: usize,
     pub component: &'static str,
     pub focus: Cell,
+    /// The datatype of the focus node, if it is not the one that such a value usually has.
+    pub focus_datatype: Option<Box<str>>,
     pub class: Option<String>,
     pub value: Option<Cell>,
+    /// The same of the value.
+    pub datatype: Option<Box<str>>,
     pub property: Option<String>,
     pub count: Option<usize>,
+    pub language: Option<String>,
     pub instance: Option<InstanceId>,
-    pub message: Option<String>,
+    /// Those that the shape does not have, in all languages.
+    pub messages: Vec<Literal>,
 }
 /// What makes two results the same.
 type Key = (
@@ -132,6 +142,8 @@ type Key = (
     Cell,
     Option<Cell>,
     Option<String>,
+    Vec<Literal>,
+    [Option<Box<str>>; 2],
     Option<String>,
 );
 impl Found {
@@ -145,7 +157,9 @@ impl Found {
             focus,
             value,
             self.property.clone(),
-            self.message.clone(),
+            self.messages.clone(),
+            [self.focus_datatype.clone(), self.datatype.clone()],
+            self.language.clone(),
         )
     }
 }
@@ -227,6 +241,26 @@ impl Report {
     pub fn runs(&self) -> &[Run] {
         &self.runs
     }
+    /// Writes it as an `sh:ValidationReport` in Turtle, for other tools. `sh:conforms` is [`Report::conforms`], so also
+    /// `false` if something could not be checked: comments at the start say what.
+    ///
+    /// # Errors
+    /// Of the output.
+    pub fn to_turtle(&self, ds: &Dataset, out: &mut dyn Write) -> io::Result<()> {
+        crate::turtle::write(self, ds, out)
+    }
+    /// Writes the same into a new file.
+    ///
+    /// # Errors
+    /// If the file exists or cannot be written.
+    pub fn write_turtle(&self, ds: &Dataset, path: &Path) -> Result<(), WriteError> {
+        cimhare_io::create(path, |out| {
+            self.to_turtle(ds, out).map_err(|source| WriteError::Io {
+                path: path.display().to_string(),
+                source,
+            })
+        })
+    }
     /// What could not be checked, with the name of the shape file if it is about one.
     pub fn not_run(&self) -> impl ExactSizeIterator<Item = (Option<&str>, &NotRun)> {
         self.not_run.iter().map(|(f, n)| (f.as_deref(), n))
@@ -237,10 +271,10 @@ impl Report {
 #[derive(Clone, Copy, Debug)]
 pub struct ValidationResult<'r> {
     report: &'r Report,
-    found: &'r Found,
+    pub(crate) found: &'r Found,
 }
 impl<'r> ValidationResult<'r> {
-    fn data(self) -> &'r Shape {
+    pub(crate) fn data(self) -> &'r Shape {
         &self.file().compiled.shapes[self.found.shape as usize]
     }
     /// What was checked: an object, or the model of a header, or a compound (`sh:focusNode`).
@@ -268,7 +302,7 @@ impl<'r> ValidationResult<'r> {
     pub fn property_iri(self) -> Option<&'r str> {
         match (&self.found.property, &self.data().path) {
             (Some(p), _) => Some(p),
-            (None, Some(Path::Property(p))) => crate::graph::iri(p).map(|n| n.as_str()),
+            (None, Some(PropertyPath::Property(p))) => crate::graph::iri(p).map(|n| n.as_str()),
             _ => None,
         }
     }
@@ -282,10 +316,9 @@ impl<'r> ValidationResult<'r> {
     }
     /// The message of the shape, or what the constraint expects if it has none.
     pub fn message(self) -> String {
-        match self.found.message.as_ref().or(self.data().message.as_ref()) {
-            Some(m) => m.clone(),
-            None => self.expected(),
-        }
+        let own = shown(&self.found.messages);
+        own.or_else(|| self.data().message.clone())
+            .unwrap_or_else(|| self.expected())
     }
     /// What the constraint expects, with the limit that the message of the shape often leaves out.
     pub fn expected(self) -> String {
@@ -333,6 +366,19 @@ impl<'r> ValidationResult<'r> {
             Some(R::MaxLength(n)) => format!("must have at most {n} characters"),
             Some(R::LessThan(p)) => format!("must be less than {}", text(p)),
             Some(R::LessThanOrEquals(p)) => format!("must be at most {}", text(p)),
+            Some(R::Equals(p)) => format!("must have the same values as {}", text(p)),
+            Some(R::Disjoint(p)) => format!("must not be a value of {} too", text(p)),
+            Some(R::Pattern(p)) => match &p.flags[..] {
+                "" => format!("must match {}", p.text),
+                flags => format!("must match {} with the flags {flags}", p.text),
+            },
+            Some(R::LanguageIn(all)) => {
+                format!("must be text with one of the languages: {}", all.join(", "))
+            }
+            Some(R::UniqueLang) => {
+                let language = f.language.as_deref().unwrap_or_default();
+                format!("at most one text in each language allowed, has more in {language}")
+            }
             Some(R::And(_)) => "must conform to all shapes of a list".into(),
             Some(R::Or(_)) => "must conform to one of the shapes of a list".into(),
             Some(R::Xone(_)) => "must conform to exactly one of the shapes of a list".into(),

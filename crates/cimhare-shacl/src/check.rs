@@ -5,9 +5,10 @@
 use crate::shape::{Compiled, Path, Rule, Severity, ShapeId, Sparql, Target};
 use cimhare_query::{Node, NodeKind, Part, QueryError, Sees, Select, Solution, Triples};
 use hashbrown::{HashMap, HashSet};
-use oxrdf::Term;
+use oxrdf::{Literal, Term};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -24,8 +25,10 @@ pub(crate) struct Raw<'d> {
     pub property: Option<Node<'d>>,
     /// How many values there are, for the constraints on that.
     pub count: Option<usize>,
-    /// If the shape has no fixed one.
-    pub message: Option<String>,
+    /// The language with several texts, for the constraint on that.
+    pub language: Option<String>,
+    /// Those that the shape does not have, in all languages.
+    pub messages: Vec<Literal>,
 }
 
 struct Ready<'d> {
@@ -233,7 +236,6 @@ struct At<'a, 'd> {
     focus: &'a Node<'d>,
     /// Where the path of the shape leads to.
     values: &'a [Node<'d>],
-    is_node_shape: bool,
     /// How many shapes this one is in.
     depth: usize,
     /// Only whether they conform matters.
@@ -422,9 +424,12 @@ impl<'d> Check<'_, 'd> {
             if self.says_failed(shape, &s) {
                 continue;
             }
-            let message = match s.get("message") {
-                Some(m) => Some(t.text(m)),
-                None => q.message.as_ref().map(|m| self.filled(m, &s)),
+            let messages = match s.get("message") {
+                Some(m) => vec![match t.term(m) {
+                    Term::Literal(l) => l,
+                    _ => Literal::new_simple_literal(t.text(m)),
+                }],
+                None => q.messages.iter().map(|m| self.filled(m, &s)).collect(),
             };
             let property = s.get("path").filter(|p| p.kind() == NodeKind::Iri);
             found(Raw {
@@ -437,15 +442,16 @@ impl<'d> Check<'_, 'd> {
                 },
                 property: property.cloned(),
                 count: None,
-                message,
+                language: None,
+                messages,
                 focus: s.this,
             });
         }
     }
     /// A message with the values of a solution in place of `{?name}` and `{$name}`.
-    fn filled(&self, message: &str, s: &Solution<'d>) -> String {
+    fn filled(&self, message: &Literal, s: &Solution<'d>) -> Literal {
         let mut out = String::new();
-        let mut rest = message;
+        let mut rest = message.value();
         while let Some(at) = rest.find('{') {
             out.push_str(&rest[..at]);
             rest = &rest[at..];
@@ -463,7 +469,11 @@ impl<'d> Check<'_, 'd> {
                 }
             }
         }
-        out + rest
+        out += rest;
+        match message.language() {
+            Some(l) => Literal::new_language_tagged_literal_unchecked(out, l),
+            None => Literal::new_typed_literal(out, message.datatype()),
+        }
     }
     fn conforms(&self, id: ShapeId, n: &Node<'d>, depth: usize) -> bool {
         // most shapes are not deeper, and checked once
@@ -519,6 +529,13 @@ impl<'d> Check<'_, 'd> {
                         self.walk(&Path::Inverse(Box::new(p.clone())), from, out);
                     }
                 }
+                // ^(a*) is (^a)*
+                Path::ZeroOrMore(p) => self.closure(&Path::Inverse(p.clone()), from, true, out),
+                Path::OneOrMore(p) => self.closure(&Path::Inverse(p.clone()), from, false, out),
+                Path::ZeroOrOne(p) => {
+                    out.push(from.clone());
+                    self.walk(&Path::Inverse(p.clone()), from, out);
+                }
             },
             Path::Sequence(all) => {
                 let mut at = vec![from.clone()];
@@ -531,6 +548,27 @@ impl<'d> Check<'_, 'd> {
                 out.append(&mut at);
             }
             Path::Alternative(all) => all.iter().for_each(|p| self.walk(p, from, out)),
+            Path::ZeroOrMore(p) => self.closure(p, from, true, out),
+            Path::OneOrMore(p) => self.closure(p, from, false, out),
+            Path::ZeroOrOne(p) => {
+                out.push(from.clone());
+                self.walk(p, from, out);
+            }
+        }
+    }
+    /// All that a path leads to when it is repeated, and where it starts if `itself`.
+    fn closure(&self, p: &Path<Node<'d>>, from: &Node<'d>, itself: bool, out: &mut Vec<Node<'d>>) {
+        let (mut seen, mut open) = (HashSet::new(), vec![from.clone()]);
+        if itself {
+            seen.insert(from.clone());
+            out.push(from.clone());
+        }
+        while let Some(n) = open.pop() {
+            let mut next = vec![];
+            self.walk(p, &n, &mut next);
+            next.retain(|n| seen.insert(n.clone()));
+            out.extend(next.iter().cloned());
+            open.append(&mut next);
         }
     }
     fn shape(
@@ -560,7 +598,6 @@ impl<'d> Check<'_, 'd> {
             shape: id,
             focus,
             values: &values,
-            is_node_shape: s.path.is_none(),
             depth,
             quiet,
         };
@@ -585,7 +622,6 @@ impl<'d> Check<'_, 'd> {
             shape,
             focus,
             values,
-            is_node_shape,
             depth,
             quiet,
         } = *at;
@@ -598,7 +634,8 @@ impl<'d> Check<'_, 'd> {
             value: value.cloned(),
             property: None,
             count: None,
-            message: None,
+            language: None,
+            messages: vec![],
         };
         // what is not known of one value says nothing about the others
         let unsure = &self.known.unsure;
@@ -668,7 +705,7 @@ impl<'d> Check<'_, 'd> {
             R::In(all) => each(&|v| all.contains(v)),
             R::HasValue(x) => {
                 if !values.contains(x) {
-                    found(raw(is_node_shape.then_some(focus)));
+                    found(raw(None));
                 }
             }
             R::MinInclusive(x) => each(&|v| is(v, x, &[Greater, Equal])),
@@ -684,6 +721,38 @@ impl<'d> Check<'_, 'd> {
                     _ => &[Less, Equal],
                 };
                 each(&|v| others.iter().all(|x| is(v, x, orders)));
+            }
+            R::Equals(p) | R::Disjoint(p) => {
+                let others = t.values_seen(focus, p, self.sees);
+                let others: HashSet<_> = others.into_iter().collect();
+                if matches!(rule, R::Disjoint(_)) {
+                    each(&|v| !others.contains(v));
+                    return;
+                }
+                each(&|v| others.contains(v));
+                let mut missing: Vec<_> = others.iter().filter(|v| !values.contains(v)).collect();
+                // the same order each time
+                missing.sort_by_cached_key(|v| t.term(v).to_string());
+                missing.into_iter().for_each(|v| found(raw(Some(v))));
+            }
+            R::Pattern(p) => {
+                each(&|v| v.kind() != NodeKind::Blank && p.regex.is_match(&t.text(v)));
+            }
+            R::LanguageIn(all) => each(&|v| {
+                let ok = |l| all.iter().any(|range| is_in(l, range));
+                v.language().is_some_and(ok)
+            }),
+            R::UniqueLang => {
+                let mut counts = BTreeMap::new();
+                for l in values.iter().filter_map(Node::language) {
+                    *counts.entry(l.to_ascii_lowercase()).or_insert(0) += 1;
+                }
+                for (language, _) in counts.into_iter().filter(|c| c.1 > 1) {
+                    found(Raw {
+                        language: Some(language),
+                        ..raw(None)
+                    });
+                }
             }
             R::And(all) => each(&|v| all_of(all, v)),
             R::Or(all) => each(&|v| {
@@ -743,8 +812,20 @@ impl<'d> Check<'_, 'd> {
                     }
                 }
             }
-            R::Qualified { shape: s, min, max } => {
-                let each = values.iter().map(|v| count(&[*s], v, 1));
+            R::Qualified {
+                shape: s,
+                others,
+                min,
+                max,
+            } => {
+                let each = values.iter().map(|v| match count(&[*s], v, 1) {
+                    (0, 0) => (0, 0),
+                    is => match count(others, v, 1) {
+                        (0, 0) => is,
+                        (0, _) => (0, 1),
+                        _ => (0, 0),
+                    },
+                });
                 let (n, maybe) = each.fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
                 let of = |component| Raw {
                     component,
@@ -765,6 +846,13 @@ impl<'d> Check<'_, 'd> {
             }
         }
     }
+}
+/// Whether a language is in a range, as `langMatches` has it: `en-GB` is in `en`.
+fn is_in(language: &str, range: &str) -> bool {
+    let start = language.get(..range.len());
+    range == "*"
+        || start.is_some_and(|s| s.eq_ignore_ascii_case(range))
+            && matches!(language.as_bytes().get(range.len()), None | Some(b'-'))
 }
 fn once(all: &mut Vec<Node<'_>>) {
     if all.len() > 1 {
