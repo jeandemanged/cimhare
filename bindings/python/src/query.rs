@@ -6,10 +6,12 @@ use crate::dataset::Instance;
 use crate::errors;
 use crate::shared::{Data, Shared};
 use crate::value::Out;
+use cimhare::meta::LiteralId;
 use cimhare::query::{self, Answer, Cell, QueryOptions, Rows, Values};
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -65,6 +67,15 @@ impl QueryResult {
             index,
         }
     }
+    /// Positions of the rows that are equal to this value.
+    fn find<'a>(&'a self, value: &'a Bound<'_, PyAny>) -> impl Iterator<Item = usize> + 'a {
+        let row = value.cast::<Row>().ok();
+        let all = row
+            .into_iter()
+            .flat_map(|r| (0..self.rows.count).map(move |i| (r, i)));
+        all.filter(|(r, i)| self.row(*i).same(r.get()))
+            .map(|(_, i)| i)
+    }
 }
 #[pymethods]
 impl QueryResult {
@@ -104,6 +115,26 @@ impl QueryResult {
         let i = i.ok_or_else(|| PyIndexError::new_err("there is no such row"))?;
         Ok(Bound::new(py, self.row(i))?.into_any())
     }
+    /// Position of a row.
+    #[pyo3(signature = (value, start=0, stop=isize::MAX, /))]
+    fn index(&self, value: &Bound<'_, PyAny>, start: isize, stop: isize) -> PyResult<usize> {
+        let len = self.rows.count;
+        let place = |i: isize| match i < 0 {
+            true => len.saturating_sub(i.unsigned_abs()),
+            false => len.min(i as usize),
+        };
+        let mut found = self.find(value).skip_while(|i| *i < place(start));
+        let found = found.next().filter(|i| *i < place(stop));
+        found.ok_or_else(|| PyValueError::new_err("the row is not in the result"))
+    }
+    /// How often a row occurs.
+    #[pyo3(signature = (value, /))]
+    fn count(&self, value: &Bound<'_, PyAny>) -> usize {
+        self.find(value).count()
+    }
+    fn __contains__(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.find(value).next().is_some()
+    }
     /// A `pyarrow.Table`, one column per variable.
     fn to_arrow<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         if self.answer.is_some() {
@@ -142,14 +173,31 @@ pub(crate) struct Row {
     index: usize,
 }
 impl Row {
+    fn cells(&self) -> &[Option<Cell>] {
+        let n = self.rows.names.len();
+        &self.rows.cells[self.index * n..][..n]
+    }
+    fn literal(&self, l: LiteralId) -> &str {
+        self.data.meta.set.literal(l).local_name()
+    }
+    /// The same names and values. Objects of different datasets are different.
+    fn same(&self, other: &Row) -> bool {
+        let one_dataset = self.data == other.data;
+        let same = |(a, b): (&Option<Cell>, &Option<Cell>)| match (a, b) {
+            (Some(Cell::Object(_)), Some(Cell::Object(_))) if !one_dataset => false,
+            (Some(Cell::Literal(a)), Some(Cell::Literal(b))) => {
+                self.literal(*a) == other.literal(*b)
+            }
+            (a, b) => a == b,
+        };
+        self.rows.names == other.rows.names && self.cells().iter().zip(other.cells()).all(same)
+    }
     fn value(&self, py: Python<'_>, column: usize) -> PyResult<Py<PyAny>> {
-        let cell = &self.rows.cells[self.index * self.rows.names.len() + column];
+        let cell = &self.cells()[column];
         let out = match cell {
             None => Out::None,
             Some(Cell::Object(o)) => Out::Object(*o),
-            Some(Cell::Literal(l)) => {
-                Out::Text(self.data.meta.set.literal(*l).local_name().to_owned())
-            }
+            Some(Cell::Literal(l)) => Out::Text(self.literal(*l).to_owned()),
             Some(Cell::Iri(t) | Cell::Text(t)) => Out::Text(t.clone()),
             Some(Cell::Blank(label)) => Out::Text(format!("_:{label}")),
             Some(Cell::Float(x)) => Out::Float(*x),
@@ -196,6 +244,20 @@ impl Row {
     /// The values, so that `line, r = row` works.
     fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         Ok(PyTuple::new(py, self.all(py)?)?.try_iter()?.into_any())
+    }
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other.cast::<Row>().is_ok_and(|r| self.same(r.get()))
+    }
+    fn __hash__(&self) -> u64 {
+        let mut h = DefaultHasher::new();
+        self.rows.names.hash(&mut h);
+        for c in self.cells() {
+            match c {
+                Some(Cell::Literal(l)) => self.literal(*l).hash(&mut h),
+                c => c.hash(&mut h),
+            }
+        }
+        h.finish()
     }
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         let values = self.all(py)?;

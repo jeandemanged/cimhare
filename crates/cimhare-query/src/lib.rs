@@ -23,11 +23,14 @@
 //!   file, by the IRI of its model.
 //! - Values have the types of the profiles: `cim:ACLineSegment.r` is an `xsd:float`. Values that are not
 //!   valid have the type too, and expressions with them are errors. [`Values::Text`] gives all as text.
-//! - Floats compare in 32 bits, as the type does. How a number was written is not kept.
+//! - Numbers are calculated and compared in 64 bits, as the dataset has them, and `xsd:double` is the same type
+//!   as `xsd:float`. The same float, in a pattern, a join or `DISTINCT`, means the same 32 bits. How a number was
+//!   written is not kept.
+//! - Identifiers that are not IRIs, such as `_1`, stay so, also in `STR`. In a query, write `<#_1>`.
 //! - Associations are there in the direction that files write.
 //! - Headers are there: `?file a md:FullModel ; md:Model.scenarioTime ?t`.
 //! - There is no inference. `rdfs:subClassOf` of the profile set is there, so that
-//!   `?x a/rdfs:subClassOf* cim:Switch` also gives breakers.
+//!   `?x a/rdfs:subClassOf* cim:Switch` also gives breakers, also in `GRAPH`.
 //!
 //! The prefixes of the profile set are declared, and `rdf`, `rdfs`, `xsd`, `md`, `dcat` and `dct`.
 //!
@@ -46,8 +49,8 @@ use oxrdf::Variable;
 use spareval::{CancellationToken, QueryEvaluationError, QueryEvaluator, QueryResults};
 use spargebra::algebra::QueryDataset;
 use spargebra::{Query, SparqlParser};
+use std::hash::{Hash, Hasher};
 use std::time::Duration;
-use term::Term;
 use view::{BASE, View};
 
 /// How a query sees values.
@@ -94,7 +97,8 @@ pub enum QueryError {
 }
 
 /// One value of a result.
-#[derive(Clone, PartialEq, Debug)]
+/// Equal if the values are; NaN is equal to itself, unlike an `f64`.
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Cell {
     /// An object of the dataset, possibly unresolved.
@@ -123,6 +127,48 @@ pub enum Cell {
     },
 }
 
+impl PartialEq for Cell {
+    fn eq(&self, other: &Cell) -> bool {
+        use Cell as C;
+        match (self, other) {
+            (C::Object(a), C::Object(b)) => a == b,
+            (C::Literal(a), C::Literal(b)) => a == b,
+            (C::Iri(a), C::Iri(b)) | (C::Blank(a), C::Blank(b)) | (C::Text(a), C::Text(b)) => {
+                a == b
+            }
+            (C::Float(a), C::Float(b)) => bits(*a) == bits(*b),
+            (C::Integer(a), C::Integer(b)) => a == b,
+            (C::Boolean(a), C::Boolean(b)) => a == b,
+            (
+                C::LangText { text, language },
+                C::LangText {
+                    text: t,
+                    language: l,
+                },
+            ) => text == t && language == l,
+            _ => false,
+        }
+    }
+}
+impl Eq for Cell {}
+impl Hash for Cell {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        std::mem::discriminant(self).hash(h);
+        match self {
+            Cell::Object(o) => o.hash(h),
+            Cell::Literal(l) => l.hash(h),
+            Cell::Iri(t) | Cell::Blank(t) | Cell::Text(t) => t.hash(h),
+            Cell::Float(x) => bits(*x).hash(h),
+            Cell::Integer(x) => x.hash(h),
+            Cell::Boolean(x) => x.hash(h),
+            Cell::LangText { text, language } => (text, language).hash(h),
+        }
+    }
+}
+/// The same for equal numbers.
+fn bits(x: f64) -> u64 {
+    if x.is_nan() { f64::NAN } else { x + 0.0 }.to_bits()
+}
 impl Cell {
     /// As text: the IRI of an object, the local name of a literal, `_:` and the label of a blank node.
     /// Language tags are left out.
@@ -251,39 +297,10 @@ fn evaluate(
                 let s = s?;
                 rows.count += 1;
                 rows.cells
-                    .extend((0..names.len()).map(|n| s.get(n).map(|t| cell(view, t))));
+                    .extend((0..names.len()).map(|n| s.get(n).map(|t| view.cell(t.clone()))));
             }
             Ok(Answer::Rows(rows))
         }
         QueryResults::Graph(_) => Ok(Answer::Rows(Rows::default())),
     }
 }
-
-fn cell(view: &View<'_>, t: &oxrdf::Term) -> Cell {
-    match view.intern(t.clone()) {
-        Term::Object(o) => Cell::Object(o),
-        Term::Literal(l) => Cell::Literal(l),
-        Term::Float(x) => Cell::Float(x.0),
-        Term::Decimal(x) => Cell::Float(x.0),
-        Term::Integer(i) => Cell::Integer(i),
-        Term::Boolean(b) => Cell::Boolean(b),
-        Term::Text(t, _) => Cell::Text(t.to_string()),
-        Term::Lang(text, language) => Cell::LangText {
-            text: text.to_string(),
-            language: language.to_string(),
-        },
-        _ => match t {
-            oxrdf::Term::NamedNode(n) => Cell::Iri(n.as_str().to_owned()),
-            oxrdf::Term::BlankNode(b) => Cell::Blank(b.as_str().to_owned()),
-            oxrdf::Term::Literal(l) => {
-                let double = l.datatype().as_str() == format!("{}double", term::XSD);
-                let number = double.then(|| Term::literal(l.value().to_owned().into(), FLOAT));
-                match number {
-                    Some(Term::Float(x)) => Cell::Float(x.0),
-                    _ => Cell::Text(l.value().to_owned()),
-                }
-            }
-        },
-    }
-}
-const FLOAT: cimhare_meta::Primitive = cimhare_meta::Primitive::Float;

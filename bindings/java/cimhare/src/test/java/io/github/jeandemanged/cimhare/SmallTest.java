@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Set;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
@@ -828,6 +829,13 @@ class SmallTest {
             assertFalse(other.has("r"));
             assertNull(other.object("r"));
             assertEquals(-1, other.getDouble("r", -1));
+
+            // rows are equal by their names and values
+            assertEquals(row, found.get(found.indexOf(row)));
+            assertNotEquals(row, other);
+            var lines = ds.query("SELECT ?l { ?l a ex:Line }");
+            assertEquals(Set.copyOf(lines), Set.copyOf(ds.query("SELECT ?l { ?l a ex:Line } ORDER BY DESC(?l)")));
+            assertFalse(ds.query("SELECT (?x AS ?m) { ?x a ex:Line }").contains(lines.get(0)));
 
             // complete: later changes do not matter
             ds.get("_1").set("r", 7);

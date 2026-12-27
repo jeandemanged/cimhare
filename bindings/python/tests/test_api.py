@@ -1038,6 +1038,17 @@ def test_query(ds: cimhare.Dataset) -> None:
     with pytest.raises(TypeError):
         row[1.5]  # type: ignore[index]
 
+    # rows are equal by their names and values
+    first, last = found
+    again = ds.query("SELECT ?l ?r ?c ?n { ?l a ex:Line ; ex:Line.r ?r OPTIONAL { ?l ext:Thing.color ?c } }")
+    assert first == found[0] and first != last and set(again) == {first, last} and first != tuple(first)
+    assert last in found and found.index(last) == 1 and found.count(last) == 1 and "x" not in found
+    with pytest.raises(ValueError):
+        found.index(last, 0, 1)
+    numbers = "SELECT (0e0/0 AS ?nan) ('a'@en-GB AS ?t) (COUNT(*) AS ?n) {}"
+    assert ds.query(numbers)[0] in ds.query(numbers)
+    assert ds.query("SELECT ?l { ?l a ex:Line }")[0] not in ds.query("SELECT (?x AS ?m) { ?x a ex:Line }")
+
     ask = ds.query("ASK { ?l ex:Line.r ?r FILTER(?r > 1) }")
     assert ask and ask.answer is True and len(ask) == 0
     assert not ds.query("ASK { ?l ex:Line.r ?r FILTER(?r > 2) }")

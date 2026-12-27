@@ -10,7 +10,7 @@ import java.util.stream.IntStream;
 /**
  * One row of a {@link QueryResult}. A value is a {@link CimObject}, {@code Double}, {@code Long}, {@code Boolean},
  * {@code String} or {@link LangString}; an enumeration value is its local name, such as {@code UnitSymbol.s}. It is null
- * if the variable has no value.
+ * if the variable has no value. Rows are equal if their names and values are.
  */
 public final class Row {
     private final QueryResult result;
@@ -71,6 +71,14 @@ public final class Row {
         var v = get(name);
         if (v == null || type.isInstance(v)) return type.cast(v);
         throw new ClassCastException("?" + name + " is " + v + ", a " + v.getClass().getSimpleName());
+    }
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof Row r && names().equals(r.names()) && toMap().equals(r.toMap());
+    }
+    @Override
+    public int hashCode() {
+        return toMap().hashCode();
     }
     /** The values by name. */
     @Override

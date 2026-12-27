@@ -1238,6 +1238,12 @@ class QueryResult(Sequence[Row]):
     @overload
     def __getitem__(self, index: slice, /) -> list[Row]:
         """Several rows."""
+    def __contains__(self, value: object, /) -> bool:
+        """Whether a row is equal to this one."""
+    def index(self, value: object, start: int = 0, stop: int = ..., /) -> int:
+        """Position of a row; `ValueError` if it is not there."""
+    def count(self, value: object, /) -> int:
+        """How often a row occurs."""
     def to_arrow(self) -> pyarrow.Table:
         """A `pyarrow.Table`, one column per variable. Needs `pyarrow` (`pip install cimhare[arrow]`).
 
@@ -1255,7 +1261,7 @@ class Row:
     """One row of a `QueryResult`: `row["line"]`, `row[0]`, `line, r = row` or `dict(row)`.
 
     A value is an `Object`, a number, a `bool` or a `str`; an enumeration value is its local name, such as
-    `UnitSymbol.s`. None if the variable has no value.
+    `UnitSymbol.s`. None if the variable has no value. Rows are equal if their names and values are.
     """
 
     def keys(self) -> list[str]:
@@ -1266,6 +1272,8 @@ class Row:
         """A value by name or position."""
     def __iter__(self) -> Iterator[Any]:
         """The values, in the order of `keys()`."""
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
 
 # --- special values
 

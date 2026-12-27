@@ -46,7 +46,8 @@ impl From<String> for Str<'_> {
     }
 }
 
-/// An `xsd:float`: kept as the store has it, compared in the 32 bits that the type has.
+/// An `xsd:float`: kept as the store has it, the same term if the 32 bits are that the type has. Also stands
+/// for `xsd:double`, in which the evaluator calculates.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Float(pub f64);
 impl Float {
@@ -67,18 +68,57 @@ impl Hash for Float {
     }
 }
 
-/// An `xsd:decimal`, which has neither NaN nor a negative zero.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Decimal(pub f64);
-impl PartialEq for Decimal {
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
+/// An `xsd:decimal`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Decimal {
+    Exact(oxsdatatypes::Decimal),
+    /// Too large or too small for the other: the bits of an `f64`.
+    Rough(u64),
+}
+impl Decimal {
+    /// `None` if it is not a number, or infinite.
+    pub fn new(x: f64) -> Option<Decimal> {
+        // the shortest text: 0.1 is one tenth
+        x.is_finite().then(|| match x.to_string().parse() {
+            Ok(d) => Decimal::Exact(d),
+            Err(_) => Decimal::Rough(x.to_bits()),
+        })
+    }
+    fn parse(s: &str) -> Option<Decimal> {
+        match s.parse() {
+            Ok(d) => Some(Decimal::Exact(d)),
+            Err(_) if s.contains(['e', 'E']) => None,
+            Err(_) => Decimal::new(parse_number(s)?),
+        }
+    }
+    pub fn text(self) -> String {
+        match self {
+            Decimal::Exact(d) => d.to_string(),
+            Decimal::Rough(x) => number(f64::from_bits(x)),
+        }
+    }
+    pub fn value(self) -> f64 {
+        match self {
+            Decimal::Exact(d) => d.to_string().parse().unwrap_or(f64::NAN),
+            Decimal::Rough(x) => f64::from_bits(x),
+        }
     }
 }
-impl Eq for Decimal {}
-impl Hash for Decimal {
+
+/// A language tag: as written, but equal in any case.
+#[derive(Clone, Debug)]
+pub(crate) struct Language<'d>(pub Str<'d>);
+impl PartialEq for Language<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(&other.0)
+    }
+}
+impl Eq for Language<'_> {}
+impl Hash for Language<'_> {
     fn hash<H: Hasher>(&self, h: &mut H) {
-        (self.0 + 0.0).to_bits().hash(h);
+        for b in self.0.bytes() {
+            b.to_ascii_lowercase().hash(h);
+        }
     }
 }
 
@@ -155,7 +195,7 @@ pub(crate) enum Term<'d> {
     /// Text, and values that are not valid for their type. The primitive is one that has its own name in
     /// XSD: see [`xsd`].
     Text(Str<'d>, Primitive),
-    Lang(Str<'d>, Str<'d>),
+    Lang(Str<'d>, Language<'d>),
     /// Literals of other types, and blank nodes made by the query.
     Other(Arc<oxrdf::Term>),
 }
@@ -204,7 +244,7 @@ pub(crate) fn xsd(p: Primitive) -> &'static str {
 /// The other way.
 fn primitive(datatype: &str) -> Option<Primitive> {
     Some(match datatype.strip_prefix(XSD)? {
-        "float" => Primitive::Float,
+        "float" | "double" => Primitive::Float,
         "decimal" => Primitive::Decimal,
         "integer" => Primitive::Integer,
         "boolean" => Primitive::Boolean,
@@ -243,9 +283,7 @@ impl<'d> Term<'d> {
         let trimmed = text.trim();
         let value = match p {
             Primitive::Float => parse_number(trimmed).map(|x| Term::Float(Float(x))),
-            Primitive::Decimal => parse_number(trimmed)
-                .filter(|x| x.is_finite() && !trimmed.contains(['e', 'E']))
-                .map(|x| Term::Decimal(Decimal(x))),
+            Primitive::Decimal => Decimal::parse(trimmed).map(Term::Decimal),
             Primitive::Integer => trimmed.parse().ok().map(Term::Integer),
             Primitive::Boolean => match trimmed {
                 "true" | "1" => Some(Term::Boolean(true)),
@@ -271,6 +309,7 @@ impl<'d> Term<'d> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -287,7 +326,20 @@ mod tests {
         for (s, d) in [("inf", "float"), ("1e3", "decimal"), ("abc", "float")] {
             assert!(matches!(t(s, d), Term::Text(..)), "{s}");
         }
-        assert!(matches!(t("1", "double"), Term::Other(_)));
+        assert_eq!(t("1", "double"), t("1", "float"));
+        assert!(matches!(t("1", "long"), Term::Other(_)));
+        let digits = ["1234567890.123456789", "1234567890.123456788"].map(|s| t(s, "decimal"));
+        assert_ne!(digits[0], digits[1]);
+        for x in [0.1, -2.5, 1e30, 1e-30, 0.0] {
+            assert_eq!(Decimal::new(x).map(Decimal::value), Some(x));
+        }
+        let long = format!("1{}", "0".repeat(30));
+        assert_eq!(
+            Term::Decimal(Decimal::new(1e30).unwrap()),
+            t(long.leak(), "decimal")
+        );
+        let lang = |l| Term::Lang(Str::Ref("a"), Language(Str::Ref(l)));
+        assert_eq!(lang("en-GB"), lang("en-gb"));
     }
 
     #[test]

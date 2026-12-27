@@ -21,6 +21,9 @@ const B: &str = r##"
   <c:Pin rdf:ID="_s"><c:Pin.Line rdf:resource="#_gone"/></c:Pin>"##;
 
 fn dataset() -> Dataset {
+    files(&[("a", A), ("b", B)])
+}
+fn files(all: &[(&str, &str)]) -> Dataset {
     let source = |name: &str, data: &str| Source::Bytes {
         name: name.into(),
         data: data.into(),
@@ -40,9 +43,8 @@ fn dataset() -> Dataset {
             data: data.into_bytes(),
         }
     };
-    read(&r, &[input("a", A), input("b", B)], &ReadOptions::default())
-        .unwrap()
-        .dataset
+    let all: Vec<_> = all.iter().map(|(name, body)| input(name, body)).collect();
+    read(&r, &all, &ReadOptions::default()).unwrap().dataset
 }
 fn text(ds: &Dataset, c: &Option<Cell>) -> String {
     match c {
@@ -113,6 +115,8 @@ fn links_and_classes() {
     assert_eq!(rows(&ds, q), ["_p", "_q"]);
     let q = "SELECT ?a ?b { ?a ex:Pin.Line/^ex:Pin.Line ?b FILTER(?a != ?b) }";
     assert_eq!(rows(&ds, q), ["_p _q", "_q _p"]);
+    let q = "SELECT DISTINCT ?x { GRAPH <urn:uuid:b> { ?x a/rdfs:subClassOf* ex:Thing } }";
+    assert_eq!(rows(&ds, q), ["_1", "_q", "_s"]);
     // an object that no file describes
     assert_eq!(rows(&ds, "SELECT ?l { <#_s> ex:Pin.Line ?l }"), ["_gone"]);
     // all ways to write an identifier, in a pattern, an expression and VALUES
@@ -133,7 +137,7 @@ fn links_and_classes() {
 }
 
 #[test]
-fn files() {
+fn by_file() {
     let ds = dataset();
     let q = "SELECT ?m ?p { ?m a md:FullModel ; md:Model.profile ?p }";
     let profile = "'http://example.org/EQ/1.2'";
@@ -181,6 +185,160 @@ fn files() {
         run(&ds, "SELECT ?m { GRAPH ?m {} }", &options).0,
         ["<urn:uuid:b>"]
     );
+}
+
+/// Files that refer to properties, classes and enumeration values, as the Network Codes do.
+#[test]
+fn references_to_the_profiles() {
+    let refer = r##"<x:Ref rdf:ID="_ref"><x:Ref.to rdf:resource="http://example.org/cim#Line.r"/><x:Ref.to rdf:resource="http://example.org/cim#Pin.Line"/><x:Ref.to rdf:resource="http://example.org/cim#Line"/><x:Ref.to rdf:resource="http://example.org/cim#Address.x"/><x:Ref.to rdf:resource="http://example.org/cim#Color.red"/></x:Ref>"##;
+    let (plain, ds) = (dataset(), files(&[("a", A), ("b", B), ("c", refer)]));
+    let same = [
+        "SELECT ?l ?r { ?l ex:Line.r ?r }",
+        "SELECT ?l { ?l ex:Line.r 1.5e0 }",
+        "SELECT ?p { ?p ex:Pin.Line <#_1> }",
+        "SELECT ?p ?l { ?p ex:Pin.Line ?l }",
+        "SELECT ?r { <#_1> ex:Line.r ?r }",
+        "SELECT ?l { ?l a ex:Line }",
+        "SELECT ?l { ?l a/rdfs:subClassOf* ex:Thing }",
+        "SELECT ?l { ?l ext:Thing.color ex:Color.red }",
+        "SELECT ?c { ?l ext:Thing.color ?c }",
+        "SELECT ?m ?l { GRAPH ?m { ?l ex:Line.r ?r } }",
+    ];
+    for q in same {
+        let want = rows(&plain, q);
+        assert!(!want.is_empty(), "{q}");
+        assert_eq!(rows(&ds, q), want, "{q}");
+    }
+    let q = "SELECT ?l ?r { <#_ref> ext:Ref.to ?p . ?l ?p ?r FILTER(?l = <#_1>) }";
+    assert_eq!(rows(&ds, q), ["_1 1.5"]);
+    // an enumeration value that is an object by mistake
+    let ds = files(&[(
+        "a",
+        r##"<c:Line rdf:ID="_1"/><c:Line rdf:ID="_2"><x:Thing.color rdf:resource="#_1"/></c:Line>"##,
+    )]);
+    for q in [
+        "SELECT ?s { ?s ?p <#_1> }",
+        "SELECT ?s { ?s ext:Thing.color <#_1> }",
+    ] {
+        assert_eq!(rows(&ds, q), ["_2"], "{q}");
+    }
+}
+
+#[test]
+fn numbers() {
+    let ds = dataset();
+    let q =
+        "SELECT (MAX(?r) AS ?a) (MIN(?r) AS ?b) (SUM(?r) AS ?c) { ?l ex:Line.r ?r FILTER(?r < 1) }";
+    let digits = "0.1234567890123";
+    assert_eq!(rows(&ds, q), [[digits; 3].join(" ")]);
+    let q = "SELECT (ABS(-?r) AS ?a) { ?l ex:Line.r ?r FILTER(?r < 1) }";
+    assert_eq!(rows(&ds, q), [digits]);
+    let tenth = files(&[(
+        "a",
+        r#"<c:Line rdf:ID="_1"><c:Line.r>0.1</c:Line.r></c:Line>"#,
+    )]);
+    for test in [
+        "?r = 0.1",
+        "?r = 0.1e0",
+        "?r = '0.1'^^xsd:float",
+        "?r = xsd:float('0.1')",
+        "?r IN (0.1)",
+        "?r <= 0.1",
+        "DATATYPE(?r) = xsd:float",
+        "DATATYPE(?r + 1) = xsd:float",
+        "SAMETERM(?r, '0.1'^^xsd:float)",
+        "SAMETERM(?r, STRDT('0.1', xsd:float))",
+    ] {
+        let q = format!("ASK {{ ?l ex:Line.r ?r FILTER({test}) }}");
+        assert!(ask(&tenth, &q), "{test}");
+    }
+    assert!(ask(
+        &tenth,
+        "ASK { VALUES ?r { '0.1'^^xsd:float } ?l ex:Line.r ?r }"
+    ));
+    assert!(ask(
+        &tenth,
+        "ASK { BIND(0.05e0 * 2 AS ?r) ?l ex:Line.r ?r }"
+    ));
+    // decimals keep their digits
+    let q = "SELECT (STR(?x) AS ?s) { BIND(1234567890.123456789 AS ?x) FILTER(?x = 1234567890.123456789) }";
+    assert_eq!(rows(&ds, q), ["'1234567890.123456789'"]);
+    let q = "ASK { BIND(1234567890.123456789 AS ?x) VALUES ?x { 1234567890.123456788 } }";
+    assert!(!ask(&ds, q));
+}
+
+#[test]
+fn texts() {
+    let ds = files(&[(
+        "#_m",
+        r##"<c:Line rdf:ID="_1"><c:Thing.name xml:lang="en-GB">four</c:Thing.name></c:Line>"##,
+    )]);
+    let name = "<#_1> ex:Thing.name";
+    for q in [
+        format!("ASK {{ {name} 'four'@en-GB }}"),
+        format!("ASK {{ {name} 'four'@en-gb }}"),
+        format!("ASK {{ VALUES ?n {{ 'four'@EN-GB }} {name} ?n }}"),
+        format!("ASK {{ {name} ?n FILTER(?n = 'four'@en-GB && LANGMATCHES(LANG(?n), 'en')) }}"),
+        // identifiers as they are
+        "ASK { ?l ex:Thing.name ?n FILTER(STR(?l) = '_1') }".into(),
+        "ASK { ?l ex:Thing.name ?n FILTER(?l = <#_1>) }".into(),
+    ] {
+        assert!(ask(&ds, &q), "{q}");
+    }
+    let q = "SELECT ?x (STR(?x) AS ?s) { VALUES ?x { <#_unknown> } }";
+    assert_eq!(rows(&ds, q), ["<_unknown> '_unknown'"]);
+
+    let ds = dataset();
+    let cases = [
+        ("REPLACE('one', '(n)', '$1x')", "'onxe'"),
+        (r"REPLACE('one', 'n', '\\$')", "'o$e'"),
+        ("REPLACE('one', 'n', '$$', 'q')", "'o$$e'"),
+        ("REPLACE('one', '(o)(n)', '$2$1')", "'noe'"),
+        ("REGEX('a b', 'A B', 'i')", "true"),
+    ];
+    for (e, want) in cases {
+        assert_eq!(
+            rows(&ds, &format!("SELECT ({e} AS ?x) {{}}")),
+            [want],
+            "{e}"
+        );
+    }
+}
+
+/// Skipped without the files of ENTSO-E.
+#[test]
+fn grid_and_network_codes() {
+    let entsoe = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ENTSOE"));
+    let model = entsoe.join("models/relicapgrid/Instance/Belgovia");
+    if !model.is_dir() {
+        return;
+    }
+    let mut r = Registry::new();
+    let profiles = [
+        "cgmes-3.0/CGMES/RDFS",
+        "ncp-2.5.0/NCP/RDFS",
+        "ncp-2.5.0/NCP/PROF",
+    ];
+    let profiles = profiles.map(|p| Source::dir(entsoe.join("profiles").join(p)));
+    r.load("set", &profiles).unwrap();
+    let load = |folders: &[&str]| {
+        let folders = folders.iter().map(|f| model.join(f).join("cimxml"));
+        let files = folders.flat_map(|f| std::fs::read_dir(f).unwrap().map(|e| e.unwrap().path()));
+        let xml = files.filter(|f| f.extension().is_some_and(|e| e == "xml"));
+        let inputs: Vec<_> = xml.map(Input::Path).collect();
+        read(&r, &inputs, &ReadOptions::default()).unwrap().dataset
+    };
+    let (grid, both) = (load(&["Grid"]), load(&["Grid", "NetworkCode"]));
+    for p in [
+        "Switch.open",
+        "RotatingMachine.p",
+        "Terminal.ConductingEquipment",
+    ] {
+        let q = format!("SELECT ?x ?v {{ ?x cim:{p} ?v }}");
+        let want = rows(&grid, &q);
+        assert!(!want.is_empty(), "{p}");
+        assert_eq!(rows(&both, &q), want, "{p}");
+    }
 }
 
 #[test]
@@ -281,6 +439,15 @@ fn refused() {
             "SELECT * { ?s ?p ?o FILTER EXISTS { ?s ?p ?x FILTER(REGEX(?x, '(')) } }",
             "regular",
         ),
+        (
+            "SELECT * { ?s ?p ?o FILTER(REGEX(STR(?o), '^\\\\w{1,20}')) }",
+            "too large",
+        ),
+        (
+            "SELECT * { ?s ?p ?o FILTER(REGEX(STR(?o), '[a&&b]')) }",
+            "&& in a class",
+        ),
+        ("SELECT (REPLACE('a', 'a', '$') AS ?x) {}", "replacement"),
         (
             "SELECT * { ?s ?p ?o FILTER(REGEX(?o, 'a', 'z')) }",
             "flag z",

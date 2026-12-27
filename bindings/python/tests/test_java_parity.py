@@ -62,6 +62,8 @@ PYTHON_ONLY = {
     "PropertyRef": "as ProfileSet.classes",
     "Objects.to_arrow": "an Arrow table in memory would need the Arrow library as a dependency",
     "QueryResult.to_arrow": "as Objects.to_arrow",
+    "QueryResult.index": "indexOf of List",
+    "QueryResult.count": "a stream",
     "ProfileError": "a FormatException in Java",
     "UnresolvedError": "a NoSuchElementException in Java",
 }

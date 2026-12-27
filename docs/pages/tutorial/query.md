@@ -61,7 +61,7 @@ An `ASK` query has an answer instead of rows:
 ## Which file says it
 
 A query sees what all files say together. `GRAPH` tells the files apart. A file has the IRI of its model, and its header
-can be queried too:
+can be queried too. The subclasses of the profiles are in every graph, so `a/rdfs:subClassOf*` also works there:
 
 === "Python"
 
@@ -102,7 +102,10 @@ and see the values of CIM/XML as text. Queries written for them can run with tex
 | Refused with an error | `CONSTRUCT`, `DESCRIBE`, `SERVICE`, updates, functions that are not in the standard |
 
 - **Changes** are made with [edits](edit.md), not with SPARQL updates.
-- **Numbers** are compared by value: `1.50` in a file equals `1.5`, and `STR` gives `1.5`.
+- **Numbers** are compared by value: `1.50` in a file equals `1.5`, and `STR` gives `1.5`. Calculations keep all the
+  digits of the model, also for `xsd:float`.
+- **Regular expressions** that would silently find something else are refused. `\w` and `\d` stand for thousands of
+  characters, so `\w{1,20}` is too large; `[A-Za-z0-9_]{1,20}` is not.
 - **The order** of rows is only certain with `ORDER BY`.
 - **A slow query** can be given a time limit. It then fails when the time is over.
 

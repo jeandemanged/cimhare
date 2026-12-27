@@ -8,6 +8,7 @@ use crate::view::View;
 use crate::{QueryError, Values};
 use cimhare_meta::{Datatype, Primitive, ProfileSet, PropertyId};
 use oxrdf::{Literal, NamedNode, Variable};
+use regex::{Regex, RegexBuilder};
 use spargebra::algebra::{
     AggregateExpression, Expression, Function, GraphPattern, OrderExpression,
     PropertyPathExpression,
@@ -206,7 +207,10 @@ impl<'v, 'd> Check<'v, 'd> {
         };
         let expected = xsd(k);
         let given = l.datatype().as_str().to_owned();
-        if k == Primitive::LangString || given.strip_prefix(XSD) == Some(expected) {
+        if k == Primitive::LangString
+            || given.strip_prefix(XSD) == Some(expected)
+            || k == Primitive::Float && given.strip_prefix(XSD) == Some("double")
+        {
             return;
         }
         let (a, b) = (article(expected), local(&given));
@@ -357,7 +361,13 @@ impl<'v, 'd> Check<'v, 'd> {
         use Expression as E;
         match e {
             E::NamedNode(n) => self.iri(n),
-            E::Literal(_) | E::Variable(_) | E::Bound(_) => {}
+            E::Literal(l) => {
+                let mut datatype = l.datatype().into_owned();
+                if as_double(&mut datatype) {
+                    *l = Literal::new_typed_literal(l.value(), datatype);
+                }
+            }
+            E::Variable(_) | E::Bound(_) => {}
             E::Equal(a, b) => {
                 if let (E::Variable(v), E::Literal(l)) | (E::Literal(l), E::Variable(v)) =
                     (&**a, &**b)
@@ -411,12 +421,24 @@ impl<'v, 'd> Check<'v, 'd> {
                                 "the function {n}: it is not one of SPARQL 1.1"
                             ));
                         }
+                        as_double(n);
                         if all.len() != 1 {
                             return unsupported(format!("{n} with {} arguments", all.len()));
                         }
                     }
-                    Function::Regex => self.regex(all.get(1), all.get(2))?,
-                    Function::Replace => self.regex(all.get(1), all.get(3))?,
+                    Function::Regex => {
+                        self.regex(all.get(1), all.get(2))?;
+                    }
+                    Function::Replace => {
+                        let flags = all.get(3).cloned();
+                        let regex = self.regex(all.get(1), flags.as_ref())?;
+                        self.replacement(all.get_mut(2), regex.as_ref(), flags.as_ref())?;
+                    }
+                    Function::StrDt => {
+                        if let Some(E::NamedNode(n)) = all.get_mut(1) {
+                            as_double(n);
+                        }
+                    }
                     _ => {}
                 }
                 if self.typed
@@ -426,42 +448,83 @@ impl<'v, 'd> Check<'v, 'd> {
                     let how = Use::Function(f.to_string());
                     self.compared.push((v.as_str().to_owned(), how));
                 }
-                for x in all {
+                for x in all.iter_mut() {
                     self.expression(x)?;
+                }
+                if matches!(f, Function::Datatype) {
+                    // the only place where the type shows
+                    let named = |name| Box::new(E::NamedNode(xsd_name(name)));
+                    let is_double = E::Equal(Box::new(e.clone()), named("double"));
+                    *e = E::If(Box::new(is_double), named("float"), Box::new(e.clone()));
                 }
             }
         }
         Ok(())
     }
 
+    /// Checks the pattern and the flags. Returns them if they are known.
     fn regex(
         &mut self,
         pattern: Option<&Expression>,
         flags: Option<&Expression>,
-    ) -> Result<(), QueryError> {
+    ) -> Result<Option<Regex>, QueryError> {
         let flags = match flags {
+            None => "",
             Some(Expression::Literal(l)) => l.value(),
-            _ => "",
+            Some(_) => return Ok(self.computed("a regular expression with flags")),
         };
         if let Some(f) = flags.chars().find(|f| !"smixq".contains(*f)) {
             return unsupported(format!("the flag {f} of a regular expression"));
         }
-        match pattern {
-            Some(Expression::Literal(_)) if flags.contains('q') => Ok(()),
-            Some(Expression::Literal(l)) => regex_problem(l.value()).map_or(Ok(()), |why| {
-                unsupported(format!("the regular expression {l}: {why}"))
-            }),
-            Some(_) => {
-                self.warnings.push(
-                    "a regular expression that the query makes is not checked before: one that is not \
-                     supported finds nothing"
-                        .into(),
-                );
-                Ok(())
-            }
-            None => Ok(()),
+        let Some(Expression::Literal(l)) = pattern else {
+            return Ok(self.computed("a regular expression"));
+        };
+        match compile(l.value(), flags) {
+            Ok(r) => Ok(Some(r)),
+            Err(why) => unsupported(format!("the regular expression {l}: {why}")),
         }
     }
+    fn computed<T>(&mut self, what: &str) -> Option<T> {
+        self.warnings.push(format!(
+            "{what} that the query makes is not checked before: one that is not supported finds nothing, or \
+             something else"
+        ));
+        None
+    }
+    /// Writes the replacement in the way of the evaluator.
+    fn replacement(
+        &mut self,
+        text: Option<&mut Expression>,
+        regex: Option<&Regex>,
+        flags: Option<&Expression>,
+    ) -> Result<(), QueryError> {
+        let Some(Expression::Literal(l)) = text else {
+            self.computed::<()>("a replacement");
+            return Ok(());
+        };
+        let plain = matches!(flags, Some(Expression::Literal(f)) if f.value().contains('q'));
+        let new = match plain {
+            true => l.value().replace('$', "$$"),
+            false => match replacement(l.value(), regex.map_or(9, |r| r.captures_len() - 1)) {
+                Ok(new) => new,
+                Err(why) => return unsupported(format!("the replacement {l}: {why}")),
+            },
+        };
+        *l = Literal::new_simple_literal(new);
+        Ok(())
+    }
+}
+
+fn xsd_name(name: &str) -> NamedNode {
+    NamedNode::new_unchecked(format!("{XSD}{name}"))
+}
+/// The evaluator has the floats of the view as doubles, so those of the query must be, too.
+fn as_double(datatype: &mut NamedNode) -> bool {
+    let is_float = datatype.as_str().strip_prefix(XSD) == Some("float");
+    if is_float {
+        *datatype = xsd_name("double");
+    }
+    is_float
 }
 
 /// Whether the first argument must be text.
@@ -485,30 +548,102 @@ fn takes_text(f: &Function) -> bool {
     )
 }
 
-/// Why the regular expressions of Rust are not those of XPath for this one.
-fn regex_problem(p: &str) -> Option<String> {
+/// The evaluator refuses larger ones without a word.
+const REGEX_SIZE: usize = 1_000_000;
+
+/// Compiles as the evaluator does. `Err` says why it cannot, or would mean something else than in SPARQL.
+fn compile(p: &str, flags: &str) -> Result<Regex, String> {
+    let quoted = flags.contains('q');
+    if !quoted && let Some(why) = other_meaning(p, flags.contains('x')) {
+        return Err(why);
+    }
+    let p = match quoted {
+        true => regex::escape(p),
+        false => p.to_owned(),
+    };
+    let built = RegexBuilder::new(&p)
+        .size_limit(REGEX_SIZE)
+        .dot_matches_new_line(flags.contains('s'))
+        .multi_line(flags.contains('m'))
+        .case_insensitive(flags.contains('i'))
+        .ignore_whitespace(flags.contains('x'))
+        .build();
+    built.map_err(|e| match e {
+        regex::Error::CompiledTooBig(_) => {
+            "it is too large; \\w and \\d stand for thousands of characters, [A-Za-z0-9_] is small"
+                .into()
+        }
+        e => {
+            // the last line says what it is, those before show where
+            let text = e.to_string();
+            let last = text.lines().last().unwrap_or_default();
+            last.trim_start_matches("error: ").to_owned()
+        }
+    })
+}
+/// What Rust understands in another way than XPath. `x`: with the flag that ignores white space.
+fn other_meaning(p: &str, x: bool) -> Option<String> {
     let mut chars = p.chars().peekable();
     let mut in_class = false;
     while let Some(c) = chars.next() {
+        let next = chars.peek().copied();
         match c {
             '\\' => match chars.next() {
                 Some(d @ '1'..='9') => return Some(format!("back-references such as \\{d}")),
                 Some(d @ ('i' | 'I' | 'c' | 'C')) => return Some(format!("\\{d}")),
                 _ => {}
             },
-            '[' if in_class => {}
-            '[' => in_class = true,
-            ']' => in_class = false,
-            '-' if in_class && chars.peek() == Some(&'[') => {
+            '-' if in_class && next == Some('[') => {
                 return Some("a class without another, -[…]".into());
             }
+            '[' if in_class => return Some("[ in a class; write \\[".into()),
+            '&' | '-' | '~' if in_class && next == Some(c) => {
+                return Some(format!("{c}{c} in a class; write \\{c}"));
+            }
+            c if in_class && x && c.is_whitespace() => {
+                return Some("white space in a class, with the flag x".into());
+            }
+            '#' if x => return Some("# with the flag x; write \\#".into()),
+            '[' => {
+                in_class = true;
+                chars.next_if_eq(&'^');
+                if chars.peek() == Some(&']') {
+                    return Some("a class that starts with ]; write \\]".into());
+                }
+            }
+            ']' => in_class = false,
             _ => {}
         }
     }
-    let error = regex::Regex::new(p).err()?.to_string();
-    // the last line says what it is, those before show where
-    let last = error.lines().last().unwrap_or_default();
-    Some(last.trim_start_matches("error: ").to_owned())
+    None
+}
+/// A replacement of XPath as one of Rust: `$1x` as `${1}x`, and `\$` as `$$`.
+fn replacement(text: &str, groups: usize) -> Result<String, String> {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some('$') => out += "$$",
+                Some('\\') => out.push('\\'),
+                _ => return Err("\\ can only stand before $ or another \\".into()),
+            },
+            '$' => {
+                let digit = |c: Option<&char>| c.and_then(|c| c.to_digit(10)).map(|d| d as usize);
+                let mut n =
+                    digit(chars.peek()).ok_or("$ needs a number after it, or \\ before it")?;
+                chars.next();
+                // as many digits as there are groups
+                while let Some(d) = digit(chars.peek()).filter(|d| n > 0 && n * 10 + d <= groups) {
+                    n = n * 10 + d;
+                    chars.next();
+                }
+                out += &format!("${{{n}}}");
+            }
+            c => out.push(c),
+        }
+    }
+    Ok(out)
 }
 
 /// Prefixes that queries need not declare.
@@ -531,15 +666,50 @@ pub(crate) fn prefixes(set: &ProfileSet) -> BTreeMap<&str, &str> {
 
 #[cfg(test)]
 mod tests {
-    use super::regex_problem;
+    use super::{compile, replacement};
 
     #[test]
     fn regular_expressions() {
         for good in ["^a.*b$", "[a-z0-9_-]+", r"\d{2}\.\d", r"[\]\\-]", "(a|b)?"] {
-            assert_eq!(regex_problem(good), None, "{good}");
+            assert!(compile(good, "").is_ok(), "{good}");
         }
-        for bad in [r"(a)\1", r"\i\c*", "[a-z-[aeiou]]", "a(?=b)", "(", "[a"] {
-            assert!(regex_problem(bad).is_some(), "{bad}");
+        let bad = [
+            r"(a)\1",
+            r"\i\c*",
+            "[a-z-[aeiou]]",
+            "a(?=b)",
+            "(",
+            "[a",
+            "[a&&b]",
+            "[+--]",
+            "[a~~b]",
+            "[[a]",
+            "[]a]",
+            "[^]a]",
+            r"^\w{1,20}",
+        ];
+        for bad in bad {
+            assert!(compile(bad, "").is_err(), "{bad}");
+            assert!(compile(bad, "q").is_ok(), "{bad}");
+        }
+        assert!(compile("[a ]#", "").is_ok());
+        assert!(compile("[a ]", "x").is_err() && compile("a#", "x").is_err());
+    }
+
+    #[test]
+    fn replacements() {
+        let cases = [
+            ("$1x", "${1}x"),
+            (r"\$1\\", r"$$1\"),
+            ("$12", "${1}2"),
+            ("$0$9", "${0}${9}"),
+        ];
+        for (text, want) in cases {
+            assert_eq!(replacement(text, 3).as_deref(), Ok(want));
+        }
+        assert_eq!(replacement("$12", 12).as_deref(), Ok("${12}"));
+        for bad in ["$", "$a", r"\", r"\n", "${1}"] {
+            assert!(replacement(bad, 3).is_err(), "{bad}");
         }
     }
 }

@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A dataset as RDF triples, made while a query reads them.
 //!
-//! - The default graph has the triples of all instances in scope, each once, and `rdfs:subClassOf` of the
-//!   profile set. Each named graph has those of one model, and its IRI is that of the model.
+//! - The default graph has the triples of all instances in scope, each once. Each named graph has those of one
+//!   model, and its IRI is that of the model. All of them have `rdfs:subClassOf` of the profile set.
 //! - Only what the profile set declares is found through the columns and referrers of the store. The rest is
 //!   listed once, when a query first needs it: see [`Extra`].
 
-use crate::Values;
 use crate::term::*;
-use cimhare_meta::{Class, ClassId, Datatype, Primitive, PropertyId};
+use crate::{Cell, Values};
+use cimhare_meta::{AttrId, Class, ClassId, Datatype, Primitive, PropertyId};
 use cimhare_store::{
     Compound, Dataset, Fragment, Group, Instance, InstanceId, Object, ObjectId, Statement,
     StatementValue, Value,
@@ -21,7 +21,8 @@ use std::convert::Infallible;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Base of identifiers that are not IRIs, such as `_x`.
+/// Base of the IRIs in a query, so that `<#_x>` can be written. Only for the parser: in the view, identifiers
+/// that are not IRIs stay as they are.
 pub(crate) const BASE: &str = "http://cimhare.invalid/#";
 const MD: &str = "http://iec.ch/TC57/61970-552/ModelDescription/1#";
 const DCAT: &str = "http://www.w3.org/ns/dcat#";
@@ -141,13 +142,18 @@ struct Inner<'d> {
     models: HashMap<String, u32>,
     /// Their ids; empty for an instance without one.
     model_ids: Vec<&'d str>,
-    /// Classes, properties, literals and models that are also objects, which is odd but possible.
+    /// Classes, properties, literals and models that are also objects: the Network Codes refer to properties.
+    /// Their term is that of the object.
     objects_too: HashMap<Term<'d>, ObjectId>,
+    /// The other way: what an object is in the profile set.
+    roles: HashMap<ObjectId, Term<'d>>,
     /// Groups by the term of their class.
     groups: HashMap<Term<'d>, Vec<Group<'d>>>,
     has_undeclared: bool,
     headers: Extra<'d>,
     loose: OnceCell<Extra<'d>>,
+    /// Values of enumerations that are objects instead.
+    strays: OnceCell<Extra<'d>>,
     searches: RefCell<HashMap<PropertyId, Search<'d>>>,
 }
 
@@ -164,13 +170,6 @@ fn key(id: &str) -> &str {
 fn iri(s: &str) -> oxrdf::Term {
     oxrdf::NamedNode::new_unchecked(s).into()
 }
-/// An identifier as an IRI.
-fn absolute(id: &str) -> oxrdf::Term {
-    match id.contains(':') {
-        true => iri(id),
-        false => iri(&format!("{BASE}{}", id.strip_prefix('#').unwrap_or(id))),
-    }
-}
 
 impl<'d> View<'d> {
     pub fn new(ds: &'d Dataset, instances: Option<&[InstanceId]>, values: Values) -> View<'d> {
@@ -186,10 +185,12 @@ impl<'d> View<'d> {
             models: HashMap::new(),
             model_ids: vec![],
             objects_too: HashMap::new(),
+            roles: HashMap::new(),
             groups: HashMap::new(),
             has_undeclared: false,
             headers: Extra::default(),
             loose: OnceCell::new(),
+            strays: OnceCell::new(),
             searches: RefCell::default(),
         };
         let set = ds.profile_set();
@@ -208,9 +209,11 @@ impl<'d> View<'d> {
                 set.enumerations()
                     .flat_map(|e| e.literals())
                     .map(|l| (Term::Literal(l.id()), l.iri())),
-            );
+            )
+            .chain([(Term::Type, TYPE), (Term::SubClassOf, SUB_CLASS_OF)]);
         for (t, iri) in iris {
             if let Some(o) = ds.object(iri) {
+                inner.roles.insert(o.id(), t.clone());
                 inner.objects_too.insert(t, o.id());
             }
         }
@@ -295,14 +298,15 @@ impl<'d> View<'d> {
             oxrdf::Term::Literal(l) => {
                 let (text, datatype, language) = l.destruct();
                 match (language, datatype) {
-                    (Some(l), _) => Term::Lang(text.into(), l.into()),
+                    (Some(l), _) => Term::Lang(text.into(), Language(l.into())),
                     (None, Some(d)) => Term::typed(text.into(), d.as_str()),
                     (None, None) => Term::Text(text.into(), Primitive::String),
                 }
             }
         }
     }
-    pub fn term(&self, t: &Term<'d>) -> oxrdf::Term {
+    /// Also the way to the evaluator, which compares language tags as they are: `languages` changes them.
+    fn term_with(&self, t: &Term<'d>, languages: fn(&str) -> String) -> oxrdf::Term {
         let ds = self.0.ds;
         let set = ds.profile_set();
         let literal = |text: &str, p: Primitive| -> oxrdf::Term {
@@ -310,8 +314,8 @@ impl<'d> View<'d> {
             oxrdf::Literal::new_typed_literal(text, datatype).into()
         };
         match t {
-            Term::Object(o) => absolute(&ds.object_by_id(*o).iri()),
-            Term::Model(n) => absolute(self.0.model_ids[*n as usize]),
+            Term::Object(o) => iri(&ds.object_by_id(*o).iri()),
+            Term::Model(n) => iri(self.0.model_ids[*n as usize]),
             Term::Type => iri(TYPE),
             Term::SubClassOf => iri(SUB_CLASS_OF),
             Term::Class(c) => iri(set.class(*c).iri()),
@@ -321,7 +325,7 @@ impl<'d> View<'d> {
             Term::Iri(i) => iri(i),
             Term::Blank(b) => oxrdf::BlankNode::new_unchecked(b.label()).into(),
             Term::Float(x) => literal(&number(x.0), Primitive::Float),
-            Term::Decimal(x) => literal(&number(x.0), Primitive::Decimal),
+            Term::Decimal(x) => literal(&x.text(), Primitive::Decimal),
             Term::Integer(i) => literal(&i.to_string(), Primitive::Integer),
             Term::Boolean(b) => literal(&b.to_string(), Primitive::Boolean),
             Term::Text(t, Primitive::String) => {
@@ -330,10 +334,39 @@ impl<'d> View<'d> {
             Term::Text(t, p) => literal(t, *p),
             Term::Lang(t, l) => oxrdf::Literal::new_language_tagged_literal_unchecked(
                 t.to_string(),
-                l.to_ascii_lowercase(),
+                languages(&l.0),
             )
             .into(),
             Term::Other(t) => (**t).clone(),
+        }
+    }
+    pub fn term(&self, t: &Term<'d>) -> oxrdf::Term {
+        self.term_with(t, str::to_owned)
+    }
+    /// The value for a result.
+    pub fn cell(&self, t: oxrdf::Term) -> Cell {
+        let t = self.intern(t);
+        match &t {
+            Term::Object(o) => match self.0.roles.get(o) {
+                // files also refer to it, as to an object
+                Some(Term::Literal(l)) => Cell::Literal(*l),
+                _ => Cell::Object(*o),
+            },
+            Term::Literal(l) => Cell::Literal(*l),
+            Term::Float(x) => Cell::Float(x.0),
+            Term::Decimal(x) => Cell::Float(x.value()),
+            Term::Integer(i) => Cell::Integer(*i),
+            Term::Boolean(b) => Cell::Boolean(*b),
+            Term::Text(t, _) => Cell::Text(t.to_string()),
+            Term::Lang(text, language) => Cell::LangText {
+                text: text.to_string(),
+                language: language.0.to_string(),
+            },
+            t => match self.term(t) {
+                oxrdf::Term::NamedNode(n) => Cell::Iri(n.into_string()),
+                oxrdf::Term::BlankNode(b) => Cell::Blank(b.into_string()),
+                oxrdf::Term::Literal(l) => Cell::Text(l.value().to_owned()),
+            },
         }
     }
     /// The IRI of the same thing as the view gives it.
@@ -349,9 +382,10 @@ impl<'d> View<'d> {
     /// Whether a triple can have this predicate.
     pub fn knows_property(&self, iri: &str) -> bool {
         let inner = &*self.0;
-        match inner.intern_iri(iri) {
+        let t = inner.intern_iri(iri);
+        match inner.role(&t) {
             Term::Property(_) | Term::Type | Term::SubClassOf => true,
-            t => {
+            _ => {
                 inner.headers.by_predicate.contains_key(&t)
                     || [MD, DCAT, DCT].iter().any(|n| iri.starts_with(n))
                     || inner.has_undeclared && self.loose().by_predicate.contains_key(&t)
@@ -361,7 +395,7 @@ impl<'d> View<'d> {
     pub fn knows_class(&self, iri: &str) -> bool {
         let inner = &*self.0;
         let t = inner.intern_iri(iri);
-        matches!(t, Term::Class(_))
+        matches!(inner.role(&t), Term::Class(_))
             || inner.groups.contains_key(&t)
             || inner.headers.by_object.contains_key(&t)
             || [MD, DCAT].iter().any(|n| iri.starts_with(n))
@@ -369,10 +403,10 @@ impl<'d> View<'d> {
     }
     /// Whether no object has exactly this class, but some have a subclass of it.
     pub fn has_only_subclasses(&self, iri: &str) -> bool {
-        let Term::Class(c) = self.0.intern_iri(iri) else {
+        let Term::Class(c) = self.0.role(&self.0.intern_iri(iri)) else {
             return false;
         };
-        let has = |c: Class<'_>| self.0.groups.contains_key(&Term::Class(c.id()));
+        let has = |c: Class<'_>| self.0.groups.contains_key(&self.0.class(c.id()));
         let class = self.0.ds.profile_set().class(c);
         !has(class) && class.descendants().any(has)
     }
@@ -383,12 +417,15 @@ impl<'d> View<'d> {
         self.0.loose.get_or_init(|| self.0.find_loose())
     }
 
-    fn find(&self, w: Wanted<'_, 'd>, scope: &Scope, schema: bool) -> Triples<'d> {
+    fn strays(&self) -> &Extra<'d> {
+        self.0.strays.get_or_init(|| self.0.find_strays())
+    }
+
+    fn find(&self, w: Wanted<'_, 'd>, scope: &Scope) -> Triples<'d> {
         let inner = &self.0;
         let mut out = vec![];
-        if schema {
-            inner.schema(&w, &mut out);
-        }
+        // also in the graph of a file: a path only starts at terms of its graph
+        inner.schema(&w, &mut out);
         match (w.s, w.p, w.o) {
             (Some(Term::Object(o)), ..) => {
                 inner.of_object(inner.ds.object_by_id(*o), &w, scope, &mut out);
@@ -409,9 +446,11 @@ impl<'d> View<'d> {
                 }
                 out.extend(inner.headers.find(&w, scope));
                 out.extend(self.loose().find(&w, scope));
-                if inner.objects_too.values().any(|x| x == o) {
+                if inner.roles.contains_key(o) {
                     // also the class or the literal of something
                     out.extend(self.objects(Some(target.clone()), scope));
+                } else {
+                    out.extend(self.strays().find(&w, scope));
                 }
                 once(&mut out);
             }
@@ -467,7 +506,9 @@ impl<'d> View<'d> {
         let mut out = first;
         out.extend(inner.headers.find(&w, scope));
         let set = inner.ds.profile_set();
-        let of_compound = match (p, w.o) {
+        let role = inner.role(p);
+        let class = w.o.map(|o| inner.role(o));
+        let of_compound = match (&role, &class) {
             (Term::Type, Some(Term::Class(c))) => set.class(*c).is_compound(),
             (Term::Type, None) => true,
             (Term::Property(PropertyId::Attribute(a)), _) => {
@@ -483,8 +524,9 @@ impl<'d> View<'d> {
         once(&mut out);
         let out = out.into_iter();
         let ds = inner.ds;
-        match (p, w.o) {
+        match (&role, w.o) {
             (Term::Type, class) => {
+                let p = p.clone();
                 let groups: Vec<Group<'d>> = match class {
                     Some(c) => inner.groups.get(c).cloned().unwrap_or_default(),
                     None => inner.groups.values().flatten().copied().collect(),
@@ -495,13 +537,13 @@ impl<'d> View<'d> {
                 let (view, scope) = (self.clone(), scope.clone());
                 Box::new(out.chain(groups.flat_map(move |g| {
                     let class = view.0.class_of(g);
-                    let (view, scope) = (view.clone(), scope.clone());
+                    let (view, scope, p) = (view.clone(), scope.clone(), p.clone());
                     g.fragments().filter_map(move |f| {
                         let class = class.clone()?;
                         let said = |f: Fragment<'d>| view.0.class_of_fragment(f);
                         let mut before = view.0.before(f, &scope);
                         let known = before.any(|b| said(b).as_ref() == Some(&class));
-                        (!known).then(|| (Term::Object(f.object().id()), Term::Type, class))
+                        (!known).then(|| (Term::Object(f.object().id()), p.clone(), class))
                     })
                 })))
             }
@@ -598,6 +640,14 @@ impl<'d> Inner<'d> {
         }
         self.objects_too.get(&t).map_or(t, |o| Term::Object(*o))
     }
+    /// What the term is in the profile set, if it is something there.
+    fn role(&self, t: &Term<'d>) -> Term<'d> {
+        let role = match t {
+            Term::Object(o) => self.roles.get(o),
+            _ => None,
+        };
+        role.unwrap_or(t).clone()
+    }
     fn class(&self, c: ClassId) -> Term<'d> {
         self.canonical(Term::Class(c))
     }
@@ -642,6 +692,7 @@ impl<'d> Inner<'d> {
     }
     fn intern_iri(&self, s: &str) -> Term<'d> {
         let known = self.known_iri(s);
+        let s = s.strip_prefix(BASE).unwrap_or(s);
         known.unwrap_or_else(|| Term::Iri(s.to_owned().into()))
     }
     /// The same without a copy.
@@ -658,16 +709,18 @@ impl<'d> Inner<'d> {
         let text = |s: String| Term::Text(s.into(), Primitive::String);
         match v {
             Value::Float(x) if self.text => text(number(x)),
-            Value::Float(x) if primitive == Primitive::Decimal && x.is_finite() => {
-                Term::Decimal(Decimal(x))
-            }
-            Value::Float(x) => Term::Float(Float(x)),
+            Value::Float(x) => match Decimal::new(x).filter(|_| primitive == Primitive::Decimal) {
+                Some(d) => Term::Decimal(d),
+                None => Term::Float(Float(x)),
+            },
             Value::Integer(i) if self.text => text(i.to_string()),
             Value::Integer(i) => Term::Integer(i),
             Value::Boolean(b) if self.text => text(b.to_string()),
             Value::Boolean(b) => Term::Boolean(b),
             Value::Literal(l) => self.canonical(Term::Literal(l)),
-            Value::LangText { text, language } => Term::Lang(Str::Ref(text), Str::Ref(language)),
+            Value::LangText { text, language } => {
+                Term::Lang(Str::Ref(text), Language(Str::Ref(language)))
+            }
             Value::Compound(c) => Term::Blank(compound(c)),
             Value::Invalid(s) if matches!(datatype, Datatype::Enumeration(_)) => {
                 self.intern_text(s)
@@ -721,7 +774,7 @@ impl<'d> Inner<'d> {
         let mut said = self.ds.object_by_id(o).fragments();
         said.any(|f| {
             scope.has(f.instance().id())
-                && match t.1 {
+                && match self.role(&t.1) {
                     Term::Type => self.class_of_fragment(f).as_ref() == Some(&t.2),
                     Term::Property(q) => self.values(f, q).contains(&t.2),
                     _ => false,
@@ -739,13 +792,14 @@ impl<'d> Inner<'d> {
     ) {
         let s = Term::Object(x.id());
         let fits = |o: &Term<'d>| w.o.is_none_or(|x| x == o);
+        let role = w.p.map(|p| self.role(p));
         for f in x.fragments().filter(|f| scope.has(f.instance().id())) {
-            if w.p.is_none_or(|p| *p == Term::Type)
+            if role.as_ref().is_none_or(|p| *p == Term::Type)
                 && let Some(c) = self.class_of_fragment(f).filter(fits)
             {
-                out.push((s.clone(), Term::Type, c));
+                out.push((s.clone(), self.canonical(Term::Type), c));
             }
-            match w.p {
+            match &role {
                 None => {
                     let set = self.ds.profile_set();
                     for (a, v) in f.attributes() {
@@ -762,7 +816,8 @@ impl<'d> Inner<'d> {
                         }
                     }
                 }
-                Some(p @ Term::Property(q)) => {
+                Some(Term::Property(q)) => {
+                    let p = self.property(*q);
                     let values = self.values(f, *q).into_iter().filter(fits);
                     out.extend(values.map(|v| (s.clone(), p.clone(), v)));
                 }
@@ -812,7 +867,7 @@ impl<'d> Inner<'d> {
                 datatype,
                 language,
             } => match (language, datatype) {
-                (Some(l), _) => Term::Lang(Str::Ref(text), Str::Ref(l)),
+                (Some(l), _) => Term::Lang(Str::Ref(text), Language(Str::Ref(l))),
                 (None, Some(d)) => Term::typed(Str::Ref(text), d),
                 (None, None) => Term::literal(Str::Ref(text), self.primitive(u.predicate)),
             },
@@ -821,20 +876,17 @@ impl<'d> Inner<'d> {
     }
 
     fn schema(&self, w: &Wanted<'_, 'd>, out: &mut Vec<Triple<'d>>) {
-        if w.p.is_some_and(|p| *p != Term::SubClassOf) {
+        if w.p.is_some_and(|p| self.role(p) != Term::SubClassOf) {
             return;
         }
         let set = self.ds.profile_set();
-        // a class that is also an object has the term of the object
-        let class = |t: &Term<'d>| match t {
-            Term::Class(c) => Some(*c),
-            t @ Term::Object(_) if !self.objects_too.is_empty() => {
-                set.classes().map(|c| c.id()).find(|c| self.class(*c) == *t)
-            }
+        let class = |t: &Term<'d>| match self.role(t) {
+            Term::Class(c) => Some(c),
             _ => None,
         };
+        let sub = self.canonical(Term::SubClassOf);
         let mut add = |c: Class<'_>, d: Class<'_>| {
-            let t = (self.class(c.id()), Term::SubClassOf, self.class(d.id()));
+            let t = (self.class(c.id()), sub.clone(), self.class(d.id()));
             if w.fits(&t) {
                 out.push(t);
             }
@@ -885,7 +937,7 @@ impl<'d> Inner<'d> {
             false => format!("{MD}FullModel"),
         };
         let class = self.intern_iri(&class);
-        out.add((model.clone(), Term::Type, class), i.id());
+        out.add((model.clone(), self.canonical(Term::Type), class), i.id());
         self.list(&model, &place, &statements, i.id(), true, out);
     }
     /// Adds statements, and those inside them. `own`: also those directly at the place.
@@ -949,11 +1001,38 @@ impl<'d> Inner<'d> {
         }
         out
     }
+    fn find_strays(&self) -> Extra<'d> {
+        let mut out = Extra::default();
+        let set = self.ds.profile_set();
+        for g in self.ds.groups() {
+            let attributes = g.properties().filter_map(|p| match p {
+                PropertyId::Attribute(a) => Some(a),
+                PropertyId::End(_) => None,
+            });
+            let of_enumeration =
+                |a: &AttrId| matches!(set.attribute(*a).datatype(), Datatype::Enumeration(_));
+            for a in attributes.filter(of_enumeration) {
+                for f in g.fragments() {
+                    let texts = f.values_of(a).filter_map(|v| match v {
+                        Value::Invalid(s) => Some(self.intern_text(s)),
+                        _ => None,
+                    });
+                    for v in texts.filter(|v| matches!(v, Term::Object(_))) {
+                        let p = self.property(PropertyId::Attribute(a));
+                        let s = Term::Object(f.object().id());
+                        out.add((s, p, v), g.instance().id());
+                    }
+                }
+            }
+        }
+        out
+    }
     fn list_compound(&self, c: Compound<'d>, i: InstanceId, out: &mut Extra<'d>) {
         let place = compound(c);
         let s = Term::Blank(place.clone());
         if let Some(class) = c.class() {
-            out.add((s.clone(), Term::Type, self.class(class)), i);
+            let t = (s.clone(), self.canonical(Term::Type), self.class(class));
+            out.add(t, i);
         }
         for (a, v) in c.values() {
             let datatype = self.ds.profile_set().attribute(a).datatype();
@@ -998,15 +1077,12 @@ impl<'d> QueryableDataset<'d> for View<'d> {
             }
         };
         let all: Box<dyn Iterator<Item = _> + 'd> = match graph {
-            Some(None) => Box::new(self.find(w, &self.0.default, true).map(quad(None))),
+            Some(None) => Box::new(self.find(w, &self.0.default).map(quad(None))),
             _ => {
                 let graphs = self.0.graphs.iter();
                 let graphs = graphs.filter(|g| graph.flatten().is_none_or(|n| *n == g.name));
                 let parts: Vec<_> = graphs
-                    .map(|g| {
-                        self.find(w, &g.scope, false)
-                            .map(quad(Some(g.name.clone())))
-                    })
+                    .map(|g| self.find(w, &g.scope).map(quad(Some(g.name.clone()))))
                     .collect();
                 Box::new(parts.into_iter().flatten())
             }
@@ -1035,19 +1111,19 @@ impl<'d> QueryableDataset<'d> for View<'d> {
 
     fn externalize_expression_term(&self, t: Term<'d>) -> Result<ExpressionTerm, Infallible> {
         Ok(match t {
-            Term::Float(x) => ExpressionTerm::FloatLiteral((x.0 as f32).into()),
+            // 32 bits are few to calculate with
+            Term::Float(x) => ExpressionTerm::DoubleLiteral(x.0.into()),
+            Term::Decimal(Decimal::Exact(x)) => ExpressionTerm::DecimalLiteral(x),
             Term::Integer(i) => ExpressionTerm::IntegerLiteral(i.into()),
             Term::Boolean(b) => ExpressionTerm::BooleanLiteral(b.into()),
             Term::Text(s, Primitive::String) => ExpressionTerm::StringLiteral(s.to_string()),
-            t => self.term(&t).into(),
+            t => self.term_with(&t, str::to_ascii_lowercase).into(),
         })
     }
     fn internalize_expression_term(&self, t: ExpressionTerm) -> Result<Term<'d>, Infallible> {
         Ok(match t {
-            // through its shortest text: 0.1, not 0.10000000149
-            ExpressionTerm::FloatLiteral(x) => {
-                Term::literal(x.to_string().into(), Primitive::Float)
-            }
+            ExpressionTerm::DoubleLiteral(x) => Term::Float(Float(x.into())),
+            ExpressionTerm::DecimalLiteral(x) => Term::Decimal(Decimal::Exact(x)),
             ExpressionTerm::IntegerLiteral(i) => Term::Integer(i.into()),
             ExpressionTerm::BooleanLiteral(b) => Term::Boolean(b.into()),
             ExpressionTerm::StringLiteral(s) => Term::Text(s.into(), Primitive::String),
@@ -1092,7 +1168,9 @@ mod tests {
           <c:Line rdf:ID="_2"><c:Line.r>abc</c:Line.r><c:Line.address><c:Address><c:Address.x>street</c:Address.x></c:Address></c:Line.address></c:Line>
           <x:New rdf:ID="_n"><x:New.to rdf:resource="#_1"/><x:New.part rdf:parseType="Resource"><x:deep>1</x:deep><x:to rdf:resource="#_2"/></x:New.part></x:New>
           <x:New rdf:about="http://example.org/cim#Line"><c:Thing.name>class</c:Thing.name></x:New>
-          <c:Pin rdf:ID="_p"><c:Pin.Line rdf:resource="#_1"/><c:Pin.Line rdf:resource="#_2"/></c:Pin>"##;
+          <c:Pin rdf:ID="_p"><c:Pin.Line rdf:resource="#_1"/><c:Pin.Line rdf:resource="#_2"/></c:Pin>
+          <x:Ref rdf:ID="_ref"><x:Ref.to rdf:resource="http://example.org/cim#Line.r"/><x:Ref.to rdf:resource="http://example.org/cim#Pin.Line"/><x:Ref.to rdf:resource="http://example.org/cim#Address.x"/><x:Ref.to rdf:resource="http://example.org/cim#Color.red"/><x:Ref.to rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#type"/></x:Ref>
+          <c:Line rdf:ID="_4"><x:Thing.color rdf:resource="#_1"/><c:Thing.name xml:lang="en-GB">four</c:Thing.name></c:Line>"##;
         let b = r##"
           <c:Line rdf:about="#_1"><c:Line.r>1.50</c:Line.r><c:Thing.name>other</c:Thing.name><x:Line.r>5</x:Line.r></c:Line>
           <c:Pin rdf:about="#_p"><c:Pin.Line rdf:resource="#_1"/></c:Pin>
@@ -1112,20 +1190,20 @@ mod tests {
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ENTSOE"))
     }
 
-    fn all<'d>(v: &View<'d>, s: &Scope, schema: bool) -> Vec<Triple<'d>> {
+    fn all<'d>(v: &View<'d>, s: &Scope) -> Vec<Triple<'d>> {
         let w = Wanted {
             s: None,
             p: None,
             o: None,
         };
-        v.find(w, s, schema).collect()
+        v.find(w, s).collect()
     }
 
     /// Every way to ask gives what the full list has, and each triple once.
     fn consistent(v: &View<'_>, samples: usize) {
-        let graphs = v.0.graphs.iter().map(|g| (&g.scope, false));
-        for (scope, schema) in graphs.chain([(&v.0.default, true)]) {
-            let full = all(v, scope, schema);
+        let graphs = v.0.graphs.iter().map(|g| &g.scope);
+        for scope in graphs.chain([&v.0.default]) {
+            let full = all(v, scope);
             let set: HashSet<_> = full.iter().cloned().collect();
             assert_eq!(set.len(), full.len(), "repeated triples");
             let step = (full.len() / samples).max(1);
@@ -1139,7 +1217,7 @@ mod tests {
                     };
                     // more than once: later searches use an index
                     for _ in 0..if shape == 6 { 7 } else { 1 } {
-                        let found: Vec<_> = v.find(w, scope, schema).collect();
+                        let found: Vec<_> = v.find(w, scope).collect();
                         let n = found.len();
                         let found: HashSet<_> = found.into_iter().collect();
                         assert_eq!(n, found.len(), "repeated for {shape} {t:?}");
@@ -1159,6 +1237,10 @@ mod tests {
             let text = |t: &oxrdf::Term| match t {
                 // nodes without a name are only counted
                 oxrdf::Term::BlankNode(_) => "_".to_owned(),
+                // the parser changes the case
+                oxrdf::Term::Literal(l) if l.language().is_some() => {
+                    t.to_string().to_ascii_lowercase()
+                }
                 t => t.to_string(),
             };
             let line = |t: [oxrdf::Term; 3]| t.each_ref().map(text).join(" ");
@@ -1184,7 +1266,8 @@ mod tests {
                 }
                 want.push([s, p, v.term(&o)]);
             }
-            let all = all(v, &g.scope, false);
+            let mut all = all(v, &g.scope);
+            all.retain(|t| t.1 != Term::SubClassOf);
             let got: Vec<_> = all
                 .iter()
                 .map(|(s, p, o)| [v.term(s), v.term(p), v.term(o)])
@@ -1237,7 +1320,7 @@ mod tests {
         );
         // terms survive the way out and back
         let v = View::new(&ds, None, Values::Typed);
-        for (s, p, o) in all(&v, &v.0.default, true) {
+        for (s, p, o) in all(&v, &v.0.default) {
             for t in [s, p, o] {
                 assert_eq!(v.intern(v.term(&t)), t);
                 let e = v.externalize_expression_term(t.clone()).unwrap();
@@ -1267,7 +1350,7 @@ mod tests {
         let v3 =
             "conformity/3.0/casv3/CGMES_ConformityAssessmentScheme_TestConfigurations_v3-0-3/v3.0";
         let grid = "models/relicapgrid/Instance";
-        let models: [(&[&str], String); 4] = [
+        let models: [(&[&str], String); 5] = [
             (
                 &[cgmes],
                 format!("{v3}/MicroGrid/MicroGid-BaseCase/MicroGrid-BaseCase-Merged"),
@@ -1281,11 +1364,16 @@ mod tests {
                 &[cgmes, nc[0], nc[1]],
                 format!("{grid}/Belgovia/Grid/cimxml"),
             ),
+            // the Network Codes refer to properties, which are objects then
+            (
+                &[cgmes, nc[0], nc[1]],
+                format!("{grid}/Belgovia/Grid/cimxml+{grid}/Belgovia/NetworkCode/cimxml"),
+            ),
         ];
         let test = |(profiles, dir): &(&[&str], String)| {
-            let dir = entsoe().join(dir);
-            if !dir.is_dir() || !entsoe().join(profiles[0]).is_dir() {
-                eprintln!("skipped: {}", dir.display());
+            let dirs: Vec<_> = dir.split('+').map(|d| entsoe().join(d)).collect();
+            if !dirs[0].is_dir() || !entsoe().join(profiles[0]).is_dir() {
+                eprintln!("skipped: {dir}");
                 return;
             }
             let mut r = Registry::new();
@@ -1295,8 +1383,10 @@ mod tests {
                 .collect();
             r.load("set", &sources).unwrap();
             let mut files = vec![];
-            xml_files(&dir, &mut files);
-            assert!(!files.is_empty(), "{}", dir.display());
+            for d in &dirs {
+                xml_files(d, &mut files);
+            }
+            assert!(!files.is_empty(), "{dir}");
             let ds = load(&r, &files);
             let v = View::new(&ds, None, Values::Typed);
             as_parsed(ds.profile_set(), &v, &files);
