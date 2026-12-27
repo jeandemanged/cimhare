@@ -1542,6 +1542,81 @@ fn severities() {
     assert_eq!(quiet, (vec![], vec![], true));
 }
 
+/// What cannot run is as serious as what it could have found.
+#[test]
+fn severities_of_problems() {
+    let ds = dataset(&[("a", A)]);
+    let left = |body: &str, severity| {
+        // with one that passes, so that something runs
+        let passes = "s:Z a sh:NodeShape ; sh:targetClass c:Line ; sh:nodeKind sh:IRI .";
+        let s = shapes(&[("s.ttl", body), ("z.ttl", passes)]);
+        let (found, not_run, conforms) = chosen(&ds, &s, severity, None, 0);
+        assert_eq!((found, conforms), (vec![], not_run.is_empty()), "{body}");
+        not_run.len()
+    };
+    let x = "sh:pattern 'x'";
+    let info = "a sh:NodeShape ; sh:targetClass c:Line ; sh:severity sh:Info";
+    let r = "sh:path c:Line.r";
+    let target = "sh:target [ a sh:JSTarget ]";
+    for body in [
+        format!("s:A {info} ; sh:not [ {r} ; {x} ] ."),
+        format!("s:A {info} ; sh:or ( [ {r} ; {x} ] [ {r} ; {x} ] ) ."),
+        format!("s:A {info} ; sh:node [ sh:property [ {r} ; {x} ] ] ."),
+        format!("s:A {info} ; {x} ; sh:property [ sh:severity sh:Info ; {r} ; sh:maxCount 1 ] ."),
+        // the property is checked
+        format!("s:A {info} ; {x} ; sh:property [ {r} ; sh:maxCount 1 ] ."),
+        format!("s:A {info} ; sh:property [ sh:severity sh:Info ; sh:maxCount 1 ] ."),
+        format!("s:A {info} ; {target} ; sh:nodeKind sh:IRI ."),
+        "s:A a sh:NodeShape ; sh:severity sh:Info ; sh:targetClass c:Nope ; sh:nodeKind sh:IRI ."
+            .into(),
+    ] {
+        assert_ne!(left(&body, None), 0, "{body}");
+        assert_eq!(left(&body, Some(Severity::Violation)), 0, "{body}");
+    }
+    for body in [
+        format!(
+            "s:A a sh:NodeShape ; sh:targetClass c:Line ; sh:not [ sh:severity sh:Info ; {r} ; {x} ] ."
+        ),
+        format!("s:A {info} ; sh:property [ {r} ; {x} ] ."),
+        format!("s:A {info} ; sh:property [ {r} ; sh:not [ sh:severity sh:Info ; {x} ] ] ."),
+        // without its path, the property is not checked at all
+        format!("s:A {info} ; sh:property [ sh:maxCount 1 ] ."),
+        format!("s:A {info} ; {target} ; sh:property [ {r} ; sh:maxCount 1 ] ."),
+        // used by two
+        format!(
+            "s:A {info} ; sh:node s:N . s:N a sh:NodeShape ; {x} .
+            s:B a sh:NodeShape ; sh:targetClass c:Line ; sh:node s:N ."
+        ),
+        format!("s:A {info} ; sh:targetClass c:Nope . s:B a sh:NodeShape ; {target} ."),
+    ] {
+        assert_ne!(left(&body, Some(Severity::Violation)), 0, "{body}");
+    }
+}
+
+/// A query whose results cannot be in the report does not run.
+#[test]
+fn queries_after_the_limit() {
+    let ds = dataset(&[("a", A)]);
+    let s = shapes(&[(
+        "q.ttl",
+        "s:A a sh:NodeShape ; sh:targetClass c:Line ; sh:nodeKind sh:Literal ; sh:hasValue 1 ; sh:sparql [ sh:select
+          'SELECT $this WHERE { $this a ?t . ?a ?b ?c . ?d ?e ?f . ?g ?h ?i . ?j ?k ?l . ?m ?n ?o . ?p ?q ?r FILTER(?a = ?r) }' ] .",
+    )]);
+    let run = |limit| {
+        let options = ValidateOptions {
+            scope: Some(Scope::Together),
+            limit: std::num::NonZeroUsize::new(limit),
+            timeout: Some(std::time::Duration::from_millis(20)),
+            ..ValidateOptions::default()
+        };
+        let r = validate(&ds, &s, &options);
+        let all: Vec<_> = r.not_run().map(|(_, n)| n.reason().to_owned()).collect();
+        all.join("|")
+    };
+    assert!(run(0).contains("took longer"), "{}", run(0));
+    assert_eq!(run(1), "stopped at the limit of 1 results: there are more");
+}
+
 #[test]
 fn limits() {
     let lines: String = (0..40)

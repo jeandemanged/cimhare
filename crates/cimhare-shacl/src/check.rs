@@ -252,6 +252,9 @@ impl<'d> Check<'_, 'd> {
         let t = self.triples;
         let mut seen = HashSet::new();
         for target in targets {
+            if !self.reports(*id, &mut HashSet::new()) {
+                break;
+            }
             let nodes = match target {
                 Target::Node(n) => vec![n.clone()],
                 Target::Class(c) => t.of_class(c, self.part),
@@ -285,6 +288,9 @@ impl<'d> Check<'_, 'd> {
         let mut waiting: Vec<_> = waiting.into_iter().collect();
         waiting.sort_unstable_by_key(|w| w.0);
         for ((shape, n), nodes) in waiting {
+            if !self.is_open(shape) {
+                continue;
+            }
             if let Rule::Sparql(q) = &self.shapes.shapes[shape as usize].rules[n] {
                 self.query((shape, n), q, &nodes, found);
             }
@@ -306,9 +312,9 @@ impl<'d> Check<'_, 'd> {
         };
         !self.limit.is_some_and(is_full)
     }
-    /// Whether a shape, or one for its properties, is serious enough.
+    /// Whether a shape, or one for its properties, is serious enough and can have more results.
     fn reports(&self, id: ShapeId, seen: &mut HashSet<ShapeId>) -> bool {
-        self.is_serious(id)
+        self.is_serious(id) && self.is_open(id)
             || seen.insert(id)
                 && self.shapes.shapes[id as usize]
                     .rules

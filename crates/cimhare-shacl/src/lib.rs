@@ -83,6 +83,13 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
         instance: Some(*i),
         reason: "none of the shapes are for it".into(),
     }));
+    if let Some(least) = &options.severity {
+        // files in which no shape is serious enough
+        not_run.retain(|n| {
+            let of = n.file.map(|f| &shapes.files[f].compiled.severity);
+            of.is_none_or(|s| s.as_ref().is_some_and(|s| s.is_at_least(least)))
+        });
+    }
     let threads = match options.threads {
         0 => std::thread::available_parallelism().map_or(1, usize::from),
         n => n,
