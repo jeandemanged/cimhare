@@ -9,10 +9,12 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Set;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
@@ -793,6 +795,82 @@ class SmallTest {
             assertThrows(FormatException.class, () -> ds.writeDifferences(dir.resolve("x"), ds));
             var turtle = WriteOptions.defaults().withFormat(WriteOptions.Format.TURTLE);
             assertThrows(FormatException.class, () -> ds.writeDifferences(dir.resolve("x"), before, turtle));
+        }
+    }
+
+    @Test
+    void query() {
+        try (var ds = read()) {
+            var found = ds.query("""
+                    SELECT ?l ?r ?c ?n (STRLEN(STR(?c)) AS ?i) (BOUND(?r) AS ?b)
+                    { ?l a ex:Line OPTIONAL { ?l ex:Line.r ?r } OPTIONAL { ?l ext:Thing.color ?c } OPTIONAL { ?l ex:Thing.name ?n } }
+                    ORDER BY ?l""");
+            assertEquals(List.of("l", "r", "c", "n", "i", "b"), found.names());
+            assertEquals(List.of(), found.warnings());
+            assertEquals(ds.objects("Line").size(), found.size());
+            assertThrows(IllegalStateException.class, found::answer);
+
+            var row = found.stream().filter(r -> r.getString("l").equals("_1")).findFirst().orElseThrow();
+            assertEquals(ds.get("_1"), row.object("l"));
+            assertEquals(row.object("?l"), row.get(0));
+            assertEquals(1.5, row.getDouble("r", 0));
+            assertEquals("Color.red", row.get("c"));
+            assertEquals("a <b> c", row.getString("n"));
+            assertEquals((long) "http://example.org/cim#Color.red".length(), row.getLong("i", 0));
+            assertTrue(row.getBoolean("b", false) && row.has("r"));
+            assertEquals(found.names(), List.copyOf(row.toMap().keySet()));
+            assertThrows(ClassCastException.class, () -> row.object("r"));
+            assertThrows(NoSuchElementException.class, () -> row.get("x"));
+            assertThrows(IndexOutOfBoundsException.class, () -> row.get(6));
+
+            var other = found.stream().filter(r -> r.getString("l").equals("_4")).findFirst().orElseThrow();
+            assertEquals(new LangString("spät", "de"), other.get("n"));
+            assertEquals("spät", other.getString("n"));
+            assertFalse(other.has("r"));
+            assertNull(other.object("r"));
+            assertEquals(-1, other.getDouble("r", -1));
+
+            var yes = ds.query("ASK {}");
+            assertEquals(yes, ds.query("ASK {}"));
+            assertNotEquals(yes, ds.query("ASK { FILTER(false) }"));
+            assertNotEquals(yes, List.of());
+
+            // rows are equal by their names and values
+            assertEquals(row, found.get(found.indexOf(row)));
+            assertNotEquals(row, other);
+            var lines = ds.query("SELECT ?l { ?l a ex:Line }");
+            assertEquals(Set.copyOf(lines), Set.copyOf(ds.query("SELECT ?l { ?l a ex:Line } ORDER BY DESC(?l)")));
+            assertFalse(ds.query("SELECT (?x AS ?m) { ?x a ex:Line }").contains(lines.get(0)));
+
+            // complete: later changes do not matter
+            ds.get("_1").set("r", 7);
+            assertEquals(1.5, row.getDouble("r", 0));
+            assertTrue(ds.query("ASK { <#_1> ex:Line.r ?r FILTER(?r = 7) }").answer());
+        }
+    }
+
+    @Test
+    void queryOptions() {
+        try (var ds = read(); var other = read()) {
+            var defaults = QueryOptions.defaults();
+            var text = "ASK { ?l ex:Line.r '1.5' }";
+            assertFalse(ds.query(text).answer());
+            assertTrue(ds.query(text).warnings().get(0).contains("FILTER"));
+            assertTrue(ds.query(text, defaults.withValues(QueryOptions.Values.TEXT)).answer());
+
+            var lines = "SELECT ?l { ?l a ex:Line }";
+            var file = ds.instances().get(0);
+            assertEquals(ds.query(lines).size(), ds.query(lines, defaults.withFiles(file)).size());
+            assertEquals(List.of(), ds.query(lines, defaults.withFiles()));
+            assertThrows(IllegalArgumentException.class, () -> other.query(lines, defaults.withFiles(file)));
+
+            var slow = """
+                    SELECT (COUNT(*) AS ?n) { ?a ?b ?c . ?d ?e ?f . ?g ?h ?i . ?j ?k ?l . ?m ?o ?p . ?q ?r ?s . ?t ?u ?v
+                    FILTER(?a != ?d) }""";
+            assertThrows(QueryTimeoutException.class, () -> ds.query(slow, defaults.withTimeout(Duration.ofMillis(50))));
+            assertThrows(QueryException.class, () -> ds.query("SELECT"));
+            assertThrows(QueryException.class, () -> ds.query("DESCRIBE <#_1>"));
+            assertThrows(IllegalArgumentException.class, () -> defaults.withTimeout(Duration.ZERO));
         }
     }
 }

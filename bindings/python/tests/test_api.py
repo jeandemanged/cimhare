@@ -1016,3 +1016,77 @@ def test_instances_by_profile(ds: cimhare.Dataset) -> None:
     empty = next(p.keyword for p in ds.profiles.profiles if p.keyword and not ds.instances_of(p.keyword))
     with pytest.raises(KeyError, match="no file has the profile"):
         ds.instance(empty)
+
+
+def test_query(ds: cimhare.Dataset) -> None:
+    found = ds.query("SELECT ?l ?r ?c ?n { ?l a ex:Line ; ex:Line.r ?r OPTIONAL { ?l ext:Thing.color ?c } } ORDER BY ?l")
+    assert (len(found), found.names, found.warnings, found.answer) == (2, ["l", "r", "c", "n"], [], None)
+    line, r, color, nothing = found[0]
+    assert line == ds["_1"] and (r, color, nothing) == (1.5, "Color.red", None)
+    row = found[-1]
+    assert row["l"] == row["?l"] == row[0] == ds["_2"] and row["r"] == row[-3] == "abc"
+    assert dict(found[0]) == {"l": ds["_1"], "r": 1.5, "c": "Color.red", "n": None}
+    assert len(row) == 4 and [r["l"].iri for r in found] == ["_1", "_2"] == [r[0].iri for r in found[:5]]
+    assert "r=1.5" in repr(found[0]) and "2 rows" in repr(found)
+    with pytest.raises(KeyError, match="only l, r, c, n"):
+        row["x"]
+    for wrong in (4, -5):
+        with pytest.raises(IndexError):
+            row[wrong]
+    with pytest.raises(IndexError):
+        found[2]
+    with pytest.raises(TypeError):
+        row[1.5]  # type: ignore[index]
+
+    # rows are equal by their names and values
+    first, last = found
+    again = ds.query("SELECT ?l ?r ?c ?n { ?l a ex:Line ; ex:Line.r ?r OPTIONAL { ?l ext:Thing.color ?c } }")
+    assert first == found[0] and first != last and set(again) == {first, last} and first != tuple(first)
+    assert last in found and found.index(last) == 1 and found.count(last) == 1 and "x" not in found
+    with pytest.raises(ValueError):
+        found.index(last, 0, 1)
+    numbers = "SELECT (0e0/0 AS ?nan) ('a'@en-GB AS ?t) (COUNT(*) AS ?n) {}"
+    assert ds.query(numbers)[0] in ds.query(numbers)
+    assert ds.query("SELECT ?l { ?l a ex:Line }")[0] not in ds.query("SELECT (?x AS ?m) { ?x a ex:Line }")
+
+    ask = ds.query("ASK { ?l ex:Line.r ?r FILTER(?r > 1) }")
+    assert ask and ask.answer is True and len(ask) == 0
+    assert not ds.query("ASK { ?l ex:Line.r ?r FILTER(?r > 2) }")
+    assert not ds.query("SELECT ?l { ?l ex:Line.r ?r FILTER(?r > 2) }")
+
+    # one file, text, a limit, warnings
+    pins = "SELECT ?p { ?p a ex:Pin }"
+    assert len(ds.query(pins)) == 4 and len(ds.query(pins, instances=[ds.instances[0]], timeout=60)) == 1
+    assert not ds.query(pins, instances=[])
+    text = "SELECT ?l { ?l ex:Line.r '1.5' }"
+    assert not ds.query(text) and "FILTER" in ds.query(text).warnings[0]
+    assert ds.query(text, values="text")[0]["l"] == ds["_1"]
+    slow = "SELECT (COUNT(*) AS ?n) { ?a ?b ?c . ?d ?e ?f . ?g ?h ?i . ?j ?k ?l . ?m ?n1 ?o FILTER(?a != ?d) }"
+    with pytest.raises(cimhare.QueryTimeout, match="0.05 s") as e:
+        ds.query(slow, timeout=0.05)
+    assert isinstance(e.value, TimeoutError)
+    for bad in ("SELECT", "DESCRIBE <#_1>", "SELECT * { SERVICE <http://x> { ?s ?p ?o } }"):
+        with pytest.raises(cimhare.QueryError):
+            ds.query(bad)
+    with pytest.raises(ValueError):
+        ds.query(pins, values="other")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        ds.query(pins, timeout=-1)
+
+    # complete: later changes do not matter
+    found = ds.query("SELECT ?l ?r { ?l ex:Line.r ?r } ORDER BY ?l")
+    ds["_1"].r = 7
+    assert found[0]["r"] == 1.5 and ds.query("ASK { <#_1> ex:Line.r ?r FILTER(?r = 7) }")
+
+
+def test_query_arrow(ds: cimhare.Dataset) -> None:
+    pa = pytest.importorskip("pyarrow")
+    q = """SELECT ?l ?r ?c (STRLEN(STR(?l)) AS ?n) (?n / 4 AS ?q) (isIRI(?l) AS ?b) ?m ?z
+        { ?l a ex:Line ; ex:Line.r ?m OPTIONAL { ?l ext:Thing.color ?c ; ex:Line.r ?r } } ORDER BY ?l"""
+    t = ds.query(q).to_arrow()
+    words, text = pa.dictionary(pa.int32(), pa.string()), pa.large_string()
+    assert t.schema.types == [words, pa.float64(), words, pa.int64(), pa.float64(), pa.bool_(), text, text]
+    assert t.column("l").to_pylist() == ["_1", "_2"] and t.column("r").to_pylist() == [1.5, None]
+    assert t.column("m").to_pylist() == ["1.5", "abc"] and t.column("z").null_count == 2
+    with pytest.raises(ValueError):
+        ds.query("ASK {}").to_arrow()

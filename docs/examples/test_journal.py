@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
-"""Tutorial, chapter 6: docs/pages/tutorial/journal.md."""
+"""Tutorial, chapter 7: docs/pages/tutorial/journal.md."""
 
 from pathlib import Path
 

@@ -1,4 +1,4 @@
-# 7. Files and headers
+# 8. Files and headers
 
 ## Headers
 

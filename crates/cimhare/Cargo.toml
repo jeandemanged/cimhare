@@ -15,6 +15,7 @@ repository.workspace = true
 [dependencies]
 cimhare-io = { path = "../cimhare-io" }
 cimhare-meta = { path = "../cimhare-meta" }
+cimhare-query = { path = "../cimhare-query" }
 cimhare-store = { path = "../cimhare-store" }
 thiserror = "2"
 # the Arrow export, behind the `arrow` feature

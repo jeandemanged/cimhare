@@ -1,4 +1,4 @@
-# 9. Difference models
+# 10. Difference models
 
 A difference model says what to remove from a model and what to add to it. cimhare reads and writes both kinds:
 `dm:DifferenceModel` of CGMES, and `dcatcim:DifferenceSet` of the Network Codes, in CIM/XML.

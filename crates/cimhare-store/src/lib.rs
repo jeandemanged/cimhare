@@ -41,6 +41,7 @@ mod journal;
 mod load;
 mod object;
 mod patch;
+mod scan;
 mod value;
 
 pub use binary_error::{BINARY_VERSION, BinaryError};
@@ -54,4 +55,5 @@ pub use journal::{
 pub use load::{InstanceBuilder, Loader, Problem, ProblemKind, RowId, Spelling};
 pub use object::{Conflict, Fragment, Object};
 pub use patch::{Misfit, MisfitKind};
+pub use scan::Group;
 pub use value::{Compound, Entry, Statement, StatementValue, Value};

@@ -561,6 +561,18 @@ impl Dataset {
     fn subscribe(&self, callback: Py<PyAny>) -> PyResult<Subscription> {
         Subscription::new(&self.data, callback)
     }
+    /// Runs a SPARQL query, `SELECT` or `ASK`.
+    #[pyo3(signature = (text, *, instances=None, timeout=None, values="typed"))]
+    fn query(
+        &self,
+        py: Python<'_>,
+        text: &str,
+        instances: Option<Vec<Py<Instance>>>,
+        timeout: Option<f64>,
+        values: &str,
+    ) -> PyResult<crate::query::QueryResult> {
+        crate::query::run(py, &self.data, text, instances, timeout, values)
+    }
     /// Writes one Arrow IPC file per class into a directory: `ACLineSegment.arrow`, … Returns the paths.
     fn to_arrow(&self, py: Python<'_>, path: PathBuf) -> PyResult<Vec<PathBuf>> {
         let written = self

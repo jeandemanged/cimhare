@@ -10,7 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Tutorial, chapter 11: docs/pages/tutorial/profiles.md. */
+/** Tutorial, chapter 12: docs/pages/tutorial/profiles.md. */
 class ProfilesTest extends MicroGrid {
     @Test
     void classes() {

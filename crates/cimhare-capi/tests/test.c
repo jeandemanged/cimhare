@@ -764,6 +764,74 @@ int main(int argc, char **argv) {
     FAILS(cimhare_write_arrow(ds, str(path), NULL), IO); /* never overwrites */
   }
 
+  /* queries */
+  {
+    cimhare_result *found = NULL;
+    cimhare_result_info info;
+    cimhare_result_values column;
+    cimhare_str text = str("SELECT ?l ?t ?x (1 AS ?one) (true AS ?yes) { ?l a ?t }");
+    cimhare_query_options options = {0};
+    OK(cimhare_query(ds, text, NULL, &found));
+    OK(cimhare_result_describe(found, &info));
+    CHECK(info.row_count > 1 && info.names.len == 5 && is(info.names.ptr[4], "yes"));
+    CHECK(!info.is_answer && info.warnings.len == 0);
+    size_t rows = info.row_count;
+    size_t objects = 0;
+    OK(cimhare_result_column(found, 0, &column));
+    for (size_t i = 0; i < rows; i++) {
+      if (column.kinds[i] == CIMHARE_TYPE_OBJECT) {
+        cimhare_object_info o;
+        OK(cimhare_object_describe(ds, (uint32_t)column.values[i], &o));
+        objects++;
+      } else {
+        CHECK(column.kinds[i] == CIMHARE_TYPE_IRI && column.offsets[i + 1] > column.offsets[i]);
+      }
+    }
+    CHECK(objects > 0);
+    OK(cimhare_result_column(found, 1, &column));
+    CHECK(column.kinds[0] == CIMHARE_TYPE_IRI);
+    CHECK(memcmp(column.text + column.offsets[0], "http", 4) == 0);
+    OK(cimhare_result_column(found, 2, &column));
+    CHECK(column.kinds[rows - 1] == CIMHARE_TYPE_NONE);
+    OK(cimhare_result_column(found, 3, &column));
+    CHECK(column.kinds[0] == CIMHARE_TYPE_INTEGER && column.values[0] == 1);
+    OK(cimhare_result_column(found, 4, &column));
+    CHECK(column.kinds[0] == CIMHARE_TYPE_BOOLEAN && column.values[0] == 1);
+    FAILS(cimhare_result_column(found, 5, &column), ARGUMENT);
+    cimhare_result_free(found);
+
+    uint32_t no_files = 0;
+    options.instances = &no_files; /* not NULL, and none of them */
+    OK(cimhare_query(ds, text, &options, &found));
+    OK(cimhare_result_describe(found, &info));
+    CHECK(info.row_count == 0);
+    cimhare_result_free(found);
+    options.instance_count = 1;
+    no_files = NONE;
+    FAILS(cimhare_query(ds, text, &options, &found), ARGUMENT);
+    memset(&options, 0, sizeof options);
+    options.text_values = true;
+    cimhare_str typed = str("ASK { ?l ex:Line.r ?r FILTER(isNumeric(?r)) }");
+    OK(cimhare_query(ds, typed, NULL, &found));
+    OK(cimhare_result_describe(found, &info));
+    CHECK(info.is_answer && info.answer && info.names.len == 0);
+    cimhare_result_free(found);
+    OK(cimhare_query(ds, typed, &options, &found));
+    OK(cimhare_result_describe(found, &info));
+    CHECK(info.is_answer && !info.answer);
+    cimhare_result_free(found);
+    options.timeout = -1;
+    FAILS(cimhare_query(ds, text, &options, &found), ARGUMENT);
+    options.timeout = 0.02;
+    text = str("SELECT (COUNT(*) AS ?n) { ?a ?b ?c . ?d ?e ?f . ?g ?h ?i . ?j ?k ?l . ?m ?o ?p . ?q ?r ?s . ?t "
+               "?u ?v FILTER(?a != ?d) }");
+    CHECK(cimhare_query(ds, text, &options, &found) == CIMHARE_STATUS_ERROR_TIMEOUT);
+    CHECK(cimhare_query(ds, str("SELECT"), NULL, &found) == CIMHARE_STATUS_ERROR_QUERY);
+    CHECK(has(cimhare_last_error(), "not a valid query"));
+    FAILS(cimhare_query(ds, text, NULL, NULL), ARGUMENT);
+    cimhare_result_free(NULL);
+  }
+
   /* writing, and an edit that outlives its dataset */
   cimhare_str out = str(argv[3]);
   OK(cimhare_write(ds, out, true));

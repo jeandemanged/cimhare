@@ -256,3 +256,48 @@ fn published() {
         assert!(out.contains("14"), "{out}");
     }
 }
+
+#[test]
+fn query() {
+    let (dir, cli) = small();
+    let file = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        format!("query MODELS --query {}", path.display())
+    };
+    let q = file(
+        "q",
+        "SELECT ?l ?r ?n { ?l ex:Line.r ?r OPTIONAL { ?l ex:Thing.name ?n FILTER(?n != 'other') } } ORDER BY ?l",
+    );
+    let (code, out, err) = cli(&q);
+    assert_eq!(code, 0, "{err}");
+    let expected = [
+        vec!["l", "r", "n"],
+        vec!["_1", "1.5", "a,", "\"b\""],
+        vec!["_2", "abc"],
+        vec!["2", "rows"],
+    ];
+    assert_eq!(lines(&out), expected);
+    let (_, out, _) = cli(&format!("{q} --csv"));
+    assert_eq!(out, "l,r,n\n_1,1.5,\"a, \"\"b\"\"\"\n_2,abc,\n");
+    let (_, out, _) = cli(&format!("{q} --json"));
+    let j: Json = serde_json::from_str(&out).unwrap();
+    assert_eq!(j["columns"], serde_json::json!(["l", "r", "n"]));
+    let row = serde_json::json!([{ "object": "_1", "class": "Line" }, 1.5, "a, \"b\""]);
+    assert_eq!(j["rows"][0], row);
+    assert!(j["rows"][1][2].is_null());
+
+    let q = file("text", "ASK { ?l ex:Line.r '1.5' }");
+    let (code, out, err) = cli(&q);
+    assert_eq!((code, out.as_str()), (0, "false\n"));
+    assert!(err.contains("query: ") && err.contains("FILTER"), "{err}");
+    let (code, out, _) = cli(&format!("{q} --text"));
+    assert_eq!((code, out.as_str()), (0, "true\n"));
+    assert_eq!(cli("query MODELS -e ASK{}").1, "true\n");
+
+    let (code, _, err) = cli(&file("bad", "SELECT"));
+    assert_eq!(code, 2);
+    assert!(err.contains("not a valid query"), "{err}");
+    assert_eq!(cli("query MODELS --query OUT").0, 2);
+    assert_eq!(cli("query MODELS").0, 2);
+}

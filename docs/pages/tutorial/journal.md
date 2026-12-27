@@ -1,4 +1,4 @@
-# 6. History, undo and listeners
+# 7. History, undo and listeners
 
 ## Checkpoints
 

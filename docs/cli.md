@@ -56,6 +56,30 @@ the warnings go to standard error. They exclude each other.
 | `--unresolved` | Objects that are referred to but missing, with how many refer to each. |
 | `--conflicts` | Values on which files disagree, with the value in each file. |
 
+## `cimhare query`
+
+Runs a SPARQL query, `SELECT` or `ASK`.
+
+```
+$ cimhare query MicroGrid/ -e 'SELECT ?name ?r { ?l cim:ACLineSegment.r ?r ; cim:IdentifiedObject.name ?name } LIMIT 2'
+  name           r
+  BE-Line_6  5.203
+  BE-Line_1    2.2
+2 rows
+```
+
+The prefixes of the profiles are declared, and `rdf`, `rdfs`, `xsd`, `md`, `dcat` and `dct`. Parts of the query that
+probably do not mean what they should are listed on standard error. An `ASK` prints `true` or `false`; the exit code is 0
+for both.
+
+| Option | Meaning |
+| --- | --- |
+| `--query FILE` | The file with the query; `-` for standard input. |
+| `--expression SPARQL` | The query itself. |
+| `--csv` | Print rows as CSV, with the names in the first line. |
+| `--text` | See all values as text, for queries written for stores that do not know the profiles. |
+| `--timeout SECONDS` | Give up after this time, with exit code 2. |
+
 ## `cimhare roundtrip`
 
 Checks that cimhare can read a model and write it back without loss. It writes each
@@ -127,6 +151,7 @@ Lists in text output stop after 20 warnings, differences or referrers; JSON has 
 | `inspect --class` | `class`, `objects` (`object`, and each column under its path) |
 | `inspect --unresolved` | `objects` (`object`, `referrers`, `properties`) |
 | `inspect --conflicts` | `conflicts` (`object`, `class`, `property`, `values` (`file`, `value`)) |
+| `query` | `columns`, `rows` (one list per row, `null` for no value) and `warnings`; for an `ASK`, `answer` and `warnings` |
 | `roundtrip` | `files`, `statements`, `differences` (`file`, `object`, `lost`, `added`) |
 | `profiles` | `profile_sets` (`name`, `diagnostics`, `description`) |
 
