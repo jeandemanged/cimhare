@@ -165,6 +165,23 @@ fn position(i: isize, len: usize) -> Option<usize> {
     usize::try_from(i).ok().filter(|i| *i < len)
 }
 
+/// A value of a result, to turn into a Python object.
+pub(crate) fn value(data: &Data, cell: Option<&Cell>) -> Out {
+    match cell {
+        None => Out::None,
+        Some(Cell::Object(o)) => Out::Object(*o),
+        Some(Cell::Literal(l)) => Out::Text(data.meta.set.literal(*l).local_name().to_owned()),
+        Some(Cell::Iri(t) | Cell::Text(t)) => Out::Text(t.clone()),
+        Some(Cell::Blank(label)) => Out::Text(format!("_:{label}")),
+        Some(Cell::Float(x)) => Out::Float(*x),
+        Some(Cell::Integer(x)) => Out::Integer(*x),
+        Some(Cell::Boolean(x)) => Out::Boolean(*x),
+        Some(Cell::LangText { text, language }) => Out::LangText(text.clone(), language.clone()),
+        // a type this binding does not know yet
+        Some(c) => Out::Invalid(format!("{c:?}")),
+    }
+}
+
 /// One row of a result.
 #[pyclass(frozen, sequence, module = "cimhare")]
 pub(crate) struct Row {
@@ -193,23 +210,7 @@ impl Row {
         self.rows.names == other.rows.names && self.cells().iter().zip(other.cells()).all(same)
     }
     fn value(&self, py: Python<'_>, column: usize) -> PyResult<Py<PyAny>> {
-        let cell = &self.cells()[column];
-        let out = match cell {
-            None => Out::None,
-            Some(Cell::Object(o)) => Out::Object(*o),
-            Some(Cell::Literal(l)) => Out::Text(self.literal(*l).to_owned()),
-            Some(Cell::Iri(t) | Cell::Text(t)) => Out::Text(t.clone()),
-            Some(Cell::Blank(label)) => Out::Text(format!("_:{label}")),
-            Some(Cell::Float(x)) => Out::Float(*x),
-            Some(Cell::Integer(x)) => Out::Integer(*x),
-            Some(Cell::Boolean(x)) => Out::Boolean(*x),
-            Some(Cell::LangText { text, language }) => {
-                Out::LangText(text.clone(), language.clone())
-            }
-            // a type this binding does not know yet
-            Some(c) => Out::Invalid(format!("{c:?}")),
-        };
-        out.into_python(py, &self.data)
+        value(&self.data, self.cells()[column].as_ref()).into_python(py, &self.data)
     }
     fn all(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         (0..self.rows.names.len())

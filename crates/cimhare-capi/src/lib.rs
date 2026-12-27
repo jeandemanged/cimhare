@@ -10,12 +10,14 @@ mod files;
 mod journal;
 mod model;
 mod query;
+mod shacl;
 mod support;
 mod typed;
 pub use files::*;
 pub use journal::*;
 pub use model::*;
 pub use query::*;
+pub use shacl::*;
 pub use typed::*;
 
 use cimhare::binding::{self, Change, Model, ModelError, NewValue};

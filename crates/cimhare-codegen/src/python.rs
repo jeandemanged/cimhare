@@ -13,6 +13,8 @@ pub struct Options {
     pub name: String,
     /// Name of the profile set, for `load_profiles`.
     pub set_name: String,
+    /// Whether the caller puts SHACL shapes into `<name>/shapes.zip`.
+    pub shapes: bool,
     /// Where the profiles came from, for the header comment.
     pub sources: Vec<String>,
     /// cimhare version that generated it.
@@ -63,6 +65,9 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
         w,
         "from ._profiles import Profiles as Profiles, profile_set as profile_set"
     );
+    if options.shapes {
+        let _ = writeln!(w, "from ._profiles import shapes as shapes");
+    }
     let _ = writeln!(w, "from .dataset import Dataset as Dataset");
     for e in &model.enums {
         let _ = writeln!(w, "from .enums import {0} as {0}", e.name);
@@ -78,6 +83,9 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
         "read",
         "wrap",
     ];
+    if options.shapes {
+        all.insert(5, "shapes");
+    }
     all.extend(model.enums.iter().map(|e| e.name.as_str()));
     all.extend(model.classes.iter().map(|c| c.name.as_str()));
     let _ = writeln!(w, "\n__all__ = [");
@@ -89,7 +97,10 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
     files.push((format!("{dir}/py.typed"), String::new()));
 
     // the profiles that come with the package
-    let mut s = PROFILES.replace("{SET_NAME}", &quote(&options.set_name));
+    let shapes = if options.shapes { SHAPES } else { "" };
+    let mut s = PROFILES
+        .replace("{SET_NAME}", &quote(&options.set_name))
+        .replace("{SHAPES}", shapes);
     let w = &mut s;
     for p in &model.profiles {
         let _ = writeln!(w, "    {}: Final = {}", p.name, quote(&p.keyword));
@@ -140,6 +151,10 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
 
     // the dataset
     let mut s = String::from(DATASET);
+    s.push_str(match options.shapes {
+        true => "from collections.abc import Sequence\nfrom typing import Literal\n\nimport cimhare\n\nfrom ._profiles import shapes as _package_shapes\n",
+        false => "import cimhare\n\n",
+    });
     let w = &mut s;
     for c in &model.classes {
         let _ = writeln!(w, "from .classes.{} import {}", module(c), c.name);
@@ -149,6 +164,10 @@ pub fn generate(model: &Model, options: &Options) -> Vec<(String, String)> {
         w,
         "    \"\"\"A dataset with typed access by class. Read it with `read`, or `wrap` one.\"\"\"\n"
     );
+    if options.shapes {
+        w.push_str(VALIDATE.trim_start_matches('\n'));
+        w.push('\n');
+    }
     for c in &model.classes {
         let (n, p, s) = (&c.name, &c.plural, &c.singular);
         let _ = writeln!(
@@ -448,18 +467,44 @@ def profile_set() -> cimhare.ProfileSet:
             raise cimhare.ProfileError("the package was generated without its profiles: give profiles= to read")
         _PROFILES.append(cimhare.load_profiles(*sorted(_HERE.iterdir()), name=_SET_NAME))
     return _PROFILES[0]
-
+{SHAPES}
 
 class Profiles:
     """Keywords of the profiles, for example for `ds.instance(Profiles.EQ)`. They are plain text."""
 
 "#;
 
+const SHAPES: &str = r#"
+
+_SHAPES: list[cimhare.Shapes] = []
+
+
+def shapes() -> cimhare.Shapes:
+    """The SHACL shapes that came with the package. `Dataset.validate` uses them by default."""
+    if not _SHAPES:
+        _SHAPES.append(cimhare.load_shapes(pathlib.Path(__file__).parent / "shapes.zip"))
+    return _SHAPES[0]
+"#;
+
+const VALIDATE: &str = r#"
+    def validate(
+        self,
+        shapes: cimhare.Shapes | None = None,
+        *,
+        instances: Sequence[cimhare.Instance] | None = None,
+        scope: Literal["instance", "together"] | None = None,
+        threads: int = 0,
+    ) -> cimhare.Report:
+        """Checks the dataset with SHACL shapes, by default those that came with the package. See
+        `cimhare.Dataset.validate`."""
+        return super().validate(
+            shapes if shapes is not None else _package_shapes(), instances=instances, scope=scope, threads=threads
+        )
+"#;
+
 const DATASET: &str = r#""""The dataset, with a collection and a lookup per class."""
 
 from __future__ import annotations
-
-import cimhare
 
 "#;
 

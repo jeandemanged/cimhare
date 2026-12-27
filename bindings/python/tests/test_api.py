@@ -1090,3 +1090,53 @@ def test_query_arrow(ds: cimhare.Dataset) -> None:
     assert t.column("m").to_pylist() == ["1.5", "abc"] and t.column("z").null_count == 2
     with pytest.raises(ValueError):
         ds.query("ASK {}").to_arrow()
+
+
+SHAPES = b"""@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix c: <http://example.org/cim#> . @prefix s: <http://s#> .
+s:R a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:maxInclusive 1.0 ; sh:message "too much" ;
+  sh:name "R" ; sh:severity sh:Warning ."""
+
+
+def test_validate(ds: cimhare.Dataset) -> None:
+    shapes = cimhare.load_shapes(SHAPES)
+    assert [(f.name, f.iri, f.profile) for f in shapes.files] == [("input-1", None, None)] and shapes.problems == []
+    report = ds.validate(shapes, scope="together")
+    assert not report.conforms and report.not_run == [] and "2 results" in repr(report)
+    assert report.results is report.results and len(report.results) == 2
+    r = {r.iri: r for r in report.results}["_1"]
+    assert (r.object, r.class_name, r.property, r.property_iri) == (ds["_1"], "Line", "Line.r", NS + "Line.r")
+    assert (r.value, r.severity, r.message, r.expected) == (1.5, "Warning", "too much", "must be at most 1.0")
+    assert (r.constraint, r.shape, r.shape_name, r.shape_file) == ("MaxInclusive", "http://s#R", "R", "input-1")
+    assert r.instance in ds.instances and "too much" in repr(r)
+    [run] = report.runs
+    assert (run.shape_file, run.scope, run.instances, run.result_count) == ("input-1", "together", ds.instances, 2)
+    # complete: a later edit does not change it
+    ds["_1"].r = 0.5
+    ds["_2"].r = 0.5
+    assert r.value == 1.5 and r.iri == "_1"
+    good = ds.validate(shapes, scope="instance", threads=1)
+    assert good.conforms and good.results == () and len(good.runs) == len(ds.instances)
+    assert ds.validate(shapes, instances=[]).runs == []
+
+    more = cimhare.load_shapes(SHAPES + b" s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:pattern 'x' .")
+    [problem] = more.problems
+    assert (problem.file, problem.shape) == ("input-1", "http://s#P") and "sh:pattern" in problem.reason
+    [left_out] = ds.validate(more, scope="together").not_run
+    assert (left_out.shape_file, left_out.shape, left_out.instance) == ("input-1", "http://s#P", None)
+    assert left_out.reason == problem.reason and not ds.validate(more, scope="together").conforms
+
+    with pytest.raises(ValueError, match="scope"):
+        ds.validate(shapes, scope="merged")  # type: ignore[arg-type]
+    with pytest.raises(FileNotFoundError):
+        cimhare.load_shapes("no/such.ttl")
+    with pytest.raises(cimhare.ReadError):
+        cimhare.load_shapes(RDFS)
+    with pytest.raises(ValueError):
+        cimhare.load_shapes()
+
+
+def test_validate_arrow(ds: cimhare.Dataset) -> None:
+    pa = pytest.importorskip("pyarrow")
+    t = ds.validate(cimhare.load_shapes(SHAPES), scope="together").to_arrow()
+    assert sorted(t.column("object").to_pylist()) == ["_1", "_2"] and t.column("value").type == pa.large_string()
+    assert t.column("severity").to_pylist() == ["Warning"] * 2 and t.column("property").type.value_type == pa.string()

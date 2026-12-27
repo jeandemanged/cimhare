@@ -265,6 +265,7 @@ dependencies = [
  "cimhare-io",
  "cimhare-meta",
  "cimhare-query",
+ "cimhare-shacl",
  "cimhare-store",
  "thiserror",
 ]
@@ -285,6 +286,7 @@ dependencies = [
  "clap",
  "serde_json",
  "tempfile",
+ "zip",
 ]
 
 [[package]]
@@ -348,6 +350,22 @@ dependencies = [
  "regex",
  "spareval",
  "spargebra",
+ "thiserror",
+]
+
+[[package]]
+name = "cimhare-shacl"
+version = "0.3.0-dev"
+dependencies = [
+ "cimhare-io",
+ "cimhare-meta",
+ "cimhare-query",
+ "cimhare-store",
+ "hashbrown",
+ "oxrdf",
+ "oxsdatatypes",
+ "oxttl",
+ "tempfile",
  "thiserror",
 ]
 

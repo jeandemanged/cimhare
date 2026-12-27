@@ -30,8 +30,8 @@ const DCT: &str = "http://purl.org/dc/terms/";
 /// So many searches of one property by value, then its values are indexed.
 const SCANS: u32 = 4;
 
-type Triple<'d> = (Term<'d>, Term<'d>, Term<'d>);
-type Triples<'d> = Box<dyn Iterator<Item = Triple<'d>> + 'd>;
+pub(crate) type Triple<'d> = (Term<'d>, Term<'d>, Term<'d>);
+pub(crate) type Triples<'d> = Box<dyn Iterator<Item = Triple<'d>> + 'd>;
 
 /// Some instances, or all.
 #[derive(Clone, Debug)]
@@ -44,7 +44,7 @@ impl Scope {
     fn key(&self) -> usize {
         self.0.as_ref().map_or(0, |s| Rc::as_ptr(s) as usize)
     }
-    fn of(ids: impl IntoIterator<Item = InstanceId>) -> Scope {
+    pub fn of(ids: impl IntoIterator<Item = InstanceId>) -> Scope {
         Scope(Some(Rc::new(ids.into_iter().collect())))
     }
 }
@@ -118,10 +118,10 @@ fn once(all: &mut Vec<Triple<'_>>) {
 
 /// What a query looks for. Absent parts can be anything.
 #[derive(Clone, Copy)]
-struct Wanted<'w, 'd> {
-    s: Option<&'w Term<'d>>,
-    p: Option<&'w Term<'d>>,
-    o: Option<&'w Term<'d>>,
+pub(crate) struct Wanted<'w, 'd> {
+    pub s: Option<&'w Term<'d>>,
+    pub p: Option<&'w Term<'d>>,
+    pub o: Option<&'w Term<'d>>,
 }
 impl<'d> Wanted<'_, 'd> {
     fn fits(&self, t: &Triple<'d>) -> bool {
@@ -450,7 +450,57 @@ impl<'d> View<'d> {
         self.0.strays.get_or_init(|| self.0.find_strays())
     }
 
-    fn find(&self, w: Wanted<'_, 'd>, scope: &Scope) -> Triples<'d> {
+    /// The class and its subclasses; any other term alone.
+    pub fn with_subclasses(&self, class: &Term<'d>) -> Vec<Term<'d>> {
+        let mut all = vec![class.clone()];
+        if let Term::Class(c) = self.0.role(class) {
+            let below = self.0.ds.profile_set().class(c).descendants();
+            all.extend(below.map(|c| self.0.class(c.id())));
+        }
+        all
+    }
+    /// Whether a class is another one or a subclass of it.
+    pub fn is_subclass(&self, class: &Term<'d>, of: &Term<'d>) -> bool {
+        class == of
+            || match (self.0.role(class), self.0.role(of)) {
+                (Term::Class(c), Term::Class(d)) => self.0.ds.profile_set().class(c).is_a(d),
+                _ => false,
+            }
+    }
+    /// The values of a property of an object, each once, without building triples. `None` if there can be others
+    /// than those of the columns.
+    pub fn declared_values(
+        &self,
+        s: &Term<'d>,
+        p: &Term<'d>,
+        scope: &Scope,
+    ) -> Option<Vec<Term<'d>>> {
+        let inner = &*self.0;
+        let (Term::Object(o), false, true) =
+            (s, inner.has_undeclared, inner.objects_too.is_empty())
+        else {
+            return None;
+        };
+        let mut out: Vec<Term<'d>> = vec![];
+        for f in inner.ds.object_by_id(*o).fragments() {
+            if !scope.has(f.instance().id()) {
+                continue;
+            }
+            match p {
+                Term::Property(q) => out.extend(inner.values(f, *q)),
+                Term::Type => out.extend(inner.class_of_fragment(f)),
+                Term::SubClassOf => return None,
+                _ => {}
+            }
+        }
+        if out.len() > 1 {
+            let mut seen = HashSet::with_capacity(out.len());
+            out.retain(|t| seen.insert(t.clone()));
+        }
+        Some(out)
+    }
+
+    pub fn find(&self, w: Wanted<'_, 'd>, scope: &Scope) -> Triples<'d> {
         let inner = &self.0;
         let mut out = vec![];
         // also in the graph of a file: a path only starts at terms of its graph
@@ -558,7 +608,15 @@ impl<'d> View<'d> {
                 let p = p.clone();
                 let groups: Vec<Group<'d>> = match class {
                     Some(c) => inner.groups.get(c).cloned().unwrap_or_default(),
-                    None => inner.groups.values().flatten().copied().collect(),
+                    None => {
+                        let mut all: Vec<_> = inner.groups.values().flatten().copied().collect();
+                        // the same order each time
+                        all.sort_by_cached_key(|g| {
+                            let first = g.fragments().next().map(|f| f.object().id());
+                            (g.instance().id(), first)
+                        });
+                        all
+                    }
                 };
                 let inside = scope.clone();
                 let groups = groups.into_iter();

@@ -79,6 +79,41 @@ fn small() {
     assert!(String::from_utf8_lossy(&run.stderr).contains("--java-package"));
 }
 
+/// The shapes go into the packages, and a class cannot take the names of the methods for them.
+#[test]
+fn shapes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (rdfs, out) = (dir.path().join("rdfs"), dir.path().join("out"));
+    std::fs::create_dir(&rdfs).unwrap();
+    for f in std::fs::read_dir(PROFILES).unwrap() {
+        let f = f.unwrap();
+        if f.path().is_file() {
+            let text = std::fs::read_to_string(f.path()).unwrap();
+            std::fs::write(rdfs.join(f.file_name()), text.replace("Pin", "Shape")).unwrap();
+        }
+    }
+    let ttl = dir.path().join("s.ttl");
+    std::fs::write(&ttl, "").unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_cimhare"))
+        .arg("--profiles")
+        .arg(&rdfs)
+        .args(["codegen", "--name", "t", "--lang", "python,java"])
+        .args(["--java-package", "org.example.t", "--shapes"])
+        .arg(&ttl)
+        .arg("--out")
+        .arg(&out)
+        .env("XDG_CACHE_HOME", dir.path())
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let java = out.join("java/src/main");
+    assert!(java.join("resources/org/example/t/shapes.zip").exists());
+    assert!(out.join("python/t/shapes.zip").exists());
+    let text = std::fs::read_to_string(java.join("java/org/example/t/TDataset.java")).unwrap();
+    assert_eq!(text.matches(" shapes() {").count(), 1, "{text}");
+    assert!(text.contains("CimObjects<Shape> shapes_()"), "{text}");
+}
+
 /// CGMES 2.4.15, 3.0 and NC generate; with the Python of `bindings/python/.venv`, they pass
 /// `mypy --strict`, and typed and dynamic access agree on MicroGrid.
 #[test]

@@ -13,7 +13,7 @@ profiles define, change:
 | Network Codes 2.5 | `from cimhare_entsoe import nc25` | `Nc25Dataset` |
 | Other profiles | `import cimhare`, with your RDFS files | `Dataset`, with your RDFS files |
 
-[Chapter 13](cgmes24.md) shows CGMES 2.4.15, [chapter 14](network-codes.md) the Network Codes, and the end of
+[Chapter 14](cgmes24.md) shows CGMES 2.4.15, [chapter 15](network-codes.md) the Network Codes, and the end of
 [chapter 1](read.md#read-with-other-profiles) other profiles.
 
 ## The model: MicroGrid

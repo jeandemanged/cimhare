@@ -43,6 +43,7 @@ mod check;
 mod limit;
 mod stack;
 mod term;
+mod triples;
 mod view;
 
 use check::Ambiguous;
@@ -55,6 +56,8 @@ use spargebra::{Query, SparqlParser};
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 use view::{BASE, View};
+
+pub use triples::{Node, NodeKind, Part, Triples};
 
 /// How a query sees values.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]

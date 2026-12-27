@@ -14,6 +14,7 @@ cargo-fuzz = true
 cimhare-meta = { path = "../crates/cimhare-meta" }
 cimhare-io = { path = "../crates/cimhare-io", features = ["arrow"] }
 cimhare-store = { path = "../crates/cimhare-store", features = ["arrow"] }
+cimhare-shacl = { path = "../crates/cimhare-shacl" }
 libfuzzer-sys = "0.4"
 
 # not part of the main workspace: needs sanitizer flags
@@ -43,6 +44,13 @@ bench = false
 [[bin]]
 name = "ttl"
 path = "fuzz_targets/ttl.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shacl"
+path = "fuzz_targets/shacl.rs"
 test = false
 doc = false
 bench = false

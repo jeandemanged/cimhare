@@ -236,4 +236,14 @@ class Cgmes3Test {
             assertTrue(e.getMessage().contains("do not match"), e.getMessage());
         }
     }
+
+    @Test
+    void shapesStayOpen() {
+        try (var shapes = Cgmes3Dataset.shapes()) {
+            assertFalse(shapes.files().isEmpty());
+        }
+        try (var ds = Cgmes3Dataset.read(BE)) {
+            assertFalse(ds.validate().runs().isEmpty());
+        }
+    }
 }

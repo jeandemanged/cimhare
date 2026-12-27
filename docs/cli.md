@@ -80,6 +80,38 @@ for both.
 | `--text` | See all values as text, for queries written for stores that do not know the profiles. |
 | `--timeout SECONDS` | Give up after this time, with exit code 2. |
 
+## `cimhare validate`
+
+Checks a model with SHACL shapes, such as those that ENTSO-E publishes with its profiles.
+
+```
+$ cimhare validate MicroGrid/ --shapes CGMES/SHACL --examples 1
+Violation: IdentifiedObject.mRID-cardinality (27)
+  Missing required property (attribute).
+  in 61970-600-2_SteadyStateHypothesis-AP-Con-Simple-SHACL.ttl
+  BusbarSection urn:uuid:5caf27ed-d2f8-458a-834a-6b3193a982e6  IdentifiedObject.mRID  at least 1 needed, has 0  20210325T1530Z_1D_BE_SSH_001.xml
+  … and 26 more
+
+Not checked:
+  180  sh:sparql is not supported yet
+   18  targets by SPARQL are not supported yet
+    1  sh:length is not a constraint of SHACL
+
+27 results; 67 of 74 shape files are for these files
+```
+
+Each shape file runs on what it is for: those of a profile on each file with that profile, those across profiles on the
+files of each operator, and on the merged model. Rules that are written in SPARQL do not run yet.
+
+Exit code 1 if there is a result that is worse than a warning. What could not be checked does not change the exit code.
+
+| Option | Meaning |
+| --- | --- |
+| `--shapes PATH` | SHACL files in Turtle, or directories and zips with them. Can be repeated. |
+| `--scope instance` | Run all shapes on each file alone, whatever they are for. |
+| `--scope together` | Run all shapes on all files as one model. |
+| `--examples N` | Objects to list for each shape. Default: 3. |
+
 ## `cimhare roundtrip`
 
 Checks that cimhare can read a model and write it back without loss. It writes each
@@ -138,6 +170,7 @@ java: 438 classes, 51 enumerations in generated/java
 | `--java-package PACKAGE` | Root package of the Java code; required for Java |
 | `--no-docs` | Leave out the text of the RDFS files |
 | `--no-profiles` | Leave out the profiles; reading then needs them given |
+| `--shapes PATH` | SHACL shapes to put into the package, so that `validate` needs none given; join several with `+` |
 
 ## JSON
 
@@ -152,6 +185,7 @@ Lists in text output stop after 20 warnings, differences or referrers; JSON has 
 | `inspect --unresolved` | `objects` (`object`, `referrers`, `properties`) |
 | `inspect --conflicts` | `conflicts` (`object`, `class`, `property`, `values` (`file`, `value`)) |
 | `query` | `columns`, `rows` (one list per row, `null` for no value) and `warnings`; for an `ASK`, `answer` and `warnings` |
+| `validate` | `conforms` (no results, and nothing in `not_run`), `results` (`severity`, `shape`, `shape_file`, `name`, `message`, `constraint`, `expected`, `object`, `class`, `property`, `value`, `file`), `runs` (`shape_file`, `scope`, `files`, `results`), `not_run` (`shape_file`, `shape`, `file`, `reason`) |
 | `roundtrip` | `files`, `statements`, `differences` (`file`, `object`, `lost`, `added`) |
 | `profiles` | `profile_sets` (`name`, `diagnostics`, `description`) |
 

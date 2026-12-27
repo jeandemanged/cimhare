@@ -583,6 +583,9 @@ pub enum ReadError {
     /// The inputs contain no model.
     #[error("no model in the inputs")]
     NoModel,
+    /// An input that is not a Turtle file, nor a directory or zip with one, where only these are expected.
+    #[error("{0}: no Turtle file (.ttl)")]
+    NoTurtle(String),
     /// The registry has no set with the name in [`ReadOptions::profile_set`].
     #[error("no profile set named {0}")]
     UnknownProfileSet(String),

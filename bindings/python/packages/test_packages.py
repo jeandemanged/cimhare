@@ -102,6 +102,25 @@ def test_nc25_mrid() -> None:
     assert there.m_rid == there.mrid and there.instances == [ra]
 
 
+def test_validate() -> None:
+    """The shapes come with the package."""
+    from cimhare_entsoe import cgmes3, cgmes24, nc25
+
+    # one file of the Network Codes is not valid Turtle
+    assert [len(p.shapes().files) for p in (cgmes24, cgmes3, nc25)] == [10, 74, 18]
+    assert cgmes3.shapes() is cgmes3.shapes()
+    if not (BE30.exists() and MICRO24.exists() and CO.exists()):
+        pytest.skip("no test data: run ENTSOE/fetch")
+    ds = cgmes3.read(BE30)
+    before = len(ds.validate().results)
+    line = ds.ac_line_segments()[0]
+    line.set_r(-1)
+    after = ds.validate().results
+    assert len(after) == before + 1 and [r.object for r in after if r.value == -1] == [line]
+    assert len(ds.validate(cgmes3.shapes(), instances=[]).results) == 0
+    assert cgmes24.read(MICRO24).validate().runs and nc25.read(CO).validate().runs
+
+
 MODULES = ["cimhare_entsoe.cgmes24", "cimhare_entsoe.cgmes3", "cimhare_entsoe.nc25"]
 
 USE = '''

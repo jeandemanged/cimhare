@@ -873,4 +873,54 @@ class SmallTest {
             assertThrows(IllegalArgumentException.class, () -> defaults.withTimeout(Duration.ZERO));
         }
     }
+
+    private static final String SHAPES = """
+            @prefix sh: <http://www.w3.org/ns/shacl#> . @prefix c: <http://example.org/cim#> . @prefix s: <http://s#> .
+            s:R a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:maxInclusive 1.0 ;
+                sh:message "too much" ; sh:name "R" ; sh:severity sh:Warning .
+            """;
+    private static Shapes shapes(String text) {
+        return Shapes.load(List.of(Input.of("r.ttl", text.getBytes(UTF_8))));
+    }
+
+    @Test
+    void validate() {
+        var together = ValidateOptions.defaults().withScope(ValidateOptions.Scope.TOGETHER);
+        try (var ds = read(); var shapes = shapes(SHAPES)) {
+            assertEquals(List.of(new ShapeFile("r.ttl", null, null)), shapes.files());
+            assertEquals(List.of(), shapes.problems());
+
+            var report = ds.validate(shapes, together);
+            assertFalse(report.conforms());
+            assertEquals(List.of(), report.notRun());
+            var result = report.results().stream().filter(r -> r.iri().equals("_1")).findFirst().orElseThrow();
+            assertEquals(new ValidationResult(ds.get("_1"), "_1", "Line", "Line.r", "http://example.org/cim#Line.r", 1.5,
+                    "Warning", "too much", "must be at most 1.0", "MaxInclusive", "http://s#R", "R", "r.ttl",
+                    ds.instances().get(0)), result);
+            var run = new ShapeRun("r.ttl", "together", ds.instances(), report.results().size());
+            assertEquals(List.of(run), report.runs());
+
+            assertEquals(List.of(), ds.validate(shapes, together.withFiles()).results());
+            assertEquals(report.results(), ds.validate(shapes, together.withThreads(1)).results());
+            try (var other = read()) {
+                var foreign = together.withFiles(other.instances().get(0));
+                assertThrows(IllegalArgumentException.class, () -> ds.validate(shapes, foreign));
+            }
+        }
+    }
+
+    @Test
+    void shapesWithProblems() {
+        var text = SHAPES + "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:pattern 'x' .";
+        try (var ds = read(); var shapes = shapes(text)) {
+            var problem = shapes.problems().get(0);
+            assertEquals(new ShapeProblem("r.ttl", "http://s#P", "sh:pattern is not supported yet"), problem);
+            var options = ValidateOptions.defaults().withScope(ValidateOptions.Scope.INSTANCE);
+            var notRun = ds.validate(shapes, options).notRun();
+            assertEquals(List.of(new NotRun("r.ttl", problem.shape(), null, problem.reason())), notRun);
+        }
+        assertThrows(java.io.UncheckedIOException.class, () -> Shapes.load(Path.of("no/such.ttl")));
+        assertThrows(FormatException.class, () -> Shapes.load(DATA.resolve("rdfs")));
+        assertThrows(IllegalArgumentException.class, () -> ValidateOptions.defaults().withThreads(-1));
+    }
 }

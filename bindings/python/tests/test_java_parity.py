@@ -53,6 +53,7 @@ RENAMED = {
     "Targets": "CimObjects",
     "load_profiles": "ProfileSet.load",
     "read": "Dataset.read",
+    "load_shapes": "Shapes.load",
 }
 # what only Python has, and why
 PYTHON_ONLY = {
@@ -62,6 +63,7 @@ PYTHON_ONLY = {
     "PropertyRef": "as ProfileSet.classes",
     "Objects.to_arrow": "an Arrow table in memory would need the Arrow library as a dependency",
     "QueryResult.to_arrow": "as Objects.to_arrow",
+    "Report.to_arrow": "as Objects.to_arrow",
     "QueryResult.index": "indexOf of List",
     "QueryResult.count": "a stream",
     "ProfileError": "a FormatException in Java",
@@ -78,6 +80,8 @@ JAVA_ONLY = {
     "ReadOptions": "the keyword arguments of read",
     "WriteOptions": "the keyword arguments of write",
     "QueryOptions": "the keyword arguments of query",
+    "ValidateOptions": "the keyword arguments of validate",
+    "Shapes.close": "the garbage collector",
     "QueryResult.get": "[]",
     "QueryResult.size": "len()",
     "Row.get": "[]",

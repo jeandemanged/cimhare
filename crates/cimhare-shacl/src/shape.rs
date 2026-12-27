@@ -1,0 +1,684 @@
+// SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+//! Shapes, compiled from the triples of a file.
+
+use crate::graph::{Graph, SH, TYPE, iri, literal};
+use hashbrown::{HashMap, HashSet};
+use oxrdf::Term;
+use std::cell::Cell;
+use std::hash::Hash;
+
+/// How serious a result is.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Severity {
+    /// `sh:Info`.
+    Info,
+    /// `sh:Warning`.
+    Warning,
+    /// `sh:Violation`, also for shapes that give none.
+    Violation,
+    /// Another one, by its IRI.
+    Other(String),
+}
+impl Severity {
+    /// `Info`, `Warning`, `Violation`, or the IRI of another one.
+    pub fn name(&self) -> &str {
+        match self {
+            Severity::Info => "Info",
+            Severity::Warning => "Warning",
+            Severity::Violation => "Violation",
+            Severity::Other(iri) => iri,
+        }
+    }
+}
+
+/// Ways from a node to others. `T` is how terms are kept.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Path<T> {
+    Property(T),
+    Inverse(Box<Path<T>>),
+    Sequence(Vec<Path<T>>),
+    Alternative(Vec<Path<T>>),
+}
+
+/// What a node can be, for `sh:nodeKind`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Kinds {
+    pub iri: bool,
+    pub blank: bool,
+    pub literal: bool,
+}
+
+/// The place of a shape in its file.
+pub(crate) type ShapeId = u32;
+
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Rule<T: Eq + Hash> {
+    MinCount(u64),
+    MaxCount(u64),
+    /// By IRI.
+    Datatype(String),
+    NodeKind(Kinds),
+    Class(T),
+    In(HashSet<T>),
+    HasValue(T),
+    MinInclusive(T),
+    MinExclusive(T),
+    MaxInclusive(T),
+    MaxExclusive(T),
+    MinLength(u64),
+    MaxLength(u64),
+    LessThan(T),
+    LessThanOrEquals(T),
+    And(Vec<ShapeId>),
+    Or(Vec<ShapeId>),
+    Xone(Vec<ShapeId>),
+    Not(ShapeId),
+    Node(ShapeId),
+    Property(ShapeId),
+    Closed(HashSet<T>),
+    Qualified {
+        shape: ShapeId,
+        min: Option<u64>,
+        max: Option<u64>,
+    },
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Target<T> {
+    Node(T),
+    Class(T),
+    SubjectsOf(T),
+    ObjectsOf(T),
+}
+
+impl<T> Path<T> {
+    pub fn map<U>(&self, f: &mut impl FnMut(&T) -> U) -> Path<U> {
+        match self {
+            Path::Property(p) => Path::Property(f(p)),
+            Path::Inverse(p) => Path::Inverse(Box::new(p.map(f))),
+            Path::Sequence(all) => Path::Sequence(all.iter().map(|p| p.map(f)).collect()),
+            Path::Alternative(all) => Path::Alternative(all.iter().map(|p| p.map(f)).collect()),
+        }
+    }
+}
+impl<T: Eq + Hash> Rule<T> {
+    pub fn map<U: Eq + Hash>(&self, f: &mut impl FnMut(&T) -> U) -> Rule<U> {
+        use Rule as R;
+        match self {
+            R::MinCount(n) => R::MinCount(*n),
+            R::MaxCount(n) => R::MaxCount(*n),
+            R::Datatype(d) => R::Datatype(d.clone()),
+            R::NodeKind(k) => R::NodeKind(*k),
+            R::Class(c) => R::Class(f(c)),
+            R::In(all) => R::In(all.iter().map(f).collect()),
+            R::HasValue(v) => R::HasValue(f(v)),
+            R::MinInclusive(v) => R::MinInclusive(f(v)),
+            R::MinExclusive(v) => R::MinExclusive(f(v)),
+            R::MaxInclusive(v) => R::MaxInclusive(f(v)),
+            R::MaxExclusive(v) => R::MaxExclusive(f(v)),
+            R::MinLength(n) => R::MinLength(*n),
+            R::MaxLength(n) => R::MaxLength(*n),
+            R::LessThan(p) => R::LessThan(f(p)),
+            R::LessThanOrEquals(p) => R::LessThanOrEquals(f(p)),
+            R::And(all) => R::And(all.clone()),
+            R::Or(all) => R::Or(all.clone()),
+            R::Xone(all) => R::Xone(all.clone()),
+            R::Not(s) => R::Not(*s),
+            R::Node(s) => R::Node(*s),
+            R::Property(s) => R::Property(*s),
+            R::Closed(all) => R::Closed(all.iter().map(f).collect()),
+            R::Qualified { shape, min, max } => R::Qualified {
+                shape: *shape,
+                min: *min,
+                max: *max,
+            },
+        }
+    }
+    /// The shapes that it refers to.
+    pub fn shapes(&self) -> Vec<ShapeId> {
+        use Rule as R;
+        match self {
+            R::And(all) | R::Or(all) | R::Xone(all) => all.clone(),
+            R::Not(s) | R::Node(s) | R::Property(s) => vec![*s],
+            R::Qualified { shape, .. } => vec![*shape],
+            _ => vec![],
+        }
+    }
+    /// The name of its constraint component in SHACL, without `ConstraintComponent`.
+    pub fn component(&self) -> &'static str {
+        use Rule as R;
+        match self {
+            R::MinCount(_) => "MinCount",
+            R::MaxCount(_) => "MaxCount",
+            R::Datatype(_) => "Datatype",
+            R::NodeKind(_) => "NodeKind",
+            R::Class(_) => "Class",
+            R::In(_) => "In",
+            R::HasValue(_) => "HasValue",
+            R::MinInclusive(_) => "MinInclusive",
+            R::MinExclusive(_) => "MinExclusive",
+            R::MaxInclusive(_) => "MaxInclusive",
+            R::MaxExclusive(_) => "MaxExclusive",
+            R::MinLength(_) => "MinLength",
+            R::MaxLength(_) => "MaxLength",
+            R::LessThan(_) => "LessThan",
+            R::LessThanOrEquals(_) => "LessThanOrEquals",
+            R::And(_) => "And",
+            R::Or(_) => "Or",
+            R::Xone(_) => "Xone",
+            R::Not(_) => "Not",
+            R::Node(_) => "Node",
+            R::Property(_) => "Property",
+            R::Closed(_) => "Closed",
+            R::Qualified { .. } => "QualifiedValueShape",
+        }
+    }
+}
+
+/// One shape.
+#[derive(Clone, Debug)]
+pub(crate) struct Shape {
+    pub label: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub severity: Severity,
+    pub message: Option<String>,
+    pub path: Option<Path<Term>>,
+    pub rules: Vec<Rule<Term>>,
+}
+
+/// Something of a shape that is not checked, and why.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Skipped {
+    pub shape: String,
+    pub reason: String,
+}
+
+/// The shapes of a file with those it imports.
+#[derive(Clone, Default, Debug)]
+pub(crate) struct Compiled {
+    pub shapes: Vec<Shape>,
+    /// Shapes with targets.
+    pub roots: Vec<(ShapeId, Vec<Target<Term>>)>,
+    pub skipped: Vec<Skipped>,
+}
+
+/// Everything of SHACL Core that needs no check of its own.
+const DESCRIBING: [&str; 14] = [
+    "path",
+    "name",
+    "description",
+    "group",
+    "order",
+    "message",
+    "severity",
+    "deactivated",
+    "defaultValue",
+    "ignoredProperties",
+    "targetNode",
+    "targetClass",
+    "targetSubjectsOf",
+    "targetObjectsOf",
+];
+/// What a shape can have several of, which all hold.
+const SEVERAL: [&str; 11] = [
+    "class",
+    "hasValue",
+    "lessThan",
+    "lessThanOrEquals",
+    "and",
+    "or",
+    "xone",
+    "not",
+    "node",
+    "property",
+    "qualifiedValueShape",
+];
+/// What else a shape can have but is not checked yet.
+const LATER: [&str; 10] = [
+    "sparql",
+    "target",
+    "pattern",
+    "languageIn",
+    "uniqueLang",
+    "equals",
+    "disjoint",
+    "js",
+    "expression",
+    "rule",
+];
+
+struct Compiler<'g> {
+    graph: &'g Graph,
+    out: Compiled,
+    /// `None` while it is being compiled.
+    known: HashMap<Term, Option<Result<ShapeId, String>>>,
+    /// How many shapes are being compiled, one inside the other.
+    depth: usize,
+    /// For each shape, how many are inside each other in it, with itself.
+    heights: Vec<usize>,
+    /// Steps of the paths of the shape that is being compiled.
+    steps: Cell<usize>,
+}
+/// Parts of a path that refer to the same one more than once can make a short file very long.
+const LONGEST_PATH: usize = 1_000;
+/// Deeper than any real file; checking takes as many nested calls.
+const DEEPEST: usize = 100;
+const QUERIED: &str = "targets by SPARQL are not supported yet";
+
+/// Compiles the shapes with targets, but those of `elsewhere`, and all that they refer to.
+pub(crate) fn compile(graph: &Graph, elsewhere: &HashSet<Term>) -> Compiled {
+    let mut c = Compiler {
+        graph,
+        out: Compiled::default(),
+        known: HashMap::new(),
+        depth: 0,
+        heights: vec![],
+        steps: Cell::new(0),
+    };
+    for s in graph.subjects().filter(|s| !elsewhere.contains(*s)) {
+        c.root(s);
+    }
+    c.out
+}
+
+fn too_deep() -> String {
+    format!("more than {DEEPEST} shapes inside each other")
+}
+/// The IRI, or the label of a blank node.
+fn label(t: &Term) -> String {
+    match t {
+        Term::NamedNode(n) => n.as_str().to_owned(),
+        t => t.to_string(),
+    }
+}
+/// Shorter, for messages.
+pub(crate) fn local(iri: &str) -> &str {
+    iri.rsplit(['#', '/']).next().unwrap_or(iri)
+}
+fn number(t: &Term) -> Result<u64, String> {
+    let n = literal(t).and_then(|l| l.value().trim().parse().ok());
+    n.ok_or_else(|| format!("{t} is not a number of values or characters"))
+}
+fn boolean(t: &Term) -> bool {
+    literal(t).is_some_and(|l| matches!(l.value().trim(), "true" | "1"))
+}
+fn property(t: &Term) -> Result<Term, String> {
+    iri(t).ok_or_else(|| format!("{t} is not a property"))?;
+    Ok(t.clone())
+}
+
+fn targets(g: &Graph, s: &Term) -> Vec<Target<Term>> {
+    let mut targets = vec![];
+    let node = |t: &Term| t.clone();
+    targets.extend(g.sh(s, "targetNode").map(node).map(Target::Node));
+    targets.extend(g.sh(s, "targetClass").map(node).map(Target::Class));
+    let subjects = g.sh(s, "targetSubjectsOf").map(node);
+    targets.extend(subjects.map(Target::SubjectsOf));
+    targets.extend(g.sh(s, "targetObjectsOf").map(node).map(Target::ObjectsOf));
+    let is_shape = g.has_type(s, SH, "NodeShape") || g.has_type(s, SH, "PropertyShape");
+    if is_shape && g.has_type(s, "http://www.w3.org/2000/01/rdf-schema#", "Class") {
+        targets.push(Target::Class(s.clone()));
+    }
+    targets
+}
+/// The shapes to which a graph gives targets.
+pub(crate) fn targeted(g: &Graph) -> impl Iterator<Item = &Term> {
+    g.subjects()
+        .filter(|s| !targets(g, s).is_empty() || g.sh(s, "target").next().is_some())
+}
+
+impl Compiler<'_> {
+    fn skip(&mut self, s: &Term, reason: impl Into<String>) {
+        let skipped = Skipped {
+            shape: label(s),
+            reason: reason.into(),
+        };
+        if !self.out.skipped.contains(&skipped) {
+            self.out.skipped.push(skipped);
+        }
+    }
+
+    fn root(&mut self, s: &Term) {
+        let g = self.graph;
+        let targets = targets(g, s);
+        let queried = g.sh(s, "target").next().is_some();
+        if targets.is_empty() && !queried || self.is_off(s) {
+            return;
+        }
+        if queried {
+            self.skip(s, QUERIED);
+        }
+        if targets.is_empty() {
+            return;
+        }
+        match self.shape(s) {
+            Ok(id) => self.out.roots.push((id, targets)),
+            Err(e) => self.skip(s, e),
+        }
+    }
+    fn is_off(&self, s: &Term) -> bool {
+        self.graph.sh(s, "deactivated").any(boolean)
+    }
+
+    /// The shape for a node. An error means that nothing of it can be checked.
+    fn shape(&mut self, s: &Term) -> Result<ShapeId, String> {
+        match self.known.get(s) {
+            Some(Some(Ok(id))) if self.depth + self.heights[*id as usize] > DEEPEST => {
+                return Err(too_deep());
+            }
+            Some(Some(known)) => return known.clone(),
+            Some(None) => return Err(format!("{} refers to itself", local(&label(s)))),
+            None => {}
+        }
+        if self.depth >= DEEPEST {
+            return Err(too_deep());
+        }
+        self.known.insert(s.clone(), None);
+        self.depth += 1;
+        let made = self.make(s);
+        self.depth -= 1;
+        self.known.insert(s.clone(), Some(made.clone()));
+        made
+    }
+    fn make(&mut self, s: &Term) -> Result<ShapeId, String> {
+        let g = self.graph;
+        let about = g.of(s);
+        if !about.iter().any(|(p, _)| p.as_str().starts_with(SH)) {
+            return Err(format!("{} is not a shape", local(&label(s))));
+        }
+        // ENTSO-E's files for CGMES 2.4.15 define some shapes twice, with the same path
+        let mut paths = vec![];
+        self.steps.set(0);
+        for p in g.sh(s, "path") {
+            let p = self.path(p, 0)?;
+            if !paths.contains(&p) {
+                paths.push(p);
+            }
+        }
+        let path = match (paths.pop(), paths.pop()) {
+            (Some(p), None) => Some(p),
+            (None, _) if g.has_type(s, SH, "PropertyShape") => {
+                return Err("a property shape without sh:path".into());
+            }
+            (None, _) => None,
+            _ => return Err("more than one sh:path, not the same".into()),
+        };
+        let text = |name: &'static str| -> Option<String> {
+            let all: Vec<_> = g.sh(s, name).filter_map(literal).collect();
+            let english = |l: &&&oxrdf::Literal| l.language().is_none_or(|l| l.starts_with("en"));
+            let one = all.iter().find(english).or(all.first());
+            one.map(|l| l.value().trim().to_owned())
+        };
+        let severity = match g.sh(s, "severity").next() {
+            Some(Term::NamedNode(n)) => match n.as_str().strip_prefix(SH) {
+                Some("Info") => Severity::Info,
+                Some("Warning") => Severity::Warning,
+                Some("Violation") => Severity::Violation,
+                _ => Severity::Other(n.as_str().to_owned()),
+            },
+            _ => Severity::Violation,
+        };
+        let mut shape = Shape {
+            label: label(s),
+            name: text("name"),
+            description: text("description"),
+            severity,
+            message: text("message"),
+            path,
+            rules: vec![],
+        };
+        let mut single: Vec<(&str, Rule<Term>)> = vec![];
+        let mut unclear = vec![];
+        for (p, o) in about {
+            let Some(name) = p.as_str().strip_prefix(SH) else {
+                continue;
+            };
+            if DESCRIBING.contains(&name) {
+                continue;
+            }
+            match self.rule(s, name, o, shape.path.as_ref()) {
+                Ok(Some(rule)) if SEVERAL.contains(&name) => shape.rules.push(rule),
+                Ok(Some(rule)) => match single.iter().find(|r| r.0 == name) {
+                    None => single.push((name, rule)),
+                    Some((_, same)) if *same == rule => {}
+                    Some(_) => unclear.push(name),
+                },
+                Ok(None) => {}
+                Err(e) => self.skip(s, e),
+            }
+        }
+        single.retain(|r| !unclear.contains(&r.0));
+        shape.rules.extend(single.into_iter().map(|r| r.1));
+        unclear.dedup();
+        for name in unclear {
+            self.skip(s, format!("more than one sh:{name}, not the same"));
+        }
+        let inside = shape.rules.iter().flat_map(Rule::shapes);
+        let inside = inside.map(|id| self.heights[id as usize]).max();
+        self.heights.push(1 + inside.unwrap_or(0));
+        self.out.shapes.push(shape);
+        Ok(self.out.shapes.len() as ShapeId - 1)
+    }
+
+    /// `None` if there is nothing to check.
+    fn rule(
+        &mut self,
+        s: &Term,
+        name: &str,
+        o: &Term,
+        path: Option<&Path<Term>>,
+    ) -> Result<Option<Rule<Term>>, String> {
+        use Rule as R;
+        let counts = matches!(
+            name,
+            "minCount" | "maxCount" | "lessThan" | "lessThanOrEquals"
+        );
+        if counts && path.is_none() {
+            return Err(format!("sh:{name} without sh:path"));
+        }
+        let value = || match literal(o) {
+            Some(_) => Ok(o.clone()),
+            None => Err(format!("sh:{name} is not a value")),
+        };
+        Ok(Some(match name {
+            "minCount" => match number(o)? {
+                0 => return Ok(None),
+                n => R::MinCount(n),
+            },
+            "maxCount" => R::MaxCount(number(o)?),
+            "datatype" => match iri(o) {
+                Some(d) => R::Datatype(d.as_str().to_owned()),
+                None => return Err("sh:datatype is not a type".into()),
+            },
+            "nodeKind" => {
+                let kind = iri(o).and_then(|n| n.as_str().strip_prefix(SH));
+                let of = |iri, blank, literal| {
+                    R::NodeKind(Kinds {
+                        iri,
+                        blank,
+                        literal,
+                    })
+                };
+                match kind {
+                    Some("IRI") => of(true, false, false),
+                    Some("BlankNode") => of(false, true, false),
+                    Some("Literal") => of(false, false, true),
+                    Some("BlankNodeOrIRI") => of(true, true, false),
+                    Some("BlankNodeOrLiteral") => of(false, true, true),
+                    Some("IRIOrLiteral") => of(true, false, true),
+                    _ => return Err(format!("{o} is not a kind of node")),
+                }
+            }
+            "class" => R::Class(property(o).map_err(|_| "sh:class is not a class")?),
+            "in" => {
+                let all = self.graph.list(o).ok_or("sh:in is not a list")?;
+                if all.is_empty() && path.is_some_and(ends_in_type) {
+                    // it would reject everything: ENTSO-E has one, for want of classes to list
+                    return Err("sh:in allows no class at all, so it is left out".into());
+                }
+                R::In(all.into_iter().collect())
+            }
+            "hasValue" => R::HasValue(o.clone()),
+            "minInclusive" => R::MinInclusive(value()?),
+            "minExclusive" => R::MinExclusive(value()?),
+            "maxInclusive" => R::MaxInclusive(value()?),
+            "maxExclusive" => R::MaxExclusive(value()?),
+            "minLength" => R::MinLength(number(o)?),
+            "maxLength" => R::MaxLength(number(o)?),
+            "lessThan" => R::LessThan(property(o)?),
+            "lessThanOrEquals" => R::LessThanOrEquals(property(o)?),
+            "and" => R::And(self.shapes(name, o)?),
+            "or" => R::Or(self.shapes(name, o)?),
+            "xone" => R::Xone(self.shapes(name, o)?),
+            "not" if self.is_off(o) => return Err("sh:not of a deactivated shape".into()),
+            "not" => R::Not(self.complete(name, o)?),
+            "node" if self.is_off(o) => return Ok(None),
+            "node" => R::Node(self.complete(name, o)?),
+            "property" if self.is_off(o) => return Ok(None),
+            "property" => {
+                let id = self.shape(o)?;
+                if self.out.shapes[id as usize].path.is_none() {
+                    return Err(format!("{} has no sh:path", local(&label(o))));
+                }
+                R::Property(id)
+            }
+            "closed" => match boolean(o) {
+                true => R::Closed(self.allowed(s)?),
+                false => return Ok(None),
+            },
+            "qualifiedValueShape" => {
+                let limit = |name| self.graph.sh(s, name).next().map(number).transpose();
+                let (min, max) = (limit("qualifiedMinCount")?, limit("qualifiedMaxCount")?);
+                let apart = self
+                    .graph
+                    .sh(s, "qualifiedValueShapesDisjoint")
+                    .any(boolean);
+                if apart {
+                    return Err("sh:qualifiedValueShapesDisjoint is not supported yet".into());
+                }
+                if path.is_none() {
+                    return Err("sh:qualifiedValueShape without sh:path".into());
+                }
+                if self.is_off(o) {
+                    return Err("sh:qualifiedValueShape with a deactivated shape".into());
+                }
+                let shape = self.complete(name, o)?;
+                R::Qualified { shape, min, max }
+            }
+            // read with the one above
+            "qualifiedMinCount" | "qualifiedMaxCount" | "qualifiedValueShapesDisjoint" => {
+                let none = self.graph.sh(s, "qualifiedValueShape").next().is_none();
+                match none {
+                    true => return Err(format!("sh:{name} without sh:qualifiedValueShape")),
+                    false => return Ok(None),
+                }
+            }
+            "uniqueLang" if !boolean(o) => return Ok(None),
+            // part of sh:pattern
+            "flags" => return Ok(None),
+            name if LATER.contains(&name) => {
+                return Err(format!("sh:{name} is not supported yet"));
+            }
+            _ => return Err(format!("sh:{name} is not a constraint of SHACL")),
+        }))
+    }
+    fn shapes(&mut self, name: &str, o: &Term) -> Result<Vec<ShapeId>, String> {
+        let list = self.graph.list(o);
+        let list = list.ok_or_else(|| format!("sh:{name} is not a list"))?;
+        // a deactivated shape accepts everything
+        if list.iter().any(|s| self.is_off(s)) {
+            if name != "and" {
+                return Err(format!("sh:{name} with a deactivated shape"));
+            }
+            let on: Vec<_> = list.into_iter().filter(|s| !self.is_off(s)).collect();
+            return on.iter().map(|s| self.complete(name, s)).collect();
+        }
+        list.iter().map(|s| self.complete(name, s)).collect()
+    }
+    /// A shape inside another: if a part of it cannot be checked, it cannot be said whether a node conforms.
+    fn complete(&mut self, name: &str, s: &Term) -> Result<ShapeId, String> {
+        let id = self.shape(s).map_err(|e| format!("sh:{name}: {e}"))?;
+        // also of shapes that were compiled before, for something else
+        let inside = self.labels(id);
+        let mut all = self.out.skipped.iter();
+        match all.find(|x| x.reason != QUERIED && inside.contains(&x.shape)) {
+            None => Ok(id),
+            Some(m) => Err(format!("sh:{name}: {}", m.reason)),
+        }
+    }
+    /// Of a shape and those in it.
+    fn labels(&self, id: ShapeId) -> HashSet<String> {
+        let (mut out, mut open) = (HashSet::new(), vec![id]);
+        while let Some(id) = open.pop() {
+            let shape = &self.out.shapes[id as usize];
+            if !out.insert(shape.label.clone()) {
+                continue;
+            }
+            for r in &shape.rules {
+                open.extend(r.shapes());
+            }
+        }
+        out
+    }
+
+    /// The properties that a closed shape allows.
+    fn allowed(&self, s: &Term) -> Result<HashSet<Term>, String> {
+        let g = self.graph;
+        let mut all = HashSet::new();
+        for list in g.sh(s, "ignoredProperties") {
+            let list = g.list(list);
+            all.extend(list.ok_or("sh:ignoredProperties is not a list")?);
+        }
+        for p in g.sh(s, "property") {
+            all.extend(g.sh(p, "path").filter(|p| iri(p).is_some()).cloned());
+        }
+        Ok(all)
+    }
+
+    fn path(&self, t: &Term, depth: usize) -> Result<Path<Term>, String> {
+        if depth > 20 {
+            return Err("sh:path is too deep".into());
+        }
+        self.steps.set(self.steps.get() + 1);
+        if self.steps.get() > LONGEST_PATH {
+            return Err("sh:path is too long".into());
+        }
+        if iri(t).is_some_and(|n| !n.as_str().ends_with("#nil")) {
+            return Ok(Path::Property(t.clone()));
+        }
+        let inner = |x: &Term| self.path(x, depth + 1);
+        let of = self.graph.of(t);
+        let single = |name: &str| {
+            let mut all = of
+                .iter()
+                .filter(|x| x.0.as_str().strip_prefix(SH) == Some(name));
+            all.next().map(|x| &x.1)
+        };
+        if let Some(p) = single("inversePath") {
+            return Ok(Path::Inverse(Box::new(inner(p)?)));
+        }
+        let list = |t: &Term| {
+            let all = self.graph.list(t).filter(|l| !l.is_empty());
+            let all = all.ok_or("sh:path is not a list of paths")?;
+            all.iter().map(inner).collect::<Result<Vec<_>, _>>()
+        };
+        if let Some(all) = single("alternativePath") {
+            return Ok(Path::Alternative(list(all)?));
+        }
+        for name in ["zeroOrMorePath", "oneOrMorePath", "zeroOrOnePath"] {
+            if single(name).is_some() {
+                return Err(format!("sh:{name} is not supported yet"));
+            }
+        }
+        Ok(Path::Sequence(list(t)?))
+    }
+}
+fn ends_in_type(p: &Path<Term>) -> bool {
+    match p {
+        Path::Property(p) => iri(p).is_some_and(|n| n.as_str() == TYPE),
+        Path::Sequence(all) => all.last().is_some_and(ends_in_type),
+        _ => false,
+    }
+}

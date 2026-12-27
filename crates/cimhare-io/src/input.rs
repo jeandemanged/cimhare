@@ -102,7 +102,6 @@ impl<R: Read> BufRead for Guard<R> {
 }
 
 impl Source<'_> {
-    /// Calls `f` with the content of the file.
     /// The whole content.
     pub fn bytes(&self) -> Result<Vec<u8>, ReadError> {
         self.open(|r| {
@@ -111,6 +110,7 @@ impl Source<'_> {
             Ok(v)
         })
     }
+    /// Calls `f` with the content of the file.
     pub fn open<T>(
         &self,
         f: impl FnOnce(&mut dyn BufRead) -> Result<T, ReadError>,
@@ -156,6 +156,81 @@ fn is_shadow(name: &str) -> bool {
     name.rsplit(['/', '\\'])
         .next()
         .is_some_and(|n| n.starts_with("._"))
+}
+
+/// Name and content of all Turtle files in the inputs, for files that are not models, such as SHACL shapes. Of
+/// directories, also what is in directories inside; other files in directories and zips are left out. Bytes whose name
+/// has no known extension are Turtle.
+///
+/// # Errors
+/// If an input cannot be read, or has no Turtle file.
+pub fn turtle_files(inputs: &[Input]) -> Result<Vec<(String, Vec<u8>)>, ReadError> {
+    fn find(dir: &Path, out: &mut Vec<Input>) -> io::Result<()> {
+        let all: io::Result<Vec<_>> = std::fs::read_dir(dir)?.collect();
+        let mut all = all?;
+        all.sort_by_key(|e| e.file_name());
+        for e in all {
+            let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+            // not through links, which can lead back
+            if e.file_type()?.is_dir() {
+                find(&p, out)?;
+            } else if !is_shadow(&name)
+                && (is_zip(&name, &[]) || Format::detect(&name, &[]) == Some(Format::Turtle))
+            {
+                out.push(Input::Path(p));
+            }
+        }
+        Ok(())
+    }
+    let mut out = vec![];
+    // the first input without any
+    let mut without = None;
+    for i in inputs {
+        let before = out.len();
+        let name = match i {
+            Input::Path(p) => p.display().to_string(),
+            Input::Bytes { name, .. } => name.clone(),
+        };
+        match i {
+            Input::Path(p) if p.is_dir() => {
+                let mut all = vec![];
+                find(p, &mut all).map_err(io_error(&name))?;
+                turtle(&all, &mut out)?;
+            }
+            i => turtle(std::slice::from_ref(i), &mut out)?,
+        }
+        if out.len() == before {
+            without.get_or_insert(name);
+        }
+    }
+    match without {
+        _ if out.is_empty() => Err(ReadError::NoModel),
+        Some(name) => Err(ReadError::NoTurtle(name)),
+        None => Ok(out),
+    }
+}
+fn turtle(inputs: &[Input], out: &mut Vec<(String, Vec<u8>)>) -> Result<(), ReadError> {
+    for i in inputs {
+        if let Input::Bytes { name, data } = i
+            && Format::detect(name, &[]).is_none()
+            && !is_zip(name, data)
+        {
+            out.push((name.clone(), data.clone()));
+            continue;
+        }
+        let sources = match collect(std::slice::from_ref(i), None) {
+            // a zip with something else
+            Err(ReadError::NoModel) => continue,
+            all => all?,
+        };
+        for s in sources {
+            if s.format == Format::Turtle {
+                let data = s.bytes()?;
+                out.push((s.name, data));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// All model files, in input order.

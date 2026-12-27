@@ -36,6 +36,7 @@ pub use difference::{Applied, DifferenceConflict, DifferenceOptions, OnConflict,
 pub use export::{Base, write_differences};
 pub use format::Format;
 pub use header::{Header, HeaderField, NewModel, add_model, peek, set_header_field};
+pub use input::turtle_files;
 pub use read::{
     Input, Loaded, Mode, ReadError, ReadOptions, Warning, WarningKind, read, read_more,
 };

@@ -1,0 +1,231 @@
+// SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+//! Checks a [`Dataset`] with SHACL shapes, without a copy of it as RDF.
+//!
+//! ```no_run
+//! # fn f(ds: &cimhare_store::Dataset) -> Result<(), cimhare_shacl::ShapesError> {
+//! use cimhare_io::Input;
+//! use cimhare_shacl::{Shapes, ValidateOptions, validate};
+//! use std::sync::Arc;
+//!
+//! let shapes = Arc::new(Shapes::load(&[Input::path("CGMES/SHACL")])?);
+//! let report = validate(ds, &shapes, &ValidateOptions::default());
+//! for r in report.results() {
+//!     println!("{} {} {}", r.severity().name(), r.object(ds), r.message());
+//! }
+//! # Ok(()) }
+//! ```
+//!
+//! # What runs on what
+//!
+//! The files of ENTSO-E are not one graph of shapes for one graph of data: what is mandatory in EQ is not in DY,
+//! and a rule for one file is wrong for all files together. So each shape file is used by itself, on what it is
+//! for, which its name and the headers of the instances say:
+//!
+//! - **One instance:** the shapes of a profile, on each instance with that profile. For equipment, the classes of
+//!   referenced objects are looked up in all equipment and boundary files, and for `sh:class` in all files.
+//! - **One operator's model:** `NotSolvedMAS`, and `SolvedMAS` if there is an SV. An EQ with its boundary, SSH,
+//!   TP and SV, as the headers put them together. An SSH and the one that supersedes it make one model each.
+//! - **Also the merged model:** `CrossProfile` and `InverseAssociation`. In it, each SSH is replaced by the one that
+//!   supersedes it.
+//!
+//! [`Report::runs`] has what ran, and [`Report::not_run`] what could not. [`ValidateOptions::scope`] chooses
+//! instead.
+//!
+//! # What it can check
+//!
+//! The parts of SHACL Core that ENTSO-E uses. Not yet: `sh:sparql`, targets by SPARQL, `sh:pattern`, `sh:equals`,
+//! `sh:disjoint`, `sh:languageIn`, `sh:uniqueLang` and paths with `*`, `+` and `?`. Shapes with these are in
+//! [`Report::not_run`]. `sh:class` accepts the subclasses of the profile set.
+//! `sh:targetClass` selects them too, but not those that the shapes for the same profile list as targets of their
+//! own: ENTSO-E's shapes for `RegulatingControl` are wrong for `TapChangerControl`, which has others.
+//! For `sh:nodeKind`, text that is an IRI is both a literal and an IRI, as files write it either way.
+
+mod check;
+mod graph;
+mod load;
+mod plan;
+mod report;
+mod shape;
+
+pub use load::{Kind, ShapeFile, ShapeInfo, ShapeProblem, Shapes, ShapesError};
+pub use report::{NotRun, Report, Run, Scope, ValidateOptions, ValidationResult};
+pub use shape::Severity;
+
+use check::{Bound, Check, Known, Raw};
+use cimhare_query::Triples;
+use cimhare_store::{Dataset, InstanceId, ObjectId};
+use hashbrown::{HashMap, HashSet};
+use oxrdf::Term;
+use report::Found;
+use shape::{Compiled, Path, Target};
+use std::sync::Arc;
+
+/// Checks a dataset.
+pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -> Report {
+    let everything: Vec<InstanceId> = match &options.instances {
+        Some(all) => {
+            let mut seen = HashSet::new();
+            all.iter().copied().filter(|i| seen.insert(*i)).collect()
+        }
+        None => ds.instances().map(|i| i.id()).collect(),
+    };
+    let (mut runs, mut not_run) = plan::plan(ds, shapes, &everything, options.scope);
+    drop_foreign(ds, shapes, &mut runs, &mut not_run);
+    // an instance that nothing ran on would seem to conform
+    let mut told: HashSet<InstanceId> = runs.iter().flat_map(|r| &r.instances).copied().collect();
+    told.extend(not_run.iter().filter_map(|n| n.instance));
+    let left = everything.iter().filter(|i| !told.contains(*i));
+    not_run.extend(left.map(|i| NotRun {
+        file: None,
+        shape: None,
+        instance: Some(*i),
+        reason: "none of the shapes are for it".into(),
+    }));
+    let threads = match options.threads {
+        0 => std::thread::available_parallelism().map_or(1, usize::from),
+        n => n,
+    };
+    let roots = |r: &Run| shapes.files[r.file].compiled.roots.len();
+    let tasks: Vec<(usize, usize)> = (0..runs.len())
+        .flat_map(|n| (0..roots(&runs[n])).map(move |root| (n, root)))
+        .collect();
+    // tasks next to each other use the same shapes and instances
+    const TOGETHER: usize = 8;
+    let results = load::in_parallel_with(
+        tasks.len().div_ceil(TOGETHER),
+        threads,
+        || (Triples::new(ds), HashMap::new()),
+        |(triples, bound), n| {
+            let mut out = vec![];
+            let end = ((n + 1) * TOGETHER).min(tasks.len());
+            for (run, root) in &tasks[n * TOGETHER..end] {
+                let r = &runs[*run];
+                let file = &shapes.files[r.file];
+                let bound = bound.entry(r.file).or_insert_with(|| {
+                    let others = shapes.files.iter();
+                    let others = others.filter(|o| !file.is_implicit() && o.goes_with(file));
+                    Bound::new(&file.compiled, others.flat_map(ShapeFile::classes), triples)
+                });
+                debug_assert!(*root < bound.roots());
+                let check = Check {
+                    triples,
+                    shapes: bound,
+                    part: &triples.part(&r.instances),
+                    types: &triples.part(&r.types),
+                    all: &triples.part(&everything),
+                    known: Known::default(),
+                };
+                check.root(*root, &mut |raw| {
+                    out.push(found(ds, triples, r, *run, raw));
+                });
+            }
+            out
+        },
+    );
+    // two shapes with targets can share one for a property
+    let mut seen = HashSet::new();
+    let mut all = vec![];
+    for f in results.into_iter().flatten() {
+        if seen.insert(f.key()) {
+            runs[f.run].results += 1;
+            all.push(f);
+        }
+    }
+    Report::new(shapes.clone(), all, runs, not_run)
+}
+
+fn found<'d>(ds: &Dataset, t: &Triples<'d>, r: &Run, run: usize, raw: Raw<'d>) -> Found {
+    let focus = t.cell(&raw.focus);
+    let instance = match (&r.instances[..], &focus) {
+        ([one], _) => Some(*one),
+        (all, cimhare_query::Cell::Object(o)) => home(ds, *o, all),
+        _ => None,
+    };
+    Found {
+        run,
+        file: r.file,
+        shape: raw.shape,
+        rule: raw.rule,
+        component: raw.component,
+        class: match &focus {
+            cimhare_query::Cell::Object(o) => ds
+                .object_by_id(*o)
+                .class()
+                .map(|c| c.local_name().to_owned()),
+            _ => None,
+        },
+        focus,
+        value: raw.value.map(|v| t.cell(&v)),
+        property: raw.property.map(|p| t.text(&p)),
+        count: raw.count,
+        instance,
+    }
+}
+/// The instance that defines an object, or the first one that says something about it.
+fn home(ds: &Dataset, o: ObjectId, among: &[InstanceId]) -> Option<InstanceId> {
+    let object = ds.object_by_id(o);
+    let said: Vec<_> = object
+        .fragments()
+        .filter(|f| among.contains(&f.instance().id()))
+        .collect();
+    let defining = said.iter().find(|f| f.defines());
+    defining.or(said.first()).map(|f| f.instance().id())
+}
+
+/// Leaves out shape files that are for another profile set: they would find nothing, and seem to pass.
+fn drop_foreign(ds: &Dataset, shapes: &Shapes, runs: &mut Vec<Run>, not_run: &mut Vec<NotRun>) {
+    let t = Triples::new(ds);
+    let mut foreign = HashSet::new();
+    for n in runs.iter().map(|r| r.file).collect::<HashSet<_>>() {
+        let c = &shapes.files[n].compiled;
+        if !c.roots.is_empty() && !knows_any(&t, c) {
+            foreign.insert(n);
+        }
+    }
+    runs.retain(|r| !foreign.contains(&r.file));
+    let mut foreign: Vec<_> = foreign.into_iter().collect();
+    foreign.sort_unstable();
+    not_run.extend(foreign.into_iter().map(|file| NotRun {
+        file: Some(file),
+        shape: None,
+        instance: None,
+        reason: "neither the profile set nor the data has any class or property that its shapes are for"
+            .into(),
+    }));
+}
+fn knows_any(t: &Triples<'_>, c: &Compiled) -> bool {
+    let known = |x: &Term, is: &dyn Fn(&str) -> bool| graph::iri(x).is_some_and(|n| is(n.as_str()));
+    // `rdf:type`, for all objects, says nothing about the profiles
+    let general = |t: &&Target<Term>| match t {
+        Target::SubjectsOf(p) | Target::ObjectsOf(p) => known(p, &|n| n == graph::TYPE),
+        _ => false,
+    };
+    let all = c.roots.iter().flat_map(|r| &r.1);
+    let mut all = all.filter(|t| !general(t)).peekable();
+    all.peek().is_none()
+        || all.any(|target| match target {
+            Target::Class(c) => known(c, &|n| t.knows_class(n)),
+            Target::SubjectsOf(p) | Target::ObjectsOf(p) => known(p, &|n| t.knows_property(n)),
+            Target::Node(_) => true,
+        })
+}
+
+/// A path as SPARQL writes it, with the last part of each IRI.
+fn path_text(p: &Path<Term>) -> String {
+    let inner = |p: &Path<Term>| match p {
+        Path::Sequence(_) | Path::Alternative(_) => format!("({})", path_text(p)),
+        p => path_text(p),
+    };
+    let join = |all: &[Path<Term>], with| all.iter().map(inner).collect::<Vec<_>>().join(with);
+    match p {
+        Path::Property(p) => match graph::iri(p) {
+            Some(n) if n.as_str() == graph::TYPE => "rdf:type".into(),
+            Some(n) => shape::local(n.as_str()).to_owned(),
+            None => p.to_string(),
+        },
+        Path::Inverse(p) => format!("^{}", inner(p)),
+        Path::Sequence(all) => join(all, "/"),
+        Path::Alternative(all) => join(all, "|"),
+    }
+}

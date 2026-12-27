@@ -39,4 +39,4 @@ Changelog = "https://github.com/jeandemanged/cimhare/blob/main/CHANGELOG.md"
 where = ["python"]
 
 [tool.setuptools.package-data]
-"*" = ["py.typed", "profiles/*"]
+"*" = ["py.typed", "profiles/*", "shapes.zip"]

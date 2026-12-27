@@ -301,3 +301,52 @@ fn query() {
     assert_eq!(cli("query MODELS --query OUT").0, 2);
     assert_eq!(cli("query MODELS").0, 2);
 }
+
+#[test]
+fn validate() {
+    let (dir, cli) = small();
+    let shapes = dir.path().join("s.ttl");
+    let write = |severity: &str| {
+        let text = format!(
+            "@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix c: <http://example.org/cim#> . @prefix s: <http://s#> .
+            s:Name a sh:PropertyShape ; sh:targetClass c:Pin , c:Line ; sh:path c:Thing.name ; sh:minCount 1 ;
+                sh:severity sh:{severity} ; sh:message 'no name' ; sh:pattern 'x' ."
+        );
+        std::fs::write(&shapes, text).unwrap();
+    };
+    write("Warning");
+    let args = format!(
+        "validate MODELS --scope together --shapes {}",
+        shapes.display()
+    );
+    let (code, out, err) = cli(&format!("{args} --examples 2"));
+    assert_eq!(code, 0, "{err}");
+    let expected = [
+        "Warning: Name (3)",
+        "  no name",
+        "  in s.ttl",
+        "at least 1 needed, has 0",
+        "and 1 more",
+        "sh:pattern is not supported yet",
+        "3 results; 1 of 1 shape files are for these files",
+    ];
+    for e in expected {
+        assert!(out.contains(e), "{e}: {out}");
+    }
+    write("Violation");
+    let (code, out, _) = cli(&format!("{args} --json"));
+    assert_eq!(code, 1);
+    let j: Json = serde_json::from_str(&out).unwrap();
+    assert_eq!(j["conforms"], false);
+    let first = &j["results"][0];
+    assert_eq!(first["constraint"], "MinCount");
+    assert_eq!(first["property"], "Thing.name");
+    assert_eq!(j["runs"][0]["files"].as_array().unwrap().len(), 2);
+    assert_eq!(j["not_run"][0]["shape"], "http://s#Name");
+    // each file alone: line 1 has a name in both
+    let (_, out, _) = cli(&format!("{} --json", args.replace("together", "instance")));
+    let j: Json = serde_json::from_str(&out).unwrap();
+    assert_eq!(j["results"].as_array().unwrap().len(), 3);
+    assert_eq!(cli("validate MODELS --shapes OUT").0, 2);
+    assert_eq!(cli("validate MODELS").0, 2);
+}

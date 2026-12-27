@@ -44,6 +44,7 @@ writing files and columns run without the GIL.
 from collections.abc import Iterator, Mapping, Sequence
 from os import PathLike
 from types import TracebackType
+import builtins
 import datetime
 from collections.abc import Callable
 from typing import Any, ClassVar, Literal, NoReturn, Self, final, overload
@@ -695,6 +696,27 @@ class Dataset:
         `DESCRIBE`, `SERVICE`, updates), raises `QueryError`. Look at `warnings` if rows are missing.
         In an `edit` block it sees the dataset as it was before.
         """
+    def validate(
+        self,
+        shapes: Shapes,
+        *,
+        instances: Sequence[Instance] | None = None,
+        scope: Literal["instance", "together"] | None = None,
+        threads: int = 0,
+    ) -> Report:
+        """Checks the dataset with SHACL shapes, see `load_shapes`:
+
+            report = ds.validate(cimhare.load_shapes("CGMES/SHACL"))
+            for r in report.results:
+                print(r.severity, r.iri, r.property, r.message)
+
+        Each shape file runs on what it is for, by its name and the headers of the files: those of a profile on
+        each file with that profile, those across profiles on the files of each operator and on the merged model.
+        `Report.runs` has what ran. `scope` runs all shapes on each file by itself (`"instance"`), or on all files
+        together, instead. `instances` limits it to some files, as if the others were not loaded.
+
+        In an `edit` block it sees the dataset as it was before.
+        """
 
     # writing
 
@@ -1274,6 +1296,158 @@ class Row:
         """The values, in the order of `keys()`."""
     def __eq__(self, other: object, /) -> bool: ...
     def __hash__(self) -> int: ...
+
+# --- validation
+
+def load_shapes(*inputs: Path | bytes) -> Shapes:
+    """Reads SHACL shapes from Turtle files, or from directories and zips with them. Files that `owl:imports` refers
+    to are found among the inputs.
+
+    What cannot be read or checked is in `Shapes.problems`, and in `Report.not_run`. Raises `ReadError` if an
+    input has no Turtle file."""
+
+@final
+class Shapes:
+    """SHACL shapes, made by `load_shapes`. They can check any number of datasets."""
+
+    @property
+    def files(self) -> list[ShapeFile]:
+        """The files with shapes to run."""
+    @property
+    def problems(self) -> list[ShapeProblem]:
+        """What cannot be checked, such as files that are not valid and constraints that are not supported."""
+
+@final
+class ShapeFile:
+    """A file with shapes."""
+
+    @property
+    def name(self) -> str:
+        """File name."""
+    @property
+    def iri(self) -> str | None:
+        """IRI of its version, if it gives one."""
+    @property
+    def profile(self) -> str | None:
+        """Keyword of the profile that it is for, such as `SSH`; None if it is not for one."""
+
+@final
+class ShapeProblem:
+    """Something in a shape file that cannot be checked."""
+
+    @property
+    def file(self) -> str:
+        """File name."""
+    @property
+    def shape(self) -> str | None:
+        """IRI of the shape; None for the whole file."""
+    @property
+    def reason(self) -> str:
+        """What is wrong."""
+
+@final
+class Report:
+    """What `Dataset.validate` found. Complete: later edits do not change it."""
+
+    @property
+    def conforms(self) -> bool:
+        """Whether there are no results, and nothing that could not be checked: see `not_run`."""
+    @property
+    def results(self) -> tuple[ValidationResult, ...]:
+        """What does not conform, in the order of the shape files."""
+    @property
+    def runs(self) -> list[ShapeRun]:
+        """The shape files that ran, and on what."""
+    @property
+    def not_run(self) -> list[NotRun]:
+        """What could not be checked: unsupported parts of shapes, and files that no shapes are for."""
+    def to_arrow(self) -> pyarrow.Table:
+        """The results as a `pyarrow.Table`, all text: `object`, `class`, `property`, `value`, `expected`,
+        `severity`, `message`, `constraint`, `shape`, `shape_name`, `shape_file` and `file`. Needs `pyarrow`
+        (`pip install cimhare[arrow]`)."""
+
+@final
+class ValidationResult:
+    """Something that does not conform to a shape."""
+
+    @property
+    def object(self) -> Object | None:
+        """The object that was checked; None for the model of a header, or a value."""
+    @property
+    def iri(self) -> str:
+        """IRI of what was checked."""
+    @property
+    def class_name(self) -> str | None:
+        """Name of its class."""
+    @property
+    def property(self) -> str | None:
+        """The property, such as `ACLineSegment.r`; longer paths are written as in SPARQL. None if it is about
+        the object itself."""
+    @builtins.property
+    def property_iri(self) -> str | None:
+        """IRI of the property; None for a longer path."""
+    @builtins.property
+    def value(self) -> Any:
+        """The value that does not conform, as in a `Row`. None if it is about how many there are."""
+    @builtins.property
+    def severity(self) -> str:
+        """`Violation`, `Warning` or `Info`, or the IRI of another one."""
+    @builtins.property
+    def message(self) -> str:
+        """The message of the shape."""
+    @builtins.property
+    def expected(self) -> str:
+        """What the constraint expects, such as `at least 1 needed, has 0`. Messages of shapes often leave it
+        out."""
+    @builtins.property
+    def constraint(self) -> str:
+        """The constraint of SHACL, such as `MinCount`."""
+    @builtins.property
+    def shape(self) -> str:
+        """IRI of the shape."""
+    @builtins.property
+    def shape_name(self) -> str:
+        """Name of the shape."""
+    @builtins.property
+    def shape_file(self) -> str:
+        """Name of the file with the shape."""
+    @builtins.property
+    def instance(self) -> Instance | None:
+        """The file with the object: of several, the one that defines it."""
+
+@final
+class ShapeRun:
+    """A shape file that ran on some files of the dataset."""
+
+    @property
+    def shape_file(self) -> str:
+        """Name of the shape file."""
+    @property
+    def scope(self) -> str:
+        """`instance`, `model` for the files of one operator, `merged` for the model of several, or `together`."""
+    @property
+    def instances(self) -> list[Instance]:
+        """What it ran on."""
+    @property
+    def result_count(self) -> int:
+        """Number of results."""
+
+@final
+class NotRun:
+    """Something that could not be checked."""
+
+    @property
+    def shape_file(self) -> str | None:
+        """Name of the shape file; None if it is not about one."""
+    @property
+    def shape(self) -> str | None:
+        """IRI of the shape; None if it is not about one."""
+    @property
+    def instance(self) -> Instance | None:
+        """The file that is not checked; None if it is not about one."""
+    @property
+    def reason(self) -> str:
+        """Why."""
 
 # --- special values
 
