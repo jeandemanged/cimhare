@@ -1473,3 +1473,108 @@ fn shared_time() {
     assert_eq!((r.len(), r.not_run().count()), (0, 1));
     assert!(start.elapsed().as_millis() < 3_000, "{:?}", start.elapsed());
 }
+
+/// Results with a least severity and a limit, and what did not run.
+fn chosen(
+    ds: &Dataset,
+    s: &Arc<Shapes>,
+    severity: Option<Severity>,
+    limit: Option<usize>,
+    threads: usize,
+) -> (Vec<String>, Vec<String>, bool) {
+    let options = ValidateOptions {
+        scope: Some(Scope::Together),
+        severity,
+        limit: limit.and_then(std::num::NonZeroUsize::new),
+        threads,
+        ..ValidateOptions::default()
+    };
+    let r = validate(ds, s, &options);
+    assert_eq!(r.runs().iter().map(|r| r.results()).sum::<usize>(), r.len());
+    let one = |x: ValidationResult<'_>| format!("{} {}", x.shape().name(), x.object(ds));
+    let not_run = r.not_run().map(|(_, n)| {
+        let shape = n.shape().unwrap_or("-").rsplit('#').next().unwrap();
+        format!("{shape}: {}", n.reason())
+    });
+    (
+        r.results().map(one).collect(),
+        not_run.collect(),
+        r.conforms(),
+    )
+}
+
+#[test]
+fn severities() {
+    let ds = dataset(&[("a", A)]);
+    // each shape has its own, also those for the properties of another one; inside sh:not all count
+    let s = shapes(&[(
+        "s.ttl",
+        "s:I a sh:NodeShape ; sh:targetClass c:Line ; sh:severity sh:Info ; sh:nodeKind sh:Literal ; sh:property s:V .
+        s:V a sh:PropertyShape ; sh:path c:Line.r ; sh:maxCount 0 .
+        s:W a sh:NodeShape ; sh:targetNode <urn:uuid:w> ; sh:severity sh:Warning ; sh:nodeKind sh:Literal .
+        s:O a sh:NodeShape ; sh:targetNode <urn:uuid:o> ; sh:severity s:Fatal ; sh:nodeKind sh:Literal .
+        s:N a sh:NodeShape ; sh:targetNode <urn:uuid:n> ; sh:not [ sh:severity sh:Info ; sh:nodeKind sh:IRI ] .
+        s:X a sh:PropertyShape ; sh:targetClass c:Line ; sh:severity sh:Info ; sh:path c:Line.r ; sh:pattern 'x' .
+        s:Y a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:pattern 'x' .",
+    )]);
+    let names = |severity| {
+        let (found, not_run, conforms) = chosen(&ds, &s, severity, None, 0);
+        assert!(!conforms);
+        let mut names: Vec<_> = found.iter().map(|f| f[..1].to_owned()).collect();
+        names.sort();
+        names.dedup();
+        let mut left: Vec<_> = not_run.iter().map(|n| n[..1].to_owned()).collect();
+        left.sort();
+        (names.concat(), left.concat())
+    };
+    let is = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(names(None), is("INOVW", "XY"));
+    assert_eq!(names(Some(Severity::Info)), names(None));
+    assert_eq!(names(Some(Severity::Warning)), is("NOVW", "Y"));
+    assert_eq!(names(Some(Severity::Violation)), is("NOV", "Y"));
+    // nothing that matters
+    let s = shapes(&[(
+        "i.ttl",
+        "s:I a sh:NodeShape ; sh:targetClass c:Line ; sh:severity sh:Info ; sh:nodeKind sh:Literal .",
+    )]);
+    assert!(!chosen(&ds, &s, None, None, 0).2);
+    let quiet = chosen(&ds, &s, Some(Severity::Warning), None, 0);
+    assert_eq!(quiet, (vec![], vec![], true));
+}
+
+#[test]
+fn limits() {
+    let lines: String = (0..40)
+        .map(|n| format!(r##"<c:Line rdf:ID="_l{n}"><c:Line.r>{n}</c:Line.r></c:Line>"##))
+        .collect();
+    let ds = dataset(&[("a", &lines)]);
+    // s:P is a part of two others, which find the same; s:Q is a query
+    let s = shapes(&[(
+        "l.ttl",
+        "s:A a sh:NodeShape ; sh:targetClass c:Line ; sh:property s:P .
+        s:B a sh:NodeShape ; sh:targetSubjectsOf c:Line.r ; sh:property s:P .
+        s:P a sh:PropertyShape ; sh:path c:Line.r ; sh:maxInclusive 9 .
+        s:Q a sh:NodeShape ; sh:targetClass c:Line ; sh:sparql [ sh:select
+          'SELECT $this WHERE { $this <http://example.org/cim#Line.r> ?r FILTER(?r > 34) }' ] .",
+    )]);
+    let of = |all: &[String], name: &str| -> Vec<String> {
+        all.iter()
+            .filter(|x| x.starts_with(name))
+            .cloned()
+            .collect()
+    };
+    let (all, _, _) = chosen(&ds, &s, None, None, 0);
+    assert_eq!((of(&all, "P").len(), of(&all, "Q").len()), (30, 5));
+    for limit in [1, 4, 5, 29, 30, 31, usize::MAX] {
+        let one = chosen(&ds, &s, None, Some(limit), 1);
+        for name in ["P", "Q"] {
+            let expected: Vec<_> = of(&all, name).into_iter().take(limit).collect();
+            assert_eq!(of(&one.0, name), expected, "{name} {limit}");
+            let told = one.1.iter().filter(|n| n.starts_with(name)).count();
+            assert_eq!(told == 1, limit < of(&all, name).len(), "{name} {limit}");
+        }
+        for threads in [0, 2, 7] {
+            assert_eq!(chosen(&ds, &s, None, Some(limit), threads), one);
+        }
+    }
+}

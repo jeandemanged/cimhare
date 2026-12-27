@@ -493,6 +493,8 @@ const VALIDATE: &str = r#"
         *,
         instances: Sequence[cimhare.Instance] | None = None,
         scope: Literal["instance", "together"] | None = None,
+        severity: Literal["Violation", "Warning", "Info"] | None = None,
+        limit: int | None = None,
         timeout: float | None = None,
         threads: int = 0,
     ) -> cimhare.Report:
@@ -502,6 +504,8 @@ const VALIDATE: &str = r#"
             shapes if shapes is not None else _package_shapes(),
             instances=instances,
             scope=scope,
+            severity=severity,
+            limit=limit,
             timeout=timeout,
             threads=threads,
         )

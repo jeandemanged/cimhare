@@ -70,7 +70,10 @@ public final class Report {
         return id == Native.NONE ? null : ds.instance(id);
     }
 
-    /** Whether there are no results, and nothing that could not be checked: see {@link #notRun}. */
+    /**
+     * Whether there are no results, and nothing that could not be checked: see {@link #notRun}. As in the standard,
+     * results of any severity matter, unless {@link ValidateOptions#withSeverity} was used.
+     */
     public boolean conforms() {
         return conforms;
     }

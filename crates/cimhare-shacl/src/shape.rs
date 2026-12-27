@@ -32,6 +32,16 @@ impl Severity {
             Severity::Other(iri) => iri,
         }
     }
+    /// Whether it is as serious as another one, or more. SHACL does not rank severities that are not its own: they count
+    /// as a violation, so that they are not missed.
+    pub fn is_at_least(&self, other: &Severity) -> bool {
+        let rank = |s: &Severity| match s {
+            Severity::Info => 0,
+            Severity::Warning => 1,
+            Severity::Violation | Severity::Other(_) => 2,
+        };
+        rank(self) >= rank(other)
+    }
 }
 
 /// Ways from a node to others. `T` is how terms are kept.
@@ -206,6 +216,8 @@ pub(crate) struct Shape {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Skipped {
     pub shape: String,
+    /// The highest one of what is missing.
+    pub severity: Severity,
     pub reason: String,
 }
 
@@ -361,7 +373,11 @@ pub(crate) fn compile(
     }
     c.out.classes = files.iter().map(|g| c.target_classes(g)).collect();
     for (shape, reason) in std::mem::take(&mut c.untargeted) {
-        c.out.skipped.push(Skipped { shape, reason });
+        c.out.skipped.push(Skipped {
+            shape,
+            severity: Severity::Violation,
+            reason,
+        });
     }
     c.out
 }
@@ -390,6 +406,18 @@ fn boolean(t: &Term) -> bool {
 fn property(t: &Term) -> Result<Term, String> {
     iri(t).ok_or_else(|| format!("{t} is not a property"))?;
     Ok(t.clone())
+}
+
+fn severity(g: &Graph, s: &Term) -> Severity {
+    match g.sh(s, "severity").next() {
+        Some(Term::NamedNode(n)) => match n.as_str().strip_prefix(SH) {
+            Some("Info") => Severity::Info,
+            Some("Warning") => Severity::Warning,
+            Some("Violation") => Severity::Violation,
+            _ => Severity::Other(n.as_str().to_owned()),
+        },
+        _ => Severity::Violation,
+    }
 }
 
 fn targets(g: &Graph, s: &Term) -> Vec<Target<Term>> {
@@ -427,6 +455,11 @@ impl Compiler<'_> {
     fn skip(&mut self, s: &Term, reason: impl Into<String>) {
         let skipped = Skipped {
             shape: label(s),
+            // a property has its own
+            severity: match self.graph.sh(s, "property").next() {
+                Some(_) => Severity::Violation,
+                None => severity(self.graph, s),
+            },
             reason: reason.into(),
         };
         if !self.out.skipped.contains(&skipped) {
@@ -564,20 +597,11 @@ impl Compiler<'_> {
             _ => return Err("more than one sh:path, not the same".into()),
         };
         let text = |name| self.text(s, name);
-        let severity = match g.sh(s, "severity").next() {
-            Some(Term::NamedNode(n)) => match n.as_str().strip_prefix(SH) {
-                Some("Info") => Severity::Info,
-                Some("Warning") => Severity::Warning,
-                Some("Violation") => Severity::Violation,
-                _ => Severity::Other(n.as_str().to_owned()),
-            },
-            _ => Severity::Violation,
-        };
         let mut shape = Shape {
             label: label(s),
             name: text("name"),
             description: text("description"),
-            severity,
+            severity: severity(g, s),
             message: text("message"),
             path,
             rules: vec![],

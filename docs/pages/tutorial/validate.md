@@ -67,6 +67,28 @@ A rule for one file is wrong for all files together, and the other way round. So
 The report lists every rule that did not run, and a dataset only conforms if there are none. With the shapes of ENTSO-E for
 CGMES 3.0 there is always one, which uses `sh:length`: that does not exist in SHACL. So look at the results instead.
 
+## Only what matters
+
+A result of any severity means that the dataset does not conform, even one that is only for information: the SHACL standard
+says so. And one rule can report the same thing for every object of a large model. Two options help:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_validate.py:choose"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "ValidateTest.java:choose"
+    ```
+
+- **The severity** leaves out all rules that are less serious. They do not run, and do not matter for whether the dataset
+  conforms.
+- **The limit** is for each rule, on all files together, so that a rule with many results does not hide the others. The
+  report lists the rules that have more.
+
 ## Your own rules
 
 Write shapes in Turtle, and load them from files, folders or zips. A file that another one imports (`owl:imports`) is

@@ -7,6 +7,7 @@ use crate::{Severity, ShapeFile, ShapeInfo, Shapes, path_text};
 use cimhare_query::Cell;
 use cimhare_store::{Dataset, InstanceId};
 use hashbrown::HashSet;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,6 +24,12 @@ pub struct ValidateOptions {
     /// Longest time for each query in a shape, on what it runs on. `None` means no limit. A query that takes longer is
     /// in [`Report::not_run`].
     pub timeout: Option<Duration>,
+    /// Leave out shapes that are less serious: they do not run, are not in the report, and do not matter for
+    /// [`Report::conforms`]. Inside `sh:node`, `sh:not` and the like, all count. `None` means all.
+    pub severity: Option<Severity>,
+    /// Stop each shape after that many results, on all instances together. The first ones are in the report, and
+    /// [`Report::not_run`] has the shapes with more. `None` means no limit.
+    pub limit: Option<NonZeroUsize>,
 }
 
 /// What shapes ran on.
@@ -157,14 +164,16 @@ impl Report {
         found: Vec<Found>,
         runs: Vec<Run>,
         not_run: Vec<NotRun>,
+        severity: Option<&Severity>,
     ) -> Report {
         let name = |n: NotRun| (n.file.map(|f| shapes.files[f].name.clone()), n);
         let mut all: Vec<_> = not_run.into_iter().map(name).collect();
         // of the shapes, only those that would have run
         let used: HashSet<usize> = runs.iter().map(|r| r.file).collect();
-        for (p, file) in shapes.problems.iter().zip(&shapes.problem_files) {
+        for (p, (file, of)) in shapes.problems.iter().zip(&shapes.problem_files) {
+            let is_wanted = severity.is_none_or(|s| of.is_at_least(s));
             // a file that is not valid could have been for anything
-            if file.is_none_or(|f| used.contains(&f)) {
+            if is_wanted && file.is_none_or(|f| used.contains(&f)) {
                 all.push((
                     Some(p.file.clone()),
                     NotRun {
@@ -187,7 +196,8 @@ impl Report {
     pub fn shapes(&self) -> &Arc<Shapes> {
         &self.shapes
     }
-    /// Whether there are no results, and nothing that could not be checked.
+    /// Whether there are no results of any severity, as in the standard, and nothing that could not be checked. With
+    /// [`ValidateOptions::severity`], only of those that are asked for.
     pub fn conforms(&self) -> bool {
         self.found.is_empty() && self.not_run.is_empty()
     }

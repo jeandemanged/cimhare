@@ -898,6 +898,16 @@ int main(int argc, char **argv) {
     options.timeout = -1;
     FAILS(cimhare_validate(ds, shapes, &options, &report), ARGUMENT);
     options.timeout = 0;
+    options.limit = 1;
+    options.severity = CIMHARE_SEVERITY_VIOLATION;
+    OK(cimhare_validate(ds, shapes, &options, &report));
+    OK(cimhare_report_describe(report, &size));
+    CHECK(size.result_count == 1);
+    cimhare_report_free(report);
+    options.limit = 0;
+    options.severity = 3;
+    FAILS(cimhare_validate(ds, shapes, &options, &report), ARGUMENT);
+    options.severity = CIMHARE_SEVERITY_INFO;
     options.scope = CIMHARE_SCOPE_AUTO;
     options.instances = &NONE;
     options.instance_count = 1;

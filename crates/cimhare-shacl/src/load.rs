@@ -138,8 +138,8 @@ pub struct ShapeProblem {
 pub struct Shapes {
     pub(crate) files: Vec<ShapeFile>,
     pub(crate) problems: Vec<ShapeProblem>,
-    /// For each problem, the place of its file in `files`. `None` if it is not there.
-    pub(crate) problem_files: Vec<Option<usize>>,
+    /// For each problem, the place of its file in `files`, `None` if it is not there, and how serious what it hides can be.
+    pub(crate) problem_files: Vec<(Option<usize>, Severity)>,
 }
 
 struct Read {
@@ -300,6 +300,9 @@ impl Shapes {
             let name = file_name(&r.name).to_owned();
             for s in &compiled.skipped {
                 out.problem(Some(at), &name, Some(s.shape.clone()), s.reason.clone());
+                if let Some(last) = out.problem_files.last_mut() {
+                    last.1 = s.severity.clone();
+                }
             }
             out.files.push(ShapeFile {
                 kind: effective[n].kind,
@@ -312,7 +315,7 @@ impl Shapes {
         Ok(out)
     }
     fn problem(&mut self, at: Option<usize>, file: &str, shape: Option<String>, reason: String) {
-        self.problem_files.push(at);
+        self.problem_files.push((at, Severity::Violation));
         self.problems.push(ShapeProblem {
             file: file_name(file).to_owned(),
             shape,

@@ -702,6 +702,8 @@ class Dataset:
         *,
         instances: Sequence[Instance] | None = None,
         scope: Literal["instance", "together"] | None = None,
+        severity: Literal["Violation", "Warning", "Info"] | None = None,
+        limit: int | None = None,
         timeout: float | None = None,
         threads: int = 0,
     ) -> Report:
@@ -715,6 +717,10 @@ class Dataset:
         each file with that profile, those across profiles on the files of each operator and on the merged model.
         `Report.runs` has what ran. `scope` runs all shapes on each file by itself (`"instance"`), or on all files
         together, instead. `instances` limits it to some files, as if the others were not loaded.
+
+        `severity` leaves out shapes that are less serious: they do not run, and do not matter for
+        `Report.conforms`. `limit` stops each shape after that many results, on all files together:
+        `Report.not_run` has those with more.
 
         `timeout` is in seconds, for each SPARQL query in a shape, on what it runs on: one that takes longer is in
         `Report.not_run`.
@@ -1355,7 +1361,8 @@ class Report:
 
     @property
     def conforms(self) -> bool:
-        """Whether there are no results, and nothing that could not be checked: see `not_run`."""
+        """Whether there are no results, and nothing that could not be checked: see `not_run`. As in the
+        standard, results of any severity matter, unless `validate` got a `severity`."""
     @property
     def results(self) -> tuple[ValidationResult, ...]:
         """What does not conform, in the order of the shape files."""
@@ -1364,7 +1371,8 @@ class Report:
         """The shape files that ran, and on what."""
     @property
     def not_run(self) -> list[NotRun]:
-        """What could not be checked: unsupported parts of shapes, and files that no shapes are for."""
+        """What could not be checked: unsupported parts of shapes, files that no shapes are for, and shapes
+        with more results than the `limit`."""
     def to_arrow(self) -> pyarrow.Table:
         """The results as a `pyarrow.Table`, all text: `object`, `class`, `property`, `value`, `expected`,
         `severity`, `message`, `constraint`, `shape`, `shape_name`, `shape_file` and `file`. Needs `pyarrow`

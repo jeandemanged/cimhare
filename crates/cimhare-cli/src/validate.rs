@@ -14,6 +14,7 @@ use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -31,9 +32,24 @@ pub(crate) struct Options {
     /// Longest time for each query in a shape
     #[arg(long, value_name = "SECONDS")]
     timeout: Option<f64>,
+    /// Leave out shapes that are less serious
+    #[arg(long, value_enum)]
+    severity: Option<Least>,
+    /// Stop each shape after that many results
+    #[arg(long, value_name = "N")]
+    limit: Option<NonZeroUsize>,
     /// Objects to list for each shape
     #[arg(long, value_name = "N", default_value_t = 3)]
     examples: usize,
+}
+#[derive(Clone, Copy, ValueEnum)]
+enum Least {
+    /// All
+    Info,
+    /// Warnings and violations
+    Warning,
+    /// Only violations
+    Violation,
 }
 #[derive(Clone, Copy, ValueEnum)]
 enum Chosen {
@@ -55,6 +71,12 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
         }),
         threads: common.threads,
         timeout: crate::query::time_limit(o.timeout)?,
+        severity: o.severity.map(|s| match s {
+            Least::Info => Severity::Info,
+            Least::Warning => Severity::Warning,
+            Least::Violation => Severity::Violation,
+        }),
+        limit: o.limit,
         ..ValidateOptions::default()
     };
     let report = validate(ds, &shapes, &options);

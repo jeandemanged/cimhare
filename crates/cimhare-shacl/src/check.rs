@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checks shapes on nodes.
 
-use crate::shape::{Compiled, Path, Rule, ShapeId, Sparql, Target};
+use crate::shape::{Compiled, Path, Rule, Severity, ShapeId, Sparql, Target};
 use cimhare_query::{Node, NodeKind, Part, QueryError, Sees, Select, Solution, Triples};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::Term;
@@ -29,6 +29,7 @@ pub(crate) struct Raw<'d> {
 }
 
 struct Ready<'d> {
+    severity: Severity,
     path: Option<Path<Node<'d>>>,
     rules: Vec<Rule<Node<'d>>>,
 }
@@ -110,6 +111,7 @@ impl<'d> Bound<'d> {
         let all = 0..c.shapes.len() as ShapeId;
         let queried = all.map(|id| queried(c, id, &mut has)).collect();
         let shapes = c.shapes.iter().map(|s| Ready {
+            severity: s.severity.clone(),
             path: s.path.as_ref().map(|p| p.map(&mut node)),
             rules: s.rules.iter().map(|r| r.map(&mut node)).collect(),
         });
@@ -151,6 +153,10 @@ pub(crate) struct Check<'c, 'd> {
     /// Where those of `sh:class` are: everything, as another file often says what a value is.
     pub all: &'c Part,
     pub known: Known<'d>,
+    /// Shapes that are less serious report nothing.
+    pub severity: Option<&'c Severity>,
+    /// Shapes with more results report no others.
+    pub limit: Option<usize>,
     /// Longest time for a query.
     pub timeout: Option<Duration>,
     /// Which run this is, for the budgets.
@@ -201,12 +207,17 @@ pub(crate) struct Known<'d> {
     ahead: RefCell<HashMap<(ShapeId, bool), HashSet<Node<'d>>>>,
     /// Whether what [`Check::conforms`] said depends on a query that failed.
     unsure: Cell<bool>,
+    /// How many different results shapes have, if there is a limit.
+    counts: RefCell<HashMap<ShapeId, usize>>,
     /// Shapes that could not be checked, and why.
     failed: RefCell<Vec<(ShapeId, String)>>,
 }
 impl Known<'_> {
     pub fn failed(self) -> Vec<(ShapeId, String)> {
         self.failed.into_inner()
+    }
+    pub fn count(&self, shape: ShapeId) {
+        *self.counts.borrow_mut().entry(shape).or_default() += 1;
     }
     fn fail(&self, shape: ShapeId, why: String) {
         let mut all = self.failed.borrow_mut();
@@ -235,6 +246,9 @@ impl<'d> Check<'_, 'd> {
     /// Checks one of the shapes with targets on all its nodes.
     pub fn root(&self, n: usize, found: &mut Sink<'_, 'd>) {
         let (id, targets) = &self.shapes.targets[n];
+        if !self.reports(*id, &mut HashSet::new()) {
+            return;
+        }
         let t = self.triples;
         let mut seen = HashSet::new();
         for target in targets {
@@ -276,6 +290,31 @@ impl<'d> Check<'_, 'd> {
             }
         }
     }
+    fn is_serious(&self, id: ShapeId) -> bool {
+        let of = &self.shapes.shapes[id as usize].severity;
+        self.severity.is_none_or(|s| of.is_at_least(s))
+    }
+    /// Whether a shape can still have more results than there are.
+    pub fn is_open(&self, id: ShapeId) -> bool {
+        // one more than the limit, to know that there are more
+        let is_full = |limit| {
+            self.known
+                .counts
+                .borrow()
+                .get(&id)
+                .is_some_and(|n| *n > limit)
+        };
+        !self.limit.is_some_and(is_full)
+    }
+    /// Whether a shape, or one for its properties, is serious enough.
+    fn reports(&self, id: ShapeId, seen: &mut HashSet<ShapeId>) -> bool {
+        self.is_serious(id)
+            || seen.insert(id)
+                && self.shapes.shapes[id as usize]
+                    .rules
+                    .iter()
+                    .any(|r| matches!(r, Rule::Property(s) if self.reports(*s, seen)))
+    }
     /// Runs the queries inside other shapes for all nodes that these are checked for: one by one takes much longer.
     /// With `quiet`, the shape itself is inside another one.
     fn ahead(&self, id: ShapeId, nodes: &[Node<'d>], quiet: bool) {
@@ -303,6 +342,7 @@ impl<'d> Check<'_, 'd> {
             match r {
                 Rule::Sparql(_) if quiet => self.answer((id, n), &nodes),
                 Rule::Property(s) => self.ahead(*s, values, quiet),
+                _ if !quiet && !self.is_serious(id) => {}
                 r => r.shapes().iter().for_each(|s| self.ahead(*s, values, true)),
             }
         }
@@ -496,6 +536,12 @@ impl<'d> Check<'_, 'd> {
         found: &mut Sink<'_, 'd>,
     ) {
         let s = &self.shapes.shapes[id as usize];
+        // those for its properties have a severity and a number of results of their own
+        let runs = quiet || self.is_serious(id) && self.is_open(id);
+        let wanted = |r: &Rule<Node<'d>>| runs || matches!(r, Rule::Property(_));
+        if !s.rules.iter().any(wanted) {
+            return;
+        }
         let mut values = vec![];
         match &s.path {
             Some(p) => {
@@ -514,7 +560,7 @@ impl<'d> Check<'_, 'd> {
         };
         let unsure = &self.known.unsure;
         let mut any = unsure.get();
-        for (n, r) in s.rules.iter().enumerate() {
+        for (n, r) in s.rules.iter().enumerate().filter(|r| wanted(r.1)) {
             unsure.set(false);
             // says nothing if it cannot know
             self.rule(n, r, &at, &mut |x| {
