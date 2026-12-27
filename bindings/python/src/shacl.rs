@@ -8,11 +8,12 @@ use crate::object::Object;
 use crate::query::value;
 use crate::shared::{Data, Shared};
 use cimhare::query::Cell;
-use cimhare::shacl::{self, Scope, ValidateOptions};
+use cimhare::shacl::{self, Scope, Severity, ValidateOptions};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::PyTuple;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 /// Reads SHACL shapes from Turtle files, or from directories and zips with them.
@@ -25,12 +26,15 @@ pub(crate) fn load_shapes(py: Python<'_>, inputs: &Bound<'_, PyTuple>) -> PyResu
     Ok(Shapes(Arc::new(shapes.map_err(errors::shapes)?)))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run(
     py: Python<'_>,
     data: &Shared<Data>,
     shapes: &Shapes,
     instances: Option<Vec<Py<Instance>>>,
     scope: Option<&str>,
+    severity: Option<&str>,
+    limit: Option<usize>,
     timeout: Option<f64>,
     threads: usize,
 ) -> PyResult<Report> {
@@ -48,6 +52,22 @@ pub(crate) fn run(
         },
         threads,
         timeout: crate::query::time_limit(timeout)?,
+        severity: match severity {
+            None => None,
+            Some("Info") => Some(Severity::Info),
+            Some("Warning") => Some(Severity::Warning),
+            Some("Violation") => Some(Severity::Violation),
+            Some(_) => {
+                return Err(PyValueError::new_err(
+                    "severity is Info, Warning or Violation",
+                ));
+            }
+        },
+        limit: match limit.map(NonZeroUsize::new) {
+            None => None,
+            Some(None) => return Err(PyValueError::new_err("limit is at least 1")),
+            Some(limit) => limit,
+        },
     };
     // the IRIs are taken now: an object that is deleted later has none
     let (report, iris) = data.with_released(py, |ds, _| {

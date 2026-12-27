@@ -114,6 +114,8 @@ Exit code 1 if there is a result that is worse than a warning. What could not be
 | `--shapes PATH` | SHACL files in Turtle, or directories and zips with them. Can be repeated. |
 | `--scope instance` | Run all shapes on each file alone, whatever they are for. |
 | `--scope together` | Run all shapes on all files as one model. |
+| `--severity warning` | Leave out shapes that are only for information. With `violation`, also those for warnings. |
+| `--limit N` | Stop each shape after that many results. Those with more are listed as not checked. |
 | `--timeout SECONDS` | Longest time for each query in a shape, for all objects together. One that takes longer is listed as not checked. |
 | `--examples N` | Objects to list for each shape. Default: 3. |
 
@@ -190,7 +192,7 @@ Lists in text output stop after 20 warnings, differences or referrers; JSON has 
 | `inspect --unresolved` | `objects` (`object`, `referrers`, `properties`) |
 | `inspect --conflicts` | `conflicts` (`object`, `class`, `property`, `values` (`file`, `value`)) |
 | `query` | `columns`, `rows` (one list per row, `null` for no value) and `warnings`; for an `ASK`, `answer` and `warnings` |
-| `validate` | `conforms` (no results, and nothing in `not_run`), `results` (`severity`, `shape`, `shape_file`, `name`, `message`, `constraint`, `expected`, `object`, `class`, `property`, `value`, `file`), `runs` (`shape_file`, `scope`, `files`, `results`), `not_run` (`shape_file`, `shape`, `file`, `reason`) |
+| `validate` | `conforms` (no results of the severities asked for, and nothing in `not_run`), `results` (`severity`, `shape`, `shape_file`, `name`, `message`, `constraint`, `expected`, `object`, `class`, `property`, `value`, `file`), `runs` (`shape_file`, `scope`, `files`, `results`), `not_run` (`shape_file`, `shape`, `file`, `reason`) |
 | `roundtrip` | `files`, `statements`, `differences` (`file`, `object`, `lost`, `added`) |
 | `profiles` | `profile_sets` (`name`, `diagnostics`, `description`) |
 

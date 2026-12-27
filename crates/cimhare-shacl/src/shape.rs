@@ -32,6 +32,11 @@ impl Severity {
             Severity::Other(iri) => iri,
         }
     }
+    /// Whether it is as serious as another one, or more. SHACL does not rank severities that are not its own: they count
+    /// as a violation, so that they are not missed.
+    pub fn is_at_least(&self, other: &Severity) -> bool {
+        rank(self) >= rank(other)
+    }
 }
 
 /// Ways from a node to others. `T` is how terms are kept.
@@ -206,6 +211,8 @@ pub(crate) struct Shape {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Skipped {
     pub shape: String,
+    /// The highest one of what is missing.
+    pub severity: Severity,
     pub reason: String,
 }
 
@@ -220,6 +227,8 @@ pub(crate) struct Compiled {
     /// The target classes of each file: its own, and those it imports.
     pub classes: Vec<HashSet<Term>>,
     pub skipped: Vec<Skipped>,
+    /// Of the most serious shape. `None` without shapes that have targets.
+    pub severity: Option<Severity>,
 }
 impl Compiled {
     pub fn has_queries(&self) -> bool {
@@ -330,7 +339,25 @@ struct Compiler<'g> {
     /// Steps of the paths of the shape that is being compiled.
     steps: Cell<usize>,
     /// Shapes with targets that cannot be used. They are complete for what refers to them.
-    untargeted: Vec<(String, String)>,
+    untargeted: Vec<(Term, String)>,
+    /// How serious what each shape finds can be: see [`ranks`](Compiler::ranks).
+    ranks: HashMap<Term, Rank>,
+}
+/// Severities in order. Those that are not of SHACL itself count as a violation.
+type Rank = u8;
+fn rank(s: &Severity) -> Rank {
+    match s {
+        Severity::Info => 0,
+        Severity::Warning => 1,
+        Severity::Violation | Severity::Other(_) => 2,
+    }
+}
+fn of_rank(r: Rank) -> Severity {
+    match r {
+        0 => Severity::Info,
+        1 => Severity::Warning,
+        _ => Severity::Violation,
+    }
 }
 /// Parts of a path that refer to the same one more than once can make a short file very long.
 const LONGEST_PATH: usize = 1_000;
@@ -355,13 +382,16 @@ pub(crate) fn compile(
         heights: vec![],
         steps: Cell::new(0),
         untargeted: vec![],
+        ranks: HashMap::new(),
     };
+    c.ranks = c.ranks(elsewhere);
+    c.out.severity = c.ranks.values().max().map(|r| of_rank(*r));
     for s in graph.subjects().filter(|s| !elsewhere.contains(*s)) {
         c.root(s);
     }
     c.out.classes = files.iter().map(|g| c.target_classes(g)).collect();
     for (shape, reason) in std::mem::take(&mut c.untargeted) {
-        c.out.skipped.push(Skipped { shape, reason });
+        c.skip(&shape, c.with_properties(&shape), reason);
     }
     c.out
 }
@@ -390,6 +420,18 @@ fn boolean(t: &Term) -> bool {
 fn property(t: &Term) -> Result<Term, String> {
     iri(t).ok_or_else(|| format!("{t} is not a property"))?;
     Ok(t.clone())
+}
+
+fn severity(g: &Graph, s: &Term) -> Severity {
+    match g.sh(s, "severity").next() {
+        Some(Term::NamedNode(n)) => match n.as_str().strip_prefix(SH) {
+            Some("Info") => Severity::Info,
+            Some("Warning") => Severity::Warning,
+            Some("Violation") => Severity::Violation,
+            _ => Severity::Other(n.as_str().to_owned()),
+        },
+        _ => Severity::Violation,
+    }
 }
 
 fn targets(g: &Graph, s: &Term) -> Vec<Target<Term>> {
@@ -424,9 +466,54 @@ impl Compiler<'_> {
         });
         classes.collect()
     }
-    fn skip(&mut self, s: &Term, reason: impl Into<String>) {
+    /// For each shape that is used, the highest severity of what it can find. Shapes with targets and those for their
+    /// properties have their own; what is inside sh:not, sh:node and the like counts for the shape around it.
+    fn ranks(&self, elsewhere: &HashSet<Term>) -> HashMap<Term, Rank> {
+        let g = self.graph;
+        let roots = targeted(g).filter(|s| !elsewhere.contains(*s) && !self.is_off(s));
+        // with the severity of the shape around it
+        let mut open: Vec<(Term, Option<Rank>)> = roots.map(|s| (s.clone(), None)).collect();
+        let (mut seen, mut out) = (HashSet::new(), HashMap::new());
+        while let Some((s, around)) = open.pop() {
+            if !seen.insert((s.clone(), around)) {
+                continue;
+            }
+            let own = around.unwrap_or_else(|| rank(&severity(g, &s)));
+            let known = out.entry(s.clone()).or_insert(own);
+            *known = own.max(*known);
+            for (p, o) in g.of(&s) {
+                let (inside, around) = match p.as_str().strip_prefix(SH) {
+                    Some("property") => (vec![o.clone()], around),
+                    Some("not" | "node" | "qualifiedValueShape") => (vec![o.clone()], Some(own)),
+                    Some("and" | "or" | "xone") => (g.list(o).unwrap_or_default(), Some(own)),
+                    _ => continue,
+                };
+                let on = inside.into_iter().filter(|s| !self.is_off(s));
+                open.extend(on.map(|s| (s, around)));
+            }
+        }
+        out
+    }
+    fn rank(&self, s: &Term) -> Rank {
+        let known = self.ranks.get(s).copied();
+        known.unwrap_or_else(|| rank(&severity(self.graph, s)))
+    }
+    /// The highest of a shape and those for its properties, which are all missing without it.
+    fn with_properties(&self, s: &Term) -> Rank {
+        let (mut seen, mut open, mut highest) = (HashSet::new(), vec![s], 0);
+        while let Some(s) = open.pop() {
+            if seen.insert(s) && !self.is_off(s) {
+                highest = highest.max(self.rank(s));
+                open.extend(self.graph.sh(s, "property"));
+            }
+        }
+        highest
+    }
+    /// `rank` is the highest one of what is missing.
+    fn skip(&mut self, s: &Term, rank: Rank, reason: impl Into<String>) {
         let skipped = Skipped {
             shape: label(s),
+            severity: of_rank(rank),
             reason: reason.into(),
         };
         if !self.out.skipped.contains(&skipped) {
@@ -443,7 +530,7 @@ impl Compiler<'_> {
         for t in g.sh(s, "target") {
             match self.queried(t) {
                 Ok(q) => targets.push(Target::Select(Arc::new(q))),
-                Err(e) => self.untargeted.push((label(s), format!("sh:target: {e}"))),
+                Err(e) => self.untargeted.push((s.clone(), format!("sh:target: {e}"))),
             }
         }
         if targets.is_empty() {
@@ -455,7 +542,7 @@ impl Compiler<'_> {
                 self.out.roots.push((id, targets));
                 self.out.sources.push(source.unwrap_or(0));
             }
-            Err(e) => self.skip(s, e),
+            Err(e) => self.skip(s, self.with_properties(s), e),
         }
     }
     /// A target in SPARQL.
@@ -564,20 +651,11 @@ impl Compiler<'_> {
             _ => return Err("more than one sh:path, not the same".into()),
         };
         let text = |name| self.text(s, name);
-        let severity = match g.sh(s, "severity").next() {
-            Some(Term::NamedNode(n)) => match n.as_str().strip_prefix(SH) {
-                Some("Info") => Severity::Info,
-                Some("Warning") => Severity::Warning,
-                Some("Violation") => Severity::Violation,
-                _ => Severity::Other(n.as_str().to_owned()),
-            },
-            _ => Severity::Violation,
-        };
         let mut shape = Shape {
             label: label(s),
             name: text("name"),
             description: text("description"),
-            severity,
+            severity: severity(g, s),
             message: text("message"),
             path,
             rules: vec![],
@@ -599,14 +677,16 @@ impl Compiler<'_> {
                     Some(_) => unclear.push(name),
                 },
                 Ok(None) => {}
-                Err(e) => self.skip(s, e),
+                Err(e) if name == "property" => self.skip(s, self.with_properties(o), e),
+                Err(e) => self.skip(s, self.rank(s), e),
             }
         }
         single.retain(|r| !unclear.contains(&r.0));
         shape.rules.extend(single.into_iter().map(|r| r.1));
         unclear.dedup();
         for name in unclear {
-            self.skip(s, format!("more than one sh:{name}, not the same"));
+            let reason = format!("more than one sh:{name}, not the same");
+            self.skip(s, self.rank(s), reason);
         }
         let inside = shape.rules.iter().flat_map(Rule::shapes);
         let inside = inside.map(|id| self.heights[id as usize]).max();

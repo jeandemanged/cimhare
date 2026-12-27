@@ -368,6 +368,35 @@ typedef uint32_t cimhare_scope;
 #endif // __cplusplus
 
 /**
+ * The least serious shapes that run.
+ */
+enum cimhare_severity
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  /**
+   * All.
+   */
+  CIMHARE_SEVERITY_INFO = 0,
+  /**
+   * Those of `sh:Warning` and more serious ones.
+   */
+  CIMHARE_SEVERITY_WARNING = 1,
+  /**
+   * Those of `sh:Violation`, and of severities that are not SHACL's own.
+   */
+  CIMHARE_SEVERITY_VIOLATION = 2,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum cimhare_severity cimhare_severity;
+#else
+typedef uint32_t cimhare_severity;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+/**
  * A position in the journal of a dataset. Commits are recorded from the oldest checkpoint held on.
  */
 typedef struct cimhare_checkpoint cimhare_checkpoint;
@@ -1580,6 +1609,14 @@ typedef struct cimhare_validate_options {
    * not be checked.
    */
   double timeout;
+  /**
+   * Stop each shape after that many results; 0 means no limit. Shapes with more are among what could not be checked.
+   */
+  uint64_t limit;
+  /**
+   * A `cimhare_severity`. Less serious shapes are left out, also for `conforms`.
+   */
+  uint32_t severity;
 } cimhare_validate_options;
 
 /**
@@ -1587,7 +1624,7 @@ typedef struct cimhare_validate_options {
  */
 typedef struct cimhare_report_info {
   /**
-   * Whether there are no results, and nothing that could not be checked.
+   * Whether there are no results of any severity that was asked for, and nothing that could not be checked.
    */
   bool conforms;
   /**

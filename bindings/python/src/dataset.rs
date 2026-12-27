@@ -575,18 +575,22 @@ impl Dataset {
     }
     /// Checks the dataset with SHACL shapes.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (shapes, *, instances=None, scope=None, timeout=None, threads=0))]
+    #[pyo3(signature = (shapes, *, instances=None, scope=None, severity=None, limit=None, timeout=None, threads=0))]
     fn validate(
         &self,
         py: Python<'_>,
         shapes: &Bound<'_, crate::shacl::Shapes>,
         instances: Option<Vec<Py<Instance>>>,
         scope: Option<&str>,
+        severity: Option<&str>,
+        limit: Option<usize>,
         timeout: Option<f64>,
         threads: usize,
     ) -> PyResult<crate::shacl::Report> {
         let shapes = shapes.get();
-        crate::shacl::run(py, &self.data, shapes, instances, scope, timeout, threads)
+        crate::shacl::run(
+            py, &self.data, shapes, instances, scope, severity, limit, timeout, threads,
+        )
     }
     /// Writes one Arrow IPC file per class into a directory: `ACLineSegment.arrow`, … Returns the paths.
     fn to_arrow(&self, py: Python<'_>, path: PathBuf) -> PyResult<Vec<PathBuf>> {

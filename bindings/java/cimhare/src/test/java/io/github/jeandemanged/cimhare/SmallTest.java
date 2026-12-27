@@ -904,6 +904,11 @@ class SmallTest {
             assertEquals(report.results(), ds.validate(shapes, together.withThreads(1)).results());
             assertEquals(report.results(), ds.validate(shapes, together.withTimeout(Duration.ofMinutes(1))).results());
             assertThrows(IllegalArgumentException.class, () -> together.withTimeout(Duration.ZERO));
+            assertTrue(ds.validate(shapes, together.withSeverity(ValidateOptions.Severity.VIOLATION)).conforms());
+            var first = ds.validate(shapes, together.withSeverity(ValidateOptions.Severity.WARNING).withLimit(1));
+            assertEquals(report.results().subList(0, 1), first.results());
+            assertEquals("http://s#R", first.notRun().get(0).shape());
+            assertThrows(IllegalArgumentException.class, () -> together.withLimit(-1));
             try (var other = read()) {
                 var foreign = together.withFiles(other.instances().get(0));
                 assertThrows(IllegalArgumentException.class, () -> ds.validate(shapes, foreign));

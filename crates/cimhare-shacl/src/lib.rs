@@ -58,7 +58,8 @@ use cimhare_store::{Dataset, InstanceId, ObjectId};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::Term;
 use report::Found;
-use shape::{Compiled, Path, Target};
+use shape::{Compiled, Path, ShapeId, Target};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 /// Checks a dataset.
@@ -82,10 +83,18 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
         instance: Some(*i),
         reason: "none of the shapes are for it".into(),
     }));
+    if let Some(least) = &options.severity {
+        // files in which no shape is serious enough
+        not_run.retain(|n| {
+            let of = n.file.map(|f| &shapes.files[f].compiled.severity);
+            of.is_none_or(|s| s.as_ref().is_some_and(|s| s.is_at_least(least)))
+        });
+    }
     let threads = match options.threads {
         0 => std::thread::available_parallelism().map_or(1, usize::from),
         n => n,
     };
+    let limit = options.limit.map(NonZeroUsize::get);
     let roots = |r: &Run| shapes.files[r.file].compiled.roots.len();
     let tasks: Vec<(usize, usize)> = (0..runs.len())
         .flat_map(|n| (0..roots(&runs[n])).map(move |root| (n, root)))
@@ -125,12 +134,26 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
                     },
                     all: &all,
                     known: Known::default(),
+                    severity: options.severity.as_ref(),
+                    limit,
                     timeout: options.timeout,
                     run: *run,
                     budgets: &budgets,
                 };
+                let mut seen = HashSet::new();
                 check.root(*root, &mut |raw| {
-                    out.push(found(ds, triples, r, *run, raw));
+                    let shape = raw.shape;
+                    if !check.is_open(shape) {
+                        return;
+                    }
+                    let f = found(ds, triples, r, *run, raw);
+                    if limit.is_some() {
+                        if !seen.insert(f.key()) {
+                            return;
+                        }
+                        check.known.count(shape);
+                    }
+                    out.push(f);
                 });
                 let label = |s: u32| file.compiled.shapes[s as usize].label.clone();
                 failed.extend(check.known.failed().into_iter().map(|(s, reason)| NotRun {
@@ -146,12 +169,30 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
     // two shapes with targets can share one for a property
     let mut seen = HashSet::new();
     let mut all = vec![];
+    let mut counts: HashMap<(usize, ShapeId), usize> = HashMap::new();
     for (found, failed) in results {
         for f in found {
-            if seen.insert(f.key()) {
-                runs[f.run].results += 1;
-                all.push(f);
+            if !seen.insert(f.key()) {
+                continue;
             }
+            if let Some(limit) = limit {
+                let n = counts.entry((f.file, f.shape)).or_default();
+                *n += 1;
+                if *n - 1 == limit {
+                    let shapes = &shapes.files[f.file].compiled.shapes;
+                    not_run.push(NotRun {
+                        file: Some(f.file),
+                        shape: Some(shapes[f.shape as usize].label.clone()),
+                        instance: None,
+                        reason: format!("stopped at the limit of {limit} results: there are more"),
+                    });
+                }
+                if *n > limit {
+                    continue;
+                }
+            }
+            runs[f.run].results += 1;
+            all.push(f);
         }
         for f in failed {
             if !not_run.contains(&f) {
@@ -159,7 +200,8 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
             }
         }
     }
-    Report::new(shapes.clone(), all, runs, not_run)
+    let severity = options.severity.as_ref();
+    Report::new(shapes.clone(), all, runs, not_run, severity)
 }
 
 fn found<'d>(ds: &Dataset, t: &Triples<'d>, r: &Run, run: usize, raw: Raw<'d>) -> Found {

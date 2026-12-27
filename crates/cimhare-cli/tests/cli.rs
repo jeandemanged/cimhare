@@ -333,6 +333,14 @@ fn validate() {
     for e in expected {
         assert!(out.contains(e), "{e}: {out}");
     }
+    let (code, out, _) = cli(&format!("{args} --severity violation --json"));
+    let j: Json = serde_json::from_str(&out).unwrap();
+    assert_eq!((code, &j["conforms"]), (0, &Json::Bool(true)));
+    let (_, out, _) = cli(&format!("{args} --severity warning --limit 2"));
+    for e in ["Warning: Name (2)", "stopped at the limit of 2 results"] {
+        assert!(out.contains(e), "{e}: {out}");
+    }
+    assert_eq!(cli(&format!("{args} --limit 0")).0, 2);
     write("Violation");
     let (code, out, _) = cli(&format!("{args} --json"));
     assert_eq!(code, 1);

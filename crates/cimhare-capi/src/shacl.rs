@@ -5,8 +5,9 @@
 use crate::support::*;
 use crate::*;
 use cimhare::query::Cell;
-use cimhare::shacl::{Report, Scope, Shapes, ShapesError, ValidateOptions, validate};
+use cimhare::shacl::{Report, Scope, Severity, Shapes, ShapesError, ValidateOptions, validate};
 use cimhare::store::Dataset;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 /// SHACL shapes, for any number of datasets with any profiles.
@@ -61,6 +62,17 @@ pub enum cimhare_scope {
     /// All shapes on all instances together.
     Together = 2,
 }
+/// The least serious shapes that run.
+#[repr(u32)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum cimhare_severity {
+    /// All.
+    Info = 0,
+    /// Those of `sh:Warning` and more serious ones.
+    Warning = 1,
+    /// Those of `sh:Violation`, and of severities that are not SHACL's own.
+    Violation = 2,
+}
 /// Options of `cimhare_validate`. All zero is the default.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -76,12 +88,16 @@ pub struct cimhare_validate_options {
     /// Longest time in seconds for each query in a shape; 0 means no limit. A query that takes longer is among what could
     /// not be checked.
     pub timeout: f64,
+    /// Stop each shape after that many results; 0 means no limit. Shapes with more are among what could not be checked.
+    pub limit: u64,
+    /// A `cimhare_severity`. Less serious shapes are left out, also for `conforms`.
+    pub severity: u32,
 }
 /// Size of a report.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct cimhare_report_info {
-    /// Whether there are no results, and nothing that could not be checked.
+    /// Whether there are no results of any severity that was asked for, and nothing that could not be checked.
     pub conforms: bool,
     /// Number of results, for `cimhare_report_result`.
     pub result_count: usize,
@@ -289,6 +305,9 @@ pub unsafe extern "C" fn cimhare_validate(
     const AUTO: u32 = cimhare_scope::Auto as u32;
     const INSTANCE: u32 = cimhare_scope::Instance as u32;
     const TOGETHER: u32 = cimhare_scope::Together as u32;
+    const INFO: u32 = cimhare_severity::Info as u32;
+    const WARNING: u32 = cimhare_severity::Warning as u32;
+    const VIOLATION: u32 = cimhare_severity::Violation as u32;
     call(|_| {
         // SAFETY: the caller follows the rules at the top of the header
         let (d, s, o, out) =
@@ -310,6 +329,13 @@ pub unsafe extern "C" fn cimhare_validate(
                 };
                 options.threads = o.threads as usize;
                 options.timeout = crate::query::time_limit(o.timeout)?;
+                options.limit = NonZeroUsize::new(usize::try_from(o.limit).unwrap_or(usize::MAX));
+                options.severity = match o.severity {
+                    INFO => None,
+                    WARNING => Some(Severity::Warning),
+                    VIOLATION => Some(Severity::Violation),
+                    _ => return Err(argument("there is no such severity")),
+                };
             }
             let report = validate(ds, &s.shapes, &options);
             out.write(Box::into_raw(Box::new(cimhare_report { report })));

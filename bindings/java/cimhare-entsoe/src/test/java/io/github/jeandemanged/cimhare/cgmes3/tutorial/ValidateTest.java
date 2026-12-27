@@ -74,6 +74,23 @@ class ValidateTest extends MicroGrid {
     }
 
     @Test
+    void choose() {
+        try (var ds = belgium()) {
+            // --8<-- [start:choose]
+            var options = ValidateOptions.defaults()
+                    .withSeverity(ValidateOptions.Severity.VIOLATION)
+                    .withLimit(5);
+            Report report = ds.validate(Cgmes3Dataset.shapes(), options);
+
+            assertEquals(5, report.results().size()); // of 17 for this rule
+            assertTrue(report.results().stream().allMatch(r -> r.severity().equals("Violation")));
+            List<String> reasons = report.notRun().stream().map(NotRun::reason).toList();
+            assertTrue(reasons.contains("stopped at the limit of 5 results: there are more"));
+            // --8<-- [end:choose]
+        }
+    }
+
+    @Test
     void own() {
         var folder = ENTSOE.resolveSibling("docs/examples");
         try (var ds = belgium()) {

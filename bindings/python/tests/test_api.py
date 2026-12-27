@@ -1110,12 +1110,24 @@ def test_validate(ds: cimhare.Dataset) -> None:
     assert r.instance in ds.instances and "too much" in repr(r)
     [run] = report.runs
     assert (run.shape_file, run.scope, run.instances, run.result_count) == ("input-1", "together", ds.instances, 2)
+
+    # less serious ones left out, and only the first results
+    assert ds.validate(shapes, scope="together", severity="Violation").conforms
+    assert len(ds.validate(shapes, scope="together", severity="Warning").results) == 2
+    first = ds.validate(shapes, scope="together", limit=1)
+    assert [r.iri for r in first.results] == [report.results[0].iri] and [n.shape for n in first.not_run] == ["http://s#R"]
+    assert ds.validate(shapes, scope="together", limit=2).not_run == []
+    assert len(ds.validate(shapes, scope="together", timeout=60).results) == 2
+    with pytest.raises(ValueError, match="limit"):
+        ds.validate(shapes, limit=0)
+    with pytest.raises(ValueError, match="severity"):
+        ds.validate(shapes, severity="warning")  # type: ignore[arg-type]
+
     # complete: a later edit does not change it
     ds["_1"].r = 0.5
     ds["_2"].r = 0.5
     assert r.value == 1.5 and r.iri == "_1"
     good = ds.validate(shapes, scope="instance", threads=1)
-    assert ds.validate(shapes, scope="together", timeout=60).results == ds.validate(shapes, scope="together").results
     with pytest.raises(ValueError, match="timeout"):
         ds.validate(shapes, timeout=-1)
     assert good.conforms and good.results == () and len(good.runs) == len(ds.instances)

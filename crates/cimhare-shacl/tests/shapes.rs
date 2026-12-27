@@ -1473,3 +1473,183 @@ fn shared_time() {
     assert_eq!((r.len(), r.not_run().count()), (0, 1));
     assert!(start.elapsed().as_millis() < 3_000, "{:?}", start.elapsed());
 }
+
+/// Results with a least severity and a limit, and what did not run.
+fn chosen(
+    ds: &Dataset,
+    s: &Arc<Shapes>,
+    severity: Option<Severity>,
+    limit: Option<usize>,
+    threads: usize,
+) -> (Vec<String>, Vec<String>, bool) {
+    let options = ValidateOptions {
+        scope: Some(Scope::Together),
+        severity,
+        limit: limit.and_then(std::num::NonZeroUsize::new),
+        threads,
+        ..ValidateOptions::default()
+    };
+    let r = validate(ds, s, &options);
+    assert_eq!(r.runs().iter().map(|r| r.results()).sum::<usize>(), r.len());
+    let one = |x: ValidationResult<'_>| format!("{} {}", x.shape().name(), x.object(ds));
+    let not_run = r.not_run().map(|(_, n)| {
+        let shape = n.shape().unwrap_or("-").rsplit('#').next().unwrap();
+        format!("{shape}: {}", n.reason())
+    });
+    (
+        r.results().map(one).collect(),
+        not_run.collect(),
+        r.conforms(),
+    )
+}
+
+#[test]
+fn severities() {
+    let ds = dataset(&[("a", A)]);
+    // each shape has its own, also those for the properties of another one; inside sh:not all count
+    let s = shapes(&[(
+        "s.ttl",
+        "s:I a sh:NodeShape ; sh:targetClass c:Line ; sh:severity sh:Info ; sh:nodeKind sh:Literal ; sh:property s:V .
+        s:V a sh:PropertyShape ; sh:path c:Line.r ; sh:maxCount 0 .
+        s:W a sh:NodeShape ; sh:targetNode <urn:uuid:w> ; sh:severity sh:Warning ; sh:nodeKind sh:Literal .
+        s:O a sh:NodeShape ; sh:targetNode <urn:uuid:o> ; sh:severity s:Fatal ; sh:nodeKind sh:Literal .
+        s:N a sh:NodeShape ; sh:targetNode <urn:uuid:n> ; sh:not [ sh:severity sh:Info ; sh:nodeKind sh:IRI ] .
+        s:X a sh:PropertyShape ; sh:targetClass c:Line ; sh:severity sh:Info ; sh:path c:Line.r ; sh:pattern 'x' .
+        s:Y a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Line.r ; sh:pattern 'x' .",
+    )]);
+    let names = |severity| {
+        let (found, not_run, conforms) = chosen(&ds, &s, severity, None, 0);
+        assert!(!conforms);
+        let mut names: Vec<_> = found.iter().map(|f| f[..1].to_owned()).collect();
+        names.sort();
+        names.dedup();
+        let mut left: Vec<_> = not_run.iter().map(|n| n[..1].to_owned()).collect();
+        left.sort();
+        (names.concat(), left.concat())
+    };
+    let is = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(names(None), is("INOVW", "XY"));
+    assert_eq!(names(Some(Severity::Info)), names(None));
+    assert_eq!(names(Some(Severity::Warning)), is("NOVW", "Y"));
+    assert_eq!(names(Some(Severity::Violation)), is("NOV", "Y"));
+    // nothing that matters
+    let s = shapes(&[(
+        "i.ttl",
+        "s:I a sh:NodeShape ; sh:targetClass c:Line ; sh:severity sh:Info ; sh:nodeKind sh:Literal .",
+    )]);
+    assert!(!chosen(&ds, &s, None, None, 0).2);
+    let quiet = chosen(&ds, &s, Some(Severity::Warning), None, 0);
+    assert_eq!(quiet, (vec![], vec![], true));
+}
+
+/// What cannot run is as serious as what it could have found.
+#[test]
+fn severities_of_problems() {
+    let ds = dataset(&[("a", A)]);
+    let left = |body: &str, severity| {
+        // with one that passes, so that something runs
+        let passes = "s:Z a sh:NodeShape ; sh:targetClass c:Line ; sh:nodeKind sh:IRI .";
+        let s = shapes(&[("s.ttl", body), ("z.ttl", passes)]);
+        let (found, not_run, conforms) = chosen(&ds, &s, severity, None, 0);
+        assert_eq!((found, conforms), (vec![], not_run.is_empty()), "{body}");
+        not_run.len()
+    };
+    let x = "sh:pattern 'x'";
+    let info = "a sh:NodeShape ; sh:targetClass c:Line ; sh:severity sh:Info";
+    let r = "sh:path c:Line.r";
+    let target = "sh:target [ a sh:JSTarget ]";
+    for body in [
+        format!("s:A {info} ; sh:not [ {r} ; {x} ] ."),
+        format!("s:A {info} ; sh:or ( [ {r} ; {x} ] [ {r} ; {x} ] ) ."),
+        format!("s:A {info} ; sh:node [ sh:property [ {r} ; {x} ] ] ."),
+        format!("s:A {info} ; {x} ; sh:property [ sh:severity sh:Info ; {r} ; sh:maxCount 1 ] ."),
+        // the property is checked
+        format!("s:A {info} ; {x} ; sh:property [ {r} ; sh:maxCount 1 ] ."),
+        format!("s:A {info} ; sh:property [ sh:severity sh:Info ; sh:maxCount 1 ] ."),
+        format!("s:A {info} ; {target} ; sh:nodeKind sh:IRI ."),
+        "s:A a sh:NodeShape ; sh:severity sh:Info ; sh:targetClass c:Nope ; sh:nodeKind sh:IRI ."
+            .into(),
+    ] {
+        assert_ne!(left(&body, None), 0, "{body}");
+        assert_eq!(left(&body, Some(Severity::Violation)), 0, "{body}");
+    }
+    for body in [
+        format!(
+            "s:A a sh:NodeShape ; sh:targetClass c:Line ; sh:not [ sh:severity sh:Info ; {r} ; {x} ] ."
+        ),
+        format!("s:A {info} ; sh:property [ {r} ; {x} ] ."),
+        format!("s:A {info} ; sh:property [ {r} ; sh:not [ sh:severity sh:Info ; {x} ] ] ."),
+        // without its path, the property is not checked at all
+        format!("s:A {info} ; sh:property [ sh:maxCount 1 ] ."),
+        format!("s:A {info} ; {target} ; sh:property [ {r} ; sh:maxCount 1 ] ."),
+        // used by two
+        format!(
+            "s:A {info} ; sh:node s:N . s:N a sh:NodeShape ; {x} .
+            s:B a sh:NodeShape ; sh:targetClass c:Line ; sh:node s:N ."
+        ),
+        format!("s:A {info} ; sh:targetClass c:Nope . s:B a sh:NodeShape ; {target} ."),
+    ] {
+        assert_ne!(left(&body, Some(Severity::Violation)), 0, "{body}");
+    }
+}
+
+/// A query whose results cannot be in the report does not run.
+#[test]
+fn queries_after_the_limit() {
+    let ds = dataset(&[("a", A)]);
+    let s = shapes(&[(
+        "q.ttl",
+        "s:A a sh:NodeShape ; sh:targetClass c:Line ; sh:nodeKind sh:Literal ; sh:hasValue 1 ; sh:sparql [ sh:select
+          'SELECT $this WHERE { $this a ?t . ?a ?b ?c . ?d ?e ?f . ?g ?h ?i . ?j ?k ?l . ?m ?n ?o . ?p ?q ?r FILTER(?a = ?r) }' ] .",
+    )]);
+    let run = |limit| {
+        let options = ValidateOptions {
+            scope: Some(Scope::Together),
+            limit: std::num::NonZeroUsize::new(limit),
+            timeout: Some(std::time::Duration::from_millis(20)),
+            ..ValidateOptions::default()
+        };
+        let r = validate(&ds, &s, &options);
+        let all: Vec<_> = r.not_run().map(|(_, n)| n.reason().to_owned()).collect();
+        all.join("|")
+    };
+    assert!(run(0).contains("took longer"), "{}", run(0));
+    assert_eq!(run(1), "stopped at the limit of 1 results: there are more");
+}
+
+#[test]
+fn limits() {
+    let lines: String = (0..40)
+        .map(|n| format!(r##"<c:Line rdf:ID="_l{n}"><c:Line.r>{n}</c:Line.r></c:Line>"##))
+        .collect();
+    let ds = dataset(&[("a", &lines)]);
+    // s:P is a part of two others, which find the same; s:Q is a query
+    let s = shapes(&[(
+        "l.ttl",
+        "s:A a sh:NodeShape ; sh:targetClass c:Line ; sh:property s:P .
+        s:B a sh:NodeShape ; sh:targetSubjectsOf c:Line.r ; sh:property s:P .
+        s:P a sh:PropertyShape ; sh:path c:Line.r ; sh:maxInclusive 9 .
+        s:Q a sh:NodeShape ; sh:targetClass c:Line ; sh:sparql [ sh:select
+          'SELECT $this WHERE { $this <http://example.org/cim#Line.r> ?r FILTER(?r > 34) }' ] .",
+    )]);
+    let of = |all: &[String], name: &str| -> Vec<String> {
+        all.iter()
+            .filter(|x| x.starts_with(name))
+            .cloned()
+            .collect()
+    };
+    let (all, _, _) = chosen(&ds, &s, None, None, 0);
+    assert_eq!((of(&all, "P").len(), of(&all, "Q").len()), (30, 5));
+    for limit in [1, 4, 5, 29, 30, 31, usize::MAX] {
+        let one = chosen(&ds, &s, None, Some(limit), 1);
+        for name in ["P", "Q"] {
+            let expected: Vec<_> = of(&all, name).into_iter().take(limit).collect();
+            assert_eq!(of(&one.0, name), expected, "{name} {limit}");
+            let told = one.1.iter().filter(|n| n.starts_with(name)).count();
+            assert_eq!(told == 1, limit < of(&all, name).len(), "{name} {limit}");
+        }
+        for threads in [0, 2, 7] {
+            assert_eq!(chosen(&ds, &s, None, Some(limit), threads), one);
+        }
+    }
+}

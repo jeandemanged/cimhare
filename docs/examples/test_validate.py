@@ -55,6 +55,16 @@ def test_scope(ds: cgmes3.Dataset) -> None:
     # --8<-- [end:scope]
 
 
+def test_choose(ds: cgmes3.Dataset) -> None:
+    # --8<-- [start:choose]
+    report = ds.validate(severity="Violation", limit=5)
+
+    assert {r.severity for r in report.results} == {"Violation"}
+    assert len(report.results) == 5  # of 17 for this rule
+    assert "stopped at the limit of 5 results: there are more" in [n.reason for n in report.not_run]
+    # --8<-- [end:choose]
+
+
 def test_own(ds: cgmes3.Dataset) -> None:
     folder = HERE
     # --8<-- [start:own]
