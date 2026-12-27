@@ -830,6 +830,11 @@ class SmallTest {
             assertNull(other.object("r"));
             assertEquals(-1, other.getDouble("r", -1));
 
+            var yes = ds.query("ASK {}");
+            assertEquals(yes, ds.query("ASK {}"));
+            assertNotEquals(yes, ds.query("ASK { FILTER(false) }"));
+            assertNotEquals(yes, List.of());
+
             // rows are equal by their names and values
             assertEquals(row, found.get(found.indexOf(row)));
             assertNotEquals(row, other);

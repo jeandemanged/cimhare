@@ -68,7 +68,12 @@ pub(crate) fn within<R>(
         TOKEN.set(Some(token.clone()));
         let _running = Running;
         // nothing that `f` leaves half done is used again: the view belongs to the query
-        catch_unwind(AssertUnwindSafe(|| f(token)))
+        let result = catch_unwind(AssertUnwindSafe(|| f(token.clone())));
+        // the evaluator takes any error inside EXISTS for a match, also that the time is over
+        match result {
+            Ok(Ok(_)) if token.is_cancelled() => Ok(Err(QueryEvaluationError::Cancelled)),
+            r => r,
+        }
     });
     match result {
         Ok(Ok(r)) => Ok(r),

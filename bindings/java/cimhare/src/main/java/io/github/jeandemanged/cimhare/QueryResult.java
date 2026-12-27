@@ -105,6 +105,15 @@ public final class QueryResult extends AbstractList<Row> implements RandomAccess
             default -> c.text(from, to);
         };
     }
+    /** Whether the answers are the same, or the rows. */
+    @Override
+    public boolean equals(Object other) {
+        return super.equals(other) && Objects.equals(answer, other instanceof QueryResult r ? r.answer : null);
+    }
+    @Override
+    public int hashCode() {
+        return answer == null ? super.hashCode() : answer.hashCode();
+    }
     /** The answer, or the size and names. */
     @Override
     public String toString() {

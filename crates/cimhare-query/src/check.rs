@@ -3,7 +3,7 @@
 //! What a query says before it runs: refuses what the evaluator would get wrong or not do, warns of what is
 //! valid but surprising, and gives IRIs the spelling of the view.
 
-use crate::term::{RDF, SUB_CLASS_OF, TYPE, XSD, xsd};
+use crate::term::{RDF, SUB_CLASS_OF, TYPE, XSD, str_of, xsd};
 use crate::view::View;
 use crate::{QueryError, Values};
 use cimhare_meta::{Datatype, Primitive, ProfileSet, PropertyId};
@@ -29,13 +29,29 @@ pub(crate) struct Check<'v, 'd> {
     variables: BTreeMap<String, BTreeSet<PropertyId>>,
     /// Variables that are used as text.
     compared: Vec<(String, Use)>,
+    /// Variables that are the result of `LANG`.
+    tags: BTreeSet<String>,
+    /// Prefixes that the query uses but does not declare, and that stand for several namespaces.
+    prefixes: &'v [Ambiguous],
+    parts: usize,
     warnings: Vec<String>,
+}
+
+/// A prefix that profiles use for more than one namespace.
+#[derive(Debug)]
+pub(crate) struct Ambiguous {
+    pub prefix: String,
+    /// What it means in a query.
+    pub namespace: String,
+    pub others: Vec<String>,
 }
 
 /// How a query uses a variable as text.
 enum Use {
     /// Compared with this.
     Equal(String),
+    /// Its `STR` compared with this.
+    Str(String),
     /// Argument of this function.
     Function(String),
 }
@@ -68,6 +84,7 @@ impl<'v, 'd> Check<'v, 'd> {
         view: &'v View<'d>,
         set: &'v ProfileSet,
         values: Values,
+        prefixes: &'v [Ambiguous],
         pattern: &mut GraphPattern,
     ) -> Result<Vec<String>, QueryError> {
         let mut c = Check {
@@ -76,6 +93,9 @@ impl<'v, 'd> Check<'v, 'd> {
             typed: values == Values::Typed,
             variables: BTreeMap::new(),
             compared: vec![],
+            tags: BTreeSet::new(),
+            prefixes,
+            parts: 0,
             warnings: vec![],
         };
         c.pattern(pattern)?;
@@ -116,19 +136,37 @@ impl<'v, 'd> Check<'v, 'd> {
             return;
         };
         let Some(k) = kind(first) else { return };
-        let (name, number, k) = (self.name(*first), is_number_or_boolean(k), xsd(k));
+        let name = self.name(*first);
+        // what `STR` gives, not how a file or the query writes it
+        let given = |text: &str| str_of(text, k).unwrap_or_else(|| text.to_owned());
+        if let Use::Str(text) = how {
+            let given = given(text);
+            if given != *text {
+                self.warnings.push(format!(
+                    "{name} is {} {}, so STR(?{variable}) is never \"{text}\": write \"{given}\"",
+                    article(xsd(k)),
+                    xsd(k)
+                ));
+            }
+            return;
+        }
+        let is_time = |text: &str| k == Primitive::DateTime && str_of(text, k).is_some();
+        let (number, k) = (is_number_or_boolean(k), xsd(k));
         let article = article(k);
         self.warnings.push(match how {
             Use::Equal(text) => {
                 let value = match number {
                     true => format!("{}, or ", text.trim()),
+                    false if is_time(text) => format!("\"{text}\"^^xsd:dateTime, or "),
                     false => String::new(),
                 };
+                let given = given(text);
                 format!(
                     "{name} is {article} {k}, so ?{variable} is never equal to the text \"{text}\": \
-                     write {value}STR(?{variable}) = \"{text}\""
+                     write {value}STR(?{variable}) = \"{given}\""
                 )
             }
+            Use::Str(_) => return,
             Use::Function(f) => format!(
                 "{name} is {article} {k}, so {f}(?{variable}) is an error for each value, not text: \
                  write {f}(STR(?{variable}))"
@@ -136,17 +174,47 @@ impl<'v, 'd> Check<'v, 'd> {
         });
     }
 
-    fn iri(&self, n: &mut NamedNode) {
+    fn iri(&mut self, n: &mut NamedNode) {
+        self.other_namespace(n.as_str());
         if let Some(c) = self.view.canonical_iri(n.as_str()) {
             *n = c;
         }
     }
-    fn term(&self, t: &mut TermPattern) {
+    /// Warns if the profiles have the same name in another namespace with the same prefix.
+    fn other_namespace(&mut self, iri: &str) {
+        for a in self.prefixes {
+            let Some(name) = iri.strip_prefix(a.namespace.as_str()) else {
+                continue;
+            };
+            let mut others = a.others.iter();
+            let there = |i: &str| {
+                self.set.class_by_iri(i).is_some() || self.set.property_by_iri(i).is_some()
+            };
+            if let Some(o) = others.find(|o| there(&format!("{o}{name}"))) {
+                let p = &a.prefix;
+                self.warnings.push(format!(
+                    "{p}:{name} is <{iri}>, but the profiles also have <{o}{name}>: to choose, declare the prefix, \
+                     PREFIX {p}: <{}>, and another one for <{o}>",
+                    a.namespace
+                ));
+            }
+        }
+    }
+    /// Counts a part of the query. They are nested at most as deep as there are parts.
+    fn part(&mut self) -> Result<(), QueryError> {
+        self.parts += 1;
+        match self.parts > crate::stack::PARTS {
+            true => Err(crate::stack::too_large()),
+            false => Ok(()),
+        }
+    }
+    fn term(&mut self, t: &mut TermPattern) {
         if let TermPattern::NamedNode(n) = t {
             self.iri(n);
         }
     }
     fn known_property(&mut self, iri: &str) {
+        self.other_namespace(iri);
         if self.view.knows_property(iri) {
             return;
         }
@@ -210,6 +278,7 @@ impl<'v, 'd> Check<'v, 'd> {
         if k == Primitive::LangString
             || given.strip_prefix(XSD) == Some(expected)
             || k == Primitive::Float && given.strip_prefix(XSD) == Some("double")
+            || l.language().is_some() && is_string(k)
         {
             return;
         }
@@ -218,6 +287,9 @@ impl<'v, 'd> Check<'v, 'd> {
         let filter = match k {
             k if is_number_or_boolean(k) => format!("?x = {text}"),
             k if is_string(k) => format!("?x = \"{text}\""),
+            Primitive::DateTime if str_of(text, k).is_some() => {
+                format!("?x = \"{text}\"^^xsd:dateTime")
+            }
             _ => format!("STR(?x) = \"{text}\""),
         };
         self.warnings.push(format!(
@@ -226,14 +298,15 @@ impl<'v, 'd> Check<'v, 'd> {
         ));
     }
 
-    fn path(&mut self, p: &PropertyPathExpression) {
+    fn path(&mut self, p: &PropertyPathExpression) -> Result<(), QueryError> {
         use PropertyPathExpression as P;
+        self.part()?;
         match p {
             P::NamedNode(n) => self.known_property(n.as_str()),
-            P::Reverse(a) | P::ZeroOrMore(a) | P::OneOrMore(a) | P::ZeroOrOne(a) => self.path(a),
+            P::Reverse(a) | P::ZeroOrMore(a) | P::OneOrMore(a) | P::ZeroOrOne(a) => self.path(a)?,
             P::Sequence(a, b) | P::Alternative(a, b) => {
-                self.path(a);
-                self.path(b);
+                self.path(a)?;
+                self.path(b)?;
             }
             P::NegatedPropertySet(all) => {
                 for n in all {
@@ -241,13 +314,16 @@ impl<'v, 'd> Check<'v, 'd> {
                 }
             }
         }
+        Ok(())
     }
 
     fn pattern(&mut self, g: &mut GraphPattern) -> Result<(), QueryError> {
         use GraphPattern as G;
+        self.part()?;
         match g {
             G::Bgp { patterns } => {
                 for t in patterns {
+                    self.part()?;
                     if let NamedNodePattern::NamedNode(p) = &t.predicate {
                         self.triple(p, &t.object);
                     }
@@ -260,7 +336,7 @@ impl<'v, 'd> Check<'v, 'd> {
                 path,
                 object,
             } => {
-                self.path(path);
+                self.path(path)?;
                 if let PropertyPathExpression::Sequence(first, rest) = path
                     && matches!(&**first, PropertyPathExpression::NamedNode(n) if n.as_str() == TYPE)
                     && matches!(&**rest, PropertyPathExpression::ZeroOrMore(p)
@@ -299,9 +375,14 @@ impl<'v, 'd> Check<'v, 'd> {
                 self.pattern(inner)?;
             }
             G::Extend {
-                inner, expression, ..
+                inner,
+                expression,
+                variable,
             } => {
                 self.pattern(inner)?;
+                if self.is_tag(expression) {
+                    self.tags.insert(variable.as_str().to_owned());
+                }
                 self.expression(expression)?;
             }
             G::Values {
@@ -350,6 +431,27 @@ impl<'v, 'd> Check<'v, 'd> {
         Ok(())
     }
 
+    /// Whether this is a language tag. `LANG` gives them in lower case.
+    fn is_tag(&self, e: &Expression) -> bool {
+        match e {
+            Expression::FunctionCall(Function::Lang, _) => true,
+            Expression::Variable(v) => self.tags.contains(v.as_str()),
+            _ => false,
+        }
+    }
+    /// Notes a comparison with text.
+    fn compare_with(&mut self, e: &Expression, l: &Literal) {
+        match e {
+            Expression::Variable(v) => self.compare(v, l),
+            Expression::FunctionCall(Function::Str, a) if self.typed => {
+                if let [Expression::Variable(v)] = &a[..] {
+                    let how = Use::Str(l.value().to_owned());
+                    self.compared.push((v.as_str().to_owned(), how));
+                }
+            }
+            _ => {}
+        }
+    }
     fn compare(&mut self, v: &Variable, l: &Literal) {
         if self.typed && l.datatype().as_str().strip_prefix(XSD) == Some("string") {
             let how = Use::Equal(l.value().to_owned());
@@ -359,6 +461,9 @@ impl<'v, 'd> Check<'v, 'd> {
 
     fn expression(&mut self, e: &mut Expression) -> Result<(), QueryError> {
         use Expression as E;
+        if !matches!(e, E::NamedNode(_) | E::Literal(_) | E::Variable(_)) {
+            self.part()?;
+        }
         match e {
             E::NamedNode(n) => self.iri(n),
             E::Literal(l) => {
@@ -369,17 +474,15 @@ impl<'v, 'd> Check<'v, 'd> {
             }
             E::Variable(_) | E::Bound(_) => {}
             E::Equal(a, b) => {
-                if let (E::Variable(v), E::Literal(l)) | (E::Literal(l), E::Variable(v)) =
-                    (&**a, &**b)
-                {
-                    self.compare(v, l);
+                if let (x, E::Literal(l)) | (E::Literal(l), x) = (&**a, &**b) {
+                    self.compare_with(x, l);
                 }
+                self.tag_texts([&mut **a, &mut **b]);
                 self.expression(a)?;
                 self.expression(b)?;
             }
             E::Or(a, b)
             | E::And(a, b)
-            | E::SameTerm(a, b)
             | E::Greater(a, b)
             | E::GreaterOrEqual(a, b)
             | E::Less(a, b)
@@ -391,10 +494,16 @@ impl<'v, 'd> Check<'v, 'd> {
                 self.expression(a)?;
                 self.expression(b)?;
             }
+            E::SameTerm(a, b) => {
+                self.tag_texts([&mut **a, &mut **b]);
+                self.expression(a)?;
+                self.expression(b)?;
+            }
             E::In(a, all) => {
+                self.tag_texts(std::iter::once(&mut **a).chain(all.iter_mut()));
                 for x in all.iter_mut() {
-                    if let (E::Variable(v), E::Literal(l)) = (&**a, &*x) {
-                        self.compare(v, l);
+                    if let E::Literal(l) = &*x {
+                        self.compare_with(a, l);
                     }
                     self.expression(x)?;
                 }
@@ -439,6 +548,11 @@ impl<'v, 'd> Check<'v, 'd> {
                             as_double(n);
                         }
                     }
+                    Function::Contains
+                    | Function::StrStarts
+                    | Function::StrEnds
+                    | Function::StrBefore
+                    | Function::StrAfter => self.tag_texts(all.iter_mut()),
                     _ => {}
                 }
                 if self.typed
@@ -460,6 +574,20 @@ impl<'v, 'd> Check<'v, 'd> {
             }
         }
         Ok(())
+    }
+
+    /// Gives the texts that belong to a language tag the case of `LANG`.
+    fn tag_texts<'e>(&self, all: impl IntoIterator<Item = &'e mut Expression>) {
+        let mut all: Vec<_> = all.into_iter().collect();
+        if all.iter().any(|e| self.is_tag(e)) {
+            for e in &mut all {
+                if let Expression::Literal(l) = &mut **e
+                    && l.datatype().as_str().strip_prefix(XSD) == Some("string")
+                {
+                    *l = Literal::new_simple_literal(l.value().to_ascii_lowercase());
+                }
+            }
+        }
     }
 
     /// Checks the pattern and the flags. Returns them if they are known.
@@ -646,8 +774,8 @@ fn replacement(text: &str, groups: usize) -> Result<String, String> {
     Ok(out)
 }
 
-/// Prefixes that queries need not declare.
-pub(crate) fn prefixes(set: &ProfileSet) -> BTreeMap<&str, &str> {
+/// Prefixes that queries need not declare, and those of them that profiles use for several namespaces.
+pub(crate) fn prefixes(set: &ProfileSet) -> (BTreeMap<&str, &str>, Vec<Ambiguous>) {
     let mut all: BTreeMap<_, _> = [
         ("rdf", RDF),
         ("rdfs", crate::term::RDFS),
@@ -658,10 +786,19 @@ pub(crate) fn prefixes(set: &ProfileSet) -> BTreeMap<&str, &str> {
         ("dcterms", "http://purl.org/dc/terms/"),
     ]
     .into();
+    let mut others: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (p, n) in set.namespaces().filter(|(p, _)| !p.is_empty()) {
-        all.entry(p).or_insert(n);
+        if *all.entry(p).or_insert(n) != n {
+            others.entry(p).or_default().push(n.to_owned());
+        }
     }
-    all
+    let ambiguous = others.into_iter().map(|(p, others)| Ambiguous {
+        prefix: p.to_owned(),
+        namespace: all[p].to_owned(),
+        others,
+    });
+    let ambiguous = ambiguous.collect();
+    (all, ambiguous)
 }
 
 #[cfg(test)]

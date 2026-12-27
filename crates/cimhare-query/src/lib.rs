@@ -32,7 +32,8 @@
 //! - There is no inference. `rdfs:subClassOf` of the profile set is there, so that
 //!   `?x a/rdfs:subClassOf* cim:Switch` also gives breakers, also in `GRAPH`.
 //!
-//! The prefixes of the profile set are declared, and `rdf`, `rdfs`, `xsd`, `md`, `dcat` and `dct`.
+//! The prefixes of the profile set are declared, and `rdf`, `rdfs`, `xsd`, `md`, `dcat` and `dct`. If profiles use
+//! one for several namespaces, it is the first of them, with a warning where that matters.
 //!
 //! # What it can be
 //!
@@ -40,9 +41,11 @@
 
 mod check;
 mod limit;
+mod stack;
 mod term;
 mod view;
 
+use check::Ambiguous;
 use cimhare_meta::LiteralId;
 use cimhare_store::{Dataset, InstanceId, ObjectId};
 use oxrdf::Variable;
@@ -228,7 +231,11 @@ fn failed(e: impl std::fmt::Display) -> QueryError {
 
 /// Runs a `SELECT` or `ASK` query. The answer is complete when it returns.
 pub fn query(ds: &Dataset, text: &str, options: &QueryOptions) -> Result<Outcome, QueryError> {
-    let mut query = parse(ds, text)?;
+    stack::check(text)?;
+    stack::with(|| run(ds, text, options))?
+}
+fn run(ds: &Dataset, text: &str, options: &QueryOptions) -> Result<Outcome, QueryError> {
+    let (mut query, ambiguous) = parse(ds, text)?;
     let mut view = View::new(ds, options.instances.as_deref(), options.values);
     let (dataset, pattern) = match &mut query {
         Query::Select {
@@ -246,7 +253,7 @@ pub fn query(ds: &Dataset, text: &str, options: &QueryOptions) -> Result<Outcome
             .map_err(QueryError::UnknownModel)?;
     }
     let set = ds.profile_set().clone();
-    let warnings = check::Check::run(&view, &set, options.values, pattern)?;
+    let warnings = check::Check::run(&view, &set, options.values, &ambiguous, pattern)?;
     let answer = limit::within(options.timeout, |token| evaluate(&query, &view, token))?;
     Ok(Outcome { answer, warnings })
 }
@@ -254,23 +261,34 @@ fn unsupported<T>(what: &str) -> Result<T, QueryError> {
     Err(QueryError::Unsupported(what.into()))
 }
 
-fn parse(ds: &Dataset, text: &str) -> Result<Query, QueryError> {
-    let parser = || {
+/// Also gives the prefixes that the query uses although they could mean something else.
+fn parse(ds: &Dataset, text: &str) -> Result<(Query, Vec<Ambiguous>), QueryError> {
+    let (prefixes, mut ambiguous) = check::prefixes(ds.profile_set());
+    let parser = |without: Option<&str>| {
         let mut p = SparqlParser::new().with_base_iri(BASE).map_err(failed)?;
-        for (name, iri) in check::prefixes(ds.profile_set()) {
+        for (name, iri) in prefixes.iter().filter(|p| Some(*p.0) != without) {
             // a namespace of a profile that is no IRI can only be missed by its own prefix
-            p = match p.clone().with_prefix(name, iri) {
+            p = match p.clone().with_prefix(*name, *iri) {
                 Ok(p) => p,
                 Err(_) => p,
             };
         }
         Ok(p)
     };
-    let error = match parser()?.parse_query(text) {
-        Ok(q) => return Ok(q),
+    let error = match parser(None)?.parse_query(text) {
+        Ok(q) => {
+            // without the prefix, only a query that declares it is valid
+            let mut used = vec![];
+            for a in ambiguous.drain(..) {
+                if parser(Some(&a.prefix))?.parse_query(text).is_err() {
+                    used.push(a);
+                }
+            }
+            return Ok((q, used));
+        }
         Err(e) => e,
     };
-    if parser()?
+    if parser(None)?
         .parse_update(text)
         .is_ok_and(|u| !u.operations.is_empty())
     {

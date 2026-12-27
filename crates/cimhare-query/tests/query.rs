@@ -24,6 +24,10 @@ fn dataset() -> Dataset {
     files(&[("a", A), ("b", B)])
 }
 fn files(all: &[(&str, &str)]) -> Dataset {
+    files_with(&[], all)
+}
+/// With more profiles.
+fn files_with(profiles: &[&str], all: &[(&str, &str)]) -> Dataset {
     let source = |name: &str, data: &str| Source::Bytes {
         name: name.into(),
         data: data.into(),
@@ -31,8 +35,9 @@ fn files(all: &[(&str, &str)]) -> Dataset {
     let mut r = Registry::new();
     let eq = include_str!("../../../tests/data/rdfs/new-eq.rdf");
     let ssh = include_str!("../../../tests/data/rdfs/old-ssh.rdf");
-    r.load("test", &[source("eq", eq), source("ssh", ssh)])
-        .unwrap();
+    let mut sources = vec![source("eq", eq), source("ssh", ssh)];
+    sources.extend(profiles.iter().map(|p| source("more", p)));
+    r.load("test", &sources).unwrap();
     let input = |name: &str, body: &str| {
         let data = format!(
             r##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="http://example.org/cim#" xmlns:x="http://example.org/ext#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#">
@@ -305,6 +310,184 @@ fn texts() {
     }
 }
 
+/// Times and prices, and another namespace with the prefix `ex`.
+const MORE: &str = r##"<rdf:RDF xmlns:ex="http://other.org/cim#" xml:base="http://example.org/cim"
+  xmlns:cims="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#" xmlns:owl="http://www.w3.org/2002/07/owl#"
+  xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+<owl:Ontology rdf:about="http://example.org/MORE#Ontology"><owl:versionIRI rdf:resource="http://example.org/MORE/1"/></owl:Ontology>
+<rdfs:Class rdf:about="#Line"/><rdfs:Class rdf:about="http://other.org/cim#Line"/>
+<rdfs:Class rdf:about="#DateTime"><cims:stereotype>Primitive</cims:stereotype></rdfs:Class>
+<rdfs:Class rdf:about="#Decimal"><cims:stereotype>Primitive</cims:stereotype></rdfs:Class>
+<rdf:Property rdf:about="#Line.at"><rdfs:domain rdf:resource="#Line"/><cims:dataType rdf:resource="#DateTime"/></rdf:Property>
+<rdf:Property rdf:about="#Line.price"><rdfs:domain rdf:resource="#Line"/><cims:dataType rdf:resource="#Decimal"/></rdf:Property>
+</rdf:RDF>"##;
+fn more() -> Dataset {
+    let line = |id: &str, at: &str, price: &str| {
+        format!(
+            r#"<c:Line rdf:ID="{id}"><c:Line.at>{at}</c:Line.at><c:Line.price>{price}</c:Line.price></c:Line>"#
+        )
+    };
+    let body = line("_1", "2021-03-25T15:30:00.000Z", "0.0033333333333333335")
+        + &line("_2", "2021-03-25T14:30:00Z", "50");
+    files_with(&[MORE], &[("a", &body)])
+}
+
+#[test]
+fn times() {
+    let ds = more();
+    let options = QueryOptions::default();
+    let own = "PREFIX ex: <http://example.org/cim#> ";
+    let q = format!(
+        "{own} SELECT ?l ?t {{ ?l ex:Line.at ?t FILTER(?t > '2021-03-25T15:00:00Z'^^xsd:dateTime) }}"
+    );
+    // as in the file
+    assert_eq!(rows(&ds, &q), ["_1 '2021-03-25T15:30:00.000Z'"]);
+    let q = format!(
+        "{own} SELECT ?l {{ {{ SELECT (MAX(?t) AS ?u) {{ ?x ex:Line.at ?t }} }} ?l ex:Line.at ?u }}"
+    );
+    assert_eq!(rows(&ds, &q), ["_1"]);
+    let q = format!("{own} SELECT ?l {{ ?l ex:Line.at '2021-03-25T15:30:00Z'^^xsd:dateTime }}");
+    assert_eq!(rows(&ds, &q), ["_1"]);
+    // each warning says what works
+    let text = "2021-03-25T15:30:00.000Z";
+    for (test, better) in [
+        (
+            format!("STR(?t) = '{text}'"),
+            "STR(?t) = '2021-03-25T15:30:00Z'",
+        ),
+        (
+            format!("?t = '{text}'"),
+            "?t = '2021-03-25T15:30:00.000Z'^^xsd:dateTime",
+        ),
+    ] {
+        let q = |test: &str| format!("{own} SELECT ?l {{ ?l ex:Line.at ?t FILTER({test}) }}");
+        let (found, warnings) = run(&ds, &q(&test), &options);
+        assert_eq!((found.len(), warnings.len()), (0, 1), "{test}");
+        let better = better.replace('\'', "\"");
+        let said = better.split(" = ").last().unwrap();
+        assert!(warnings[0].contains(said), "{warnings:?}");
+        assert_eq!(rows(&ds, &q(&better)), ["_1"]);
+    }
+}
+
+#[test]
+fn small_decimals() {
+    let ds = more();
+    let q = |select: &str, test: &str| {
+        format!(
+            "PREFIX ex: <http://example.org/cim#> SELECT {select} {{ ?l ex:Line.price ?v {test} }}"
+        )
+    };
+    let small = "0.0033333333333333335";
+    let both = [format!("_1 {small}"), "_2 50.0".into()];
+    assert_eq!(rows(&ds, &q("?l ?v", "FILTER(?v < 1000)")), both);
+    assert_eq!(
+        rows(&ds, &q("(MIN(?v) < 1 && SUM(?v) > 50 AS ?x)", "")),
+        ["true"]
+    );
+    let min = "{ SELECT (MIN(?p) AS ?v) { ?x ex:Line.price ?p } }";
+    assert_eq!(rows(&ds, &q("?l", min)), ["_1"]);
+}
+
+#[test]
+fn prefixes() {
+    let ds = more();
+    let (found, warnings) = run(&ds, "SELECT ?l { ?l a ex:Line }", &QueryOptions::default());
+    assert_eq!(found, ["_1", "_2"]);
+    assert_eq!(warnings.len(), 1);
+    assert!(
+        warnings[0].contains("<http://other.org/cim#Line>"),
+        "{warnings:?}"
+    );
+    // clear, or the same name is not there
+    let q = "PREFIX ex: <http://example.org/cim#> SELECT ?l { ?l a ex:Line }";
+    assert_eq!(rows(&ds, q), ["_1", "_2"]);
+    assert_eq!(rows(&ds, "SELECT ?l { ?l ex:Line.r ?r }"), NONE);
+}
+
+#[test]
+fn language_tags() {
+    let ds = files(&[(
+        "a",
+        r##"<c:Line rdf:ID="_1"><c:Thing.name xml:lang="en-GB">four</c:Thing.name></c:Line>"##,
+    )]);
+    assert_eq!(
+        rows(&ds, "SELECT ?l { ?l ex:Thing.name 'four'@en-GB }"),
+        ["_1"]
+    );
+    for test in [
+        "LANG(?n) = 'en-GB'",
+        "'en-GB' = LANG(?n)",
+        "!(LANG(?n) != 'en-GB')",
+        "LANG(?n) IN ('fr', 'en-GB')",
+        "SAMETERM(LANG(?n), 'en-GB')",
+        "STRENDS(LANG(?n), 'GB')",
+        "LANGMATCHES(LANG(?n), 'en-GB')",
+    ] {
+        let q = format!("SELECT ?l {{ ?l ex:Thing.name ?n FILTER({test}) }}");
+        assert_eq!(rows(&ds, &q), ["_1"], "{test}");
+    }
+    let q = "SELECT ?l { ?l ex:Thing.name ?n BIND(LANG(?n) AS ?t) FILTER(?t = 'en-GB') }";
+    assert_eq!(rows(&ds, q), ["_1"]);
+}
+
+/// The process survives all of them, also on a thread with a small stack.
+#[test]
+fn long_queries() {
+    let ds = dataset();
+    let filter = |e: &str| format!("ASK {{ ?l ex:Line.r ?r FILTER({e}) }}");
+    let nested = |n: usize| filter(&format!("{}?r > 1{}", "(".repeat(n), ")".repeat(n)));
+    let or = |n: usize| filter(&vec!["?r = 1.5"; n].join(" || "));
+    std::thread::scope(|s| {
+        let small = std::thread::Builder::new().stack_size(1 << 18);
+        let test = || {
+            assert!(ask(&ds, &or(3_000)) && ask(&ds, &nested(900)));
+            // long, but not nested
+            assert!(ask(
+                &ds,
+                &filter(&format!("?r IN ({} 1.5)", "1, ".repeat(100_000)))
+            ));
+            let deep = [
+                or(100_000),
+                nested(100_000),
+                filter(&format!("{}?r", "! ".repeat(200_000))),
+                format!("ASK {{ {} }}", "FILTER(1) ".repeat(100_000)),
+                format!("ASK {{ {} }}", "?l ex:Line.r ?r . ".repeat(100_000)),
+                format!("ASK {{ ?l {}ex:Line.r ?r }}", "ex:Line.r/".repeat(50_000)),
+            ];
+            for q in deep {
+                let e = query(&ds, &q, &QueryOptions::default()).unwrap_err();
+                assert!(matches!(e, QueryError::Unsupported(_)), "{e}");
+            }
+            // brackets in text and IRIs are none
+            let q = format!(
+                "ASK {{ BIND('{0}' AS ?a) BIND(<http://x/{0}> AS ?b) }} # {0}",
+                "((".repeat(2_000)
+            );
+            assert!(ask(&ds, &q));
+        };
+        small.spawn_scoped(s, test).unwrap().join().unwrap();
+    });
+}
+
+/// Searches by value are as fast in some files as in all: the time does not grow with the square.
+#[test]
+fn searches_in_one_file() {
+    let lines: String = (0..20_000)
+        .map(|i| format!(r#"<c:Line rdf:ID="_{i}"><c:Thing.name>n{i}</c:Thing.name></c:Line>"#))
+        .collect();
+    let ds = files(&[("a", &lines)]);
+    let start = std::time::Instant::now();
+    let body = "?a ex:Thing.name ?n FILTER EXISTS { ?b ex:Thing.name ?n }";
+    for q in [
+        format!("SELECT (COUNT(*) AS ?c) FROM <urn:uuid:a> {{ {body} }}"),
+        format!("SELECT (COUNT(*) AS ?c) {{ GRAPH ?g {{ {body} }} }}"),
+    ] {
+        assert_eq!(rows(&ds, &q), ["20000"]);
+    }
+    assert!(start.elapsed() < Duration::from_secs(10));
+}
+
 /// Skipped without the files of ENTSO-E.
 #[test]
 fn grid_and_network_codes() {
@@ -334,7 +517,8 @@ fn grid_and_network_codes() {
         "RotatingMachine.p",
         "Terminal.ConductingEquipment",
     ] {
-        let q = format!("SELECT ?x ?v {{ ?x cim:{p} ?v }}");
+        let cim = "PREFIX cim: <http://iec.ch/TC57/CIM100#>";
+        let q = format!("{cim} SELECT ?x ?v {{ ?x cim:{p} ?v }}");
         let want = rows(&grid, &q);
         assert!(!want.is_empty(), "{p}");
         assert_eq!(rows(&both, &q), want, "{p}");
@@ -490,6 +674,17 @@ fn timeout() {
         let e = query(&ds, &q, &options).unwrap_err();
         assert!(matches!(e, QueryError::Timeout(_)), "{q}: {e}");
         assert!(start.elapsed() < Duration::from_secs(10), "{q}");
+    }
+    // the time can also end inside EXISTS, which must not count as an answer
+    let q = "ASK { <#_1> ex:Line.r ?z FILTER NOT EXISTS { ALL FILTER(STR(?a) = 'nothing') } }"
+        .replace("ALL", &all.join(" . "));
+    for n in 0..12 {
+        let options = QueryOptions {
+            timeout: Some(Duration::from_millis(20 + 9 * n)),
+            ..QueryOptions::default()
+        };
+        let e = query(&ds, &q, &options);
+        assert!(matches!(e, Err(QueryError::Timeout(_))), "{e:?}");
     }
     // a query that is fast enough does not wait
     let start = std::time::Instant::now();

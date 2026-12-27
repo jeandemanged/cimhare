@@ -104,6 +104,12 @@ and see the values of CIM/XML as text. Queries written for them can run with tex
 - **Changes** are made with [edits](edit.md), not with SPARQL updates.
 - **Numbers** are compared by value: `1.50` in a file equals `1.5`, and `STR` gives `1.5`. Calculations keep all the
   digits of the model, also for `xsd:float`.
+- **Times** are compared by value too. `STR` writes them without zeros at the end: `15:30:00Z` for `15:30:00.000Z`.
+- **Language tags** match in any case, and `LANG` gives them in lower case.
+- **A prefix with two meanings** gives a warning. If you load profiles of CGMES and the Network Codes together, both use
+  `cim`, for different namespaces. Declare it in the query to choose: `PREFIX cim: <http://iec.ch/TC57/CIM100#>`.
+- **Very long queries** are refused, such as tens of thousands of conditions with `||`. `IN` and `VALUES` take long
+  lists.
 - **Regular expressions** that would silently find something else are refused. `\w` and `\d` stand for thousands of
   characters, so `\w{1,20}` is too large; `[A-Za-z0-9_]{1,20}` is not.
 - **The order** of rows is only certain with `ORDER BY`.

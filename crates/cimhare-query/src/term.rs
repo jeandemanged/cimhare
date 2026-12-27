@@ -68,40 +68,84 @@ impl Hash for Float {
     }
 }
 
-/// An `xsd:decimal`.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+/// An `xsd:decimal`: kept as the store has it, compared with the 18 digits after the point that the evaluator
+/// has.
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Decimal {
-    Exact(oxsdatatypes::Decimal),
-    /// Too large or too small for the other: the bits of an `f64`.
-    Rough(u64),
+    Exact(oxsdatatypes::Decimal, f64),
+    /// Too large for the other.
+    Large(f64),
 }
 impl Decimal {
     /// `None` if it is not a number, or infinite.
     pub fn new(x: f64) -> Option<Decimal> {
         // the shortest text: 0.1 is one tenth
-        x.is_finite().then(|| match x.to_string().parse() {
-            Ok(d) => Decimal::Exact(d),
-            Err(_) => Decimal::Rough(x.to_bits()),
+        x.is_finite().then(|| {
+            let exact = x.to_string().parse();
+            match exact.or_else(|_| format!("{x:.18}").parse()) {
+                Ok(d) => Decimal::Exact(d, x),
+                Err(_) => Decimal::Large(x),
+            }
         })
     }
     fn parse(s: &str) -> Option<Decimal> {
-        match s.parse() {
-            Ok(d) => Some(Decimal::Exact(d)),
+        match s.parse::<oxsdatatypes::Decimal>() {
+            Ok(d) => Some(d.into()),
             Err(_) if s.contains(['e', 'E']) => None,
             Err(_) => Decimal::new(parse_number(s)?),
         }
     }
     pub fn text(self) -> String {
         match self {
-            Decimal::Exact(d) => d.to_string(),
-            Decimal::Rough(x) => number(f64::from_bits(x)),
+            Decimal::Exact(d, x) if Decimal::from(d).value() == x => d.to_string(),
+            Decimal::Exact(_, x) | Decimal::Large(x) => number(x),
         }
     }
     pub fn value(self) -> f64 {
         match self {
-            Decimal::Exact(d) => d.to_string().parse().unwrap_or(f64::NAN),
-            Decimal::Rough(x) => f64::from_bits(x),
+            Decimal::Exact(_, x) | Decimal::Large(x) => x,
         }
+    }
+}
+impl From<oxsdatatypes::Decimal> for Decimal {
+    fn from(d: oxsdatatypes::Decimal) -> Self {
+        Decimal::Exact(d, d.to_string().parse().unwrap_or(f64::NAN))
+    }
+}
+impl PartialEq for Decimal {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Decimal::Exact(a, _), Decimal::Exact(b, _)) => a == b,
+            (Decimal::Large(a), Decimal::Large(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+impl Eq for Decimal {}
+impl Hash for Decimal {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        match self {
+            Decimal::Exact(d, _) => d.hash(h),
+            Decimal::Large(x) => x.to_bits().hash(h),
+        }
+    }
+}
+
+/// An `xsd:dateTime`: kept as written, the same term if it is the same time in the same time zone.
+#[derive(Clone, Debug)]
+pub(crate) struct DateTime<'d> {
+    pub text: Str<'d>,
+    pub value: oxsdatatypes::DateTime,
+}
+impl PartialEq for DateTime<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.value.is_identical_with(other.value)
+    }
+}
+impl Eq for DateTime<'_> {}
+impl Hash for DateTime<'_> {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        self.value.hash(h);
     }
 }
 
@@ -192,6 +236,8 @@ pub(crate) enum Term<'d> {
     Decimal(Decimal),
     Integer(i64),
     Boolean(bool),
+    /// Not in place, as it would make all terms larger.
+    DateTime(Arc<DateTime<'d>>),
     /// Text, and values that are not valid for their type. The primitive is one that has its own name in
     /// XSD: see [`xsd`].
     Text(Str<'d>, Primitive),
@@ -218,6 +264,7 @@ impl Clone for Term<'_> {
             Term::Decimal(x) => Term::Decimal(*x),
             Term::Integer(i) => Term::Integer(*i),
             Term::Boolean(b) => Term::Boolean(*b),
+            Term::DateTime(t) => Term::DateTime(Arc::clone(t)),
             Term::Text(t, p) => Term::Text(t.clone(), *p),
             Term::Lang(t, l) => Term::Lang(t.clone(), l.clone()),
             Term::Other(t) => Term::Other(Arc::clone(t)),
@@ -277,6 +324,18 @@ fn parse_number(s: &str) -> Option<f64> {
     }
 }
 
+/// What `STR` gives for a value that is written like this. `None` for text that is not valid for the type.
+pub(crate) fn str_of(text: &str, p: Primitive) -> Option<String> {
+    Some(match Term::literal(Str::Ref(text), p) {
+        Term::Float(x) => oxsdatatypes::Double::from(x.0).to_string(),
+        Term::Decimal(Decimal::Exact(d, _)) => d.to_string(),
+        Term::Integer(i) => i.to_string(),
+        Term::Boolean(b) => b.to_string(),
+        Term::DateTime(t) => t.value.to_string(),
+        _ => return None,
+    })
+}
+
 impl<'d> Term<'d> {
     /// A literal of a primitive type. Text that is not valid for the type stays as it is.
     pub fn literal(text: Str<'d>, p: Primitive) -> Term<'d> {
@@ -290,6 +349,10 @@ impl<'d> Term<'d> {
                 "false" | "0" => Some(Term::Boolean(false)),
                 _ => None,
             },
+            Primitive::DateTime => trimmed.parse().ok().map(|value| {
+                let text = text.clone();
+                Term::DateTime(DateTime { text, value }.into())
+            }),
             _ => None,
         };
         let named = primitive(&format!("{XSD}{}", xsd(p))).unwrap_or(Primitive::String);
@@ -314,6 +377,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn size() {
+        // joins and sorts copy many
+        assert!(size_of::<Term<'_>>() <= 48);
+    }
+
+    #[test]
     fn literals() {
         let t = |s: &'static str, d: &str| Term::typed(Str::Ref(s), &format!("{XSD}{d}"));
         assert_eq!(t("150.00", "float"), t("150", "float"));
@@ -333,6 +402,15 @@ mod tests {
         for x in [0.1, -2.5, 1e30, 1e-30, 0.0] {
             assert_eq!(Decimal::new(x).map(Decimal::value), Some(x));
         }
+        let price = Term::Decimal(Decimal::new(0.0033333333333333335).unwrap());
+        assert_eq!(price, t("0.003333333333333334", "decimal"));
+        let times = [
+            "2021-03-25T15:30:00.000Z",
+            "2021-03-25T15:30:00Z",
+            "2021-03-25T16:30:00+01:00",
+        ];
+        let times = times.map(|s| t(s, "dateTime"));
+        assert!(times[0] == times[1] && times[0] != times[2]);
         let long = format!("1{}", "0".repeat(30));
         assert_eq!(
             Term::Decimal(Decimal::new(1e30).unwrap()),

@@ -40,6 +40,10 @@ impl Scope {
     fn has(&self, i: InstanceId) -> bool {
         self.0.as_ref().is_none_or(|s| s.contains(&i))
     }
+    /// The same for the same scope of one view.
+    fn key(&self) -> usize {
+        self.0.as_ref().map_or(0, |s| Rc::as_ptr(s) as usize)
+    }
     fn of(ids: impl IntoIterator<Item = InstanceId>) -> Scope {
         Scope(Some(Rc::new(ids.into_iter().collect())))
     }
@@ -154,7 +158,8 @@ struct Inner<'d> {
     loose: OnceCell<Extra<'d>>,
     /// Values of enumerations that are objects instead.
     strays: OnceCell<Extra<'d>>,
-    searches: RefCell<HashMap<PropertyId, Search<'d>>>,
+    /// By the instances they look in, see [`Scope::key`].
+    searches: RefCell<HashMap<(usize, PropertyId), Search<'d>>>,
 }
 
 /// Cheap to clone.
@@ -328,6 +333,7 @@ impl<'d> View<'d> {
             Term::Decimal(x) => literal(&x.text(), Primitive::Decimal),
             Term::Integer(i) => literal(&i.to_string(), Primitive::Integer),
             Term::Boolean(b) => literal(&b.to_string(), Primitive::Boolean),
+            Term::DateTime(t) => literal(&t.text, Primitive::DateTime),
             Term::Text(t, Primitive::String) => {
                 oxrdf::Literal::new_simple_literal(t.to_string()).into()
             }
@@ -358,6 +364,7 @@ impl<'d> View<'d> {
             Term::Integer(i) => Cell::Integer(*i),
             Term::Boolean(b) => Cell::Boolean(*b),
             Term::Text(t, _) => Cell::Text(t.to_string()),
+            Term::DateTime(t) => Cell::Text(t.text.to_string()),
             Term::Lang(text, language) => Cell::LangText {
                 text: text.to_string(),
                 language: language.0.to_string(),
@@ -561,9 +568,7 @@ impl<'d> View<'d> {
             }
             (Term::Property(q), None) => Box::new(out.chain(self.column(*q, scope))),
             (Term::Property(q), Some(value)) => {
-                if scope.0.is_none()
-                    && let Some(index) = self.search(*q)
-                {
+                if let Some(index) = self.search(*q, scope) {
                     let found = index.get(value).cloned().unwrap_or_default();
                     let (p, value) = (p.clone(), value.clone());
                     let found = found.into_iter().map(Term::Object);
@@ -601,9 +606,9 @@ impl<'d> View<'d> {
         })
     }
     /// Objects by the value of a property, once it was searched a few times.
-    fn search(&self, q: PropertyId) -> Option<ByValue<'d>> {
+    fn search(&self, q: PropertyId, scope: &Scope) -> Option<ByValue<'d>> {
         let mut searches = self.0.searches.borrow_mut();
-        let s = searches.entry(q).or_insert(Search::Count(0));
+        let s = searches.entry((scope.key(), q)).or_insert(Search::Count(0));
         match s {
             Search::Index(i) => return Some(i.clone()),
             Search::Count(n) if *n < SCANS => {
@@ -613,7 +618,7 @@ impl<'d> View<'d> {
             Search::Count(_) => {}
         }
         let mut index: HashMap<Term<'d>, Vec<ObjectId>> = HashMap::new();
-        for (s, _, v) in self.column(q, &Scope(None)) {
+        for (s, _, v) in self.column(q, scope) {
             if let Term::Object(s) = s {
                 index.entry(v).or_default().push(s);
             }
@@ -1113,7 +1118,9 @@ impl<'d> QueryableDataset<'d> for View<'d> {
         Ok(match t {
             // 32 bits are few to calculate with
             Term::Float(x) => ExpressionTerm::DoubleLiteral(x.0.into()),
-            Term::Decimal(Decimal::Exact(x)) => ExpressionTerm::DecimalLiteral(x),
+            Term::Decimal(Decimal::Exact(x, _)) => ExpressionTerm::DecimalLiteral(x),
+            Term::Decimal(Decimal::Large(x)) => ExpressionTerm::DoubleLiteral(x.into()),
+            Term::DateTime(t) => ExpressionTerm::DateTimeLiteral(t.value),
             Term::Integer(i) => ExpressionTerm::IntegerLiteral(i.into()),
             Term::Boolean(b) => ExpressionTerm::BooleanLiteral(b.into()),
             Term::Text(s, Primitive::String) => ExpressionTerm::StringLiteral(s.to_string()),
@@ -1123,7 +1130,14 @@ impl<'d> QueryableDataset<'d> for View<'d> {
     fn internalize_expression_term(&self, t: ExpressionTerm) -> Result<Term<'d>, Infallible> {
         Ok(match t {
             ExpressionTerm::DoubleLiteral(x) => Term::Float(Float(x.into())),
-            ExpressionTerm::DecimalLiteral(x) => Term::Decimal(Decimal::Exact(x)),
+            ExpressionTerm::DecimalLiteral(x) => Term::Decimal(x.into()),
+            ExpressionTerm::DateTimeLiteral(value) => Term::DateTime(
+                DateTime {
+                    text: value.to_string().into(),
+                    value,
+                }
+                .into(),
+            ),
             ExpressionTerm::IntegerLiteral(i) => Term::Integer(i.into()),
             ExpressionTerm::BooleanLiteral(b) => Term::Boolean(b.into()),
             ExpressionTerm::StringLiteral(s) => Term::Text(s.into(), Primitive::String),
