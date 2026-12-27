@@ -151,7 +151,7 @@ fn cgmes24_and_network_codes() {
     };
     assert_eq!(
         ["Belgovia", "Espheim", "Galia", "Svedala"].map(sum),
-        [(138, 2), (490, 5), (56, 0), (355, 8)]
+        [(130, 2), (482, 5), (50, 0), (343, 8)]
     );
 }
 

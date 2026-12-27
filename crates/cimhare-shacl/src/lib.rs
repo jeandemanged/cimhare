@@ -53,7 +53,7 @@ pub use report::{NotRun, Report, Run, Scope, ValidateOptions, ValidationResult};
 pub use shape::Severity;
 
 use check::{Bound, Check, Known, Raw};
-use cimhare_query::Triples;
+use cimhare_query::{Sees, Triples};
 use cimhare_store::{Dataset, InstanceId, ObjectId};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::Term;
@@ -92,10 +92,15 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
         .collect();
     // tasks next to each other use the same shapes and instances
     const TOGETHER: usize = 8;
+    let budgets = check::Budgets::default();
+    // only the queries need a large stack
+    let has_queries = runs
+        .iter()
+        .any(|r| shapes.files[r.file].compiled.has_queries());
     let results = load::in_parallel_with(
         tasks.len().div_ceil(TOGETHER),
         threads,
-        Some(cimhare_query::STACK),
+        has_queries.then_some(cimhare_query::STACK),
         || (Triples::new(ds), HashMap::new()),
         |(triples, bound), n| {
             let (mut out, mut failed) = (vec![], vec![]);
@@ -109,14 +114,22 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
                     Bound::new(&file.compiled, others.flat_map(ShapeFile::classes), triples)
                 });
                 debug_assert!(*root < bound.roots());
+                let (part, types) = (triples.part(&r.instances), triples.part(&r.types));
+                let all = triples.part(&everything);
                 let check = Check {
                     triples,
                     shapes: bound,
-                    part: &triples.part(&r.instances),
-                    types: &triples.part(&r.types),
-                    all: &triples.part(&everything),
+                    part: &part,
+                    sees: Sees {
+                        part: &part,
+                        types: &types,
+                        all: &all,
+                    },
+                    all: &all,
                     known: Known::default(),
                     timeout: options.timeout,
+                    run: *run,
+                    budgets: &budgets,
                 };
                 check.root(*root, &mut |raw| {
                     out.push(found(ds, triples, r, *run, raw));

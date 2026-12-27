@@ -7,8 +7,9 @@
 //! - Only what the profile set declares is found through the columns and referrers of the store. The rest is
 //!   listed once, when a query first needs it: see [`Extra`].
 
-use crate::focus::{FOCUS, Focus, WIDE};
+use crate::focus::{FOCUS, Focus};
 use crate::term::*;
+use crate::wide::WIDE;
 use crate::{Cell, Values};
 use cimhare_meta::{AttrId, Class, ClassId, Datatype, Primitive, PropertyId};
 use cimhare_store::{
@@ -136,6 +137,7 @@ impl<'d> Wanted<'_, 'd> {
     }
 }
 
+type Terms<'d> = Rc<HashSet<Term<'d>>>;
 type ByValue<'d> = Rc<HashMap<Term<'d>, Vec<ObjectId>>>;
 enum Search<'d> {
     Count(u32),
@@ -172,6 +174,10 @@ struct Inner<'d> {
     /// What named graphs have of other scopes, by the key of these and the place of the graph. Kept, as these scopes
     /// have keys too.
     cuts: RefCell<HashMap<(usize, usize), Scope>>,
+    /// Whether instances refer to an object, see [`View::refers`].
+    referred: RefCell<HashMap<(usize, ObjectId), bool>>,
+    /// See [`View::reach`].
+    reaches: RefCell<HashMap<(usize, usize), Terms<'d>>>,
     /// By the instances they look in, see [`Scope::key`].
     searches: RefCell<HashMap<(usize, PropertyId), Search<'d>>>,
 }
@@ -180,16 +186,25 @@ struct Inner<'d> {
 #[derive(Clone)]
 pub(crate) struct View<'d>(Rc<Inner<'d>>, Option<Rc<About<'d>>>);
 
+/// Some instances, and what they refer to in others: of an object its classes, and of a model its header.
+#[derive(Clone)]
+pub(crate) struct Around {
+    pub scope: Scope,
+    /// Where the classes are looked up, with the scope.
+    pub types: Scope,
+    /// Where the headers are looked up, with the scope.
+    pub all: Scope,
+}
 /// What the query of a shape sees.
 pub(crate) struct About<'d> {
-    pub scope: Scope,
-    /// Where the classes of what these refer to are looked up.
-    pub types: Scope,
-    /// Where the headers are on which theirs depend.
-    pub all: Scope,
+    pub around: Around,
     pub nodes: Option<Rc<Focus<'d>>>,
 }
 
+/// Whether a property is one of headers.
+pub(crate) fn is_header(iri: &str) -> bool {
+    [MD, DCAT, DCT].iter().any(|n| iri.starts_with(n))
+}
 /// The same for all spellings of a model id.
 fn key(id: &str) -> &str {
     let id = id.strip_prefix("urn:uuid:").unwrap_or(id);
@@ -224,6 +239,8 @@ impl<'d> View<'d> {
             loose: OnceCell::new(),
             strays: OnceCell::new(),
             cuts: RefCell::default(),
+            referred: RefCell::default(),
+            reaches: RefCell::default(),
             searches: RefCell::default(),
         };
         let set = ds.profile_set();
@@ -318,8 +335,8 @@ impl<'d> View<'d> {
                 continue;
             }
             let scope = match &self.1 {
-                Some(a) if !a.scope.meets(&g.scope) => continue,
-                Some(a) => self.cut(&a.scope, n, &g.scope),
+                Some(a) if !a.around.scope.meets(&g.scope) => continue,
+                Some(a) => self.cut(&a.around.scope, n, &g.scope),
                 None => g.scope.clone(),
             };
             out.push((g.name.clone(), scope));
@@ -336,18 +353,128 @@ impl<'d> View<'d> {
         cut.or_insert_with(|| Scope::of(ids().filter(|i| scope.has(*i))))
             .clone()
     }
-    /// The triples for a predicate of [`WIDE`], which stands for this one.
-    fn find_wide(&self, w: Wanted<'_, 'd>, iri: &str, about: &About<'d>) -> Triples<'d> {
-        let p = self.0.intern_iri(iri);
-        let w = Wanted { p: Some(&p), ..w };
-        let scope = match iri {
-            TYPE => &about.types,
-            _ => &about.scope,
+    /// The triples of some instances, and what they refer to in others. Each once.
+    pub fn find_around(&self, w: Wanted<'_, 'd>, a: &Around) -> Triples<'d> {
+        let own = self.find(w, &a.scope);
+        let more = self.around(w, a);
+        match more.is_empty() {
+            true => own,
+            false => Box::new(own.chain(more)),
+        }
+    }
+    /// Those of others.
+    fn around(&self, w: Wanted<'_, 'd>, a: &Around) -> Vec<Triple<'d>> {
+        let inner = &*self.0;
+        let mut out = vec![];
+        let own = |t: &Triple<'d>| {
+            let w = Wanted {
+                s: Some(&t.0),
+                p: Some(&t.1),
+                o: Some(&t.2),
+            };
+            self.find(w, &a.scope).next().is_some()
         };
-        let mut out: Vec<_> = self.find(w, scope).collect();
-        out.extend(self.0.headers.find(&w, &about.all));
+        let kind = inner.canonical(Term::Type);
+        if a.types.key() != a.scope.key()
+            && w.p.is_none_or(|p| *p == kind)
+            && w.s.is_none_or(|s| matches!(s, Term::Object(_)))
+        {
+            let p = Some(&kind);
+            let all = self.find(Wanted { p, ..w }, &a.types);
+            out.extend(all.filter(|t| !own(t) && self.is_around(&t.0, a)));
+        }
+        if a.all.key() != a.scope.key() && w.s.is_none_or(|s| self.is_in_header(s)) {
+            let all = inner.headers.find(&w, &a.all).into_iter();
+            out.extend(all.filter(|t| !own(t) && self.reach(a).contains(&t.0)));
+        }
         once(&mut out);
-        Box::new(out.into_iter())
+        out
+    }
+    /// The values of a property of a node, as [`View::find_around`] has them.
+    pub fn values_around(&self, s: &Term<'d>, p: &Term<'d>, a: &Around) -> Vec<Term<'d>> {
+        let values = |scope: &Scope| {
+            self.declared_values(s, p, scope).unwrap_or_else(|| {
+                let w = Wanted {
+                    s: Some(s),
+                    p: Some(p),
+                    o: None,
+                };
+                self.find(w, scope).map(|t| t.2).collect()
+            })
+        };
+        let mut out = values(&a.scope);
+        // most are neither, or the other files say nothing more
+        let is_type = || *p == self.0.canonical(Term::Type);
+        let more = self.is_in_header(s)
+            || a.types.key() != a.scope.key() && is_type() && values(&a.types).len() > out.len();
+        if more {
+            let w = Wanted {
+                s: Some(s),
+                p: Some(p),
+                o: None,
+            };
+            out.extend(self.around(w, a).into_iter().map(|t| t.2));
+        }
+        out
+    }
+    /// Whether a node is a model, or something inside a header.
+    fn is_in_header(&self, t: &Term<'d>) -> bool {
+        self.is_model(t) || matches!(t, Term::Blank(b) if matches!(b.root, Root::Header(_)))
+    }
+    /// Whether instances refer to an object, or the header of a model does to which they refer.
+    fn is_around(&self, t: &Term<'d>, a: &Around) -> bool {
+        matches!(t, Term::Object(o) if self.refers(*o, &a.scope)) || self.reach(a).contains(t)
+    }
+    /// Whether an object is a value of something that instances say, but for headers.
+    fn refers(&self, o: ObjectId, scope: &Scope) -> bool {
+        let inner = &*self.0;
+        let at = (scope.key(), o);
+        if let Some(known) = inner.referred.borrow().get(&at) {
+            return *known;
+        }
+        let in_extra = |e: &Extra<'d>| {
+            let all = e.by_object.get(&Term::Object(o));
+            let mut all = all.into_iter().flatten();
+            all.any(|n| scope.has(e.all[*n as usize].1))
+        };
+        let mut from = inner.ds.object_by_id(o).referrers();
+        let found = from.any(|(e, from)| inner.refers(from, e, o, scope))
+            || inner.has_loose() && in_extra(self.loose())
+            || in_extra(self.strays());
+        inner.referred.borrow_mut().insert(at, found);
+        found
+    }
+    /// What the headers of some instances refer to, and the models to which their objects refer, with what the headers
+    /// of these refer to in turn.
+    fn reach(&self, a: &Around) -> Terms<'d> {
+        let inner = &*self.0;
+        let at = (a.scope.key(), a.all.key());
+        if let Some(known) = inner.reaches.borrow().get(&at) {
+            return known.clone();
+        }
+        let own = |e: &Extra<'d>| -> Vec<Term<'d>> {
+            let all = e.all.iter().filter(|t| a.scope.has(t.1));
+            all.map(|t| t.0.2.clone()).collect()
+        };
+        let mut open = own(&inner.headers);
+        if inner.has_loose() {
+            open.extend(own(self.loose()).into_iter().filter(|t| self.is_model(t)));
+        }
+        let models = inner.model_objects.iter();
+        let models = models.filter(|o| self.refers(**o, &a.scope));
+        open.extend(models.map(|o| Term::Object(*o)));
+        let mut seen = HashSet::new();
+        while let Some(t) = open.pop() {
+            if !(matches!(t, Term::Object(_)) || self.is_in_header(&t)) || !seen.insert(t.clone()) {
+                continue;
+            }
+            let all = inner.headers.by_subject.get(&t).into_iter().flatten();
+            let all = all.map(|n| &inner.headers.all[*n as usize]);
+            open.extend(all.filter(|t| a.all.has(t.1)).map(|t| t.0.2.clone()));
+        }
+        let seen = Rc::new(seen);
+        inner.reaches.borrow_mut().insert(at, seen.clone());
+        seen
     }
     pub fn dataset(&self) -> &'d Dataset {
         self.0.ds
@@ -1237,20 +1364,16 @@ impl<'d> QueryableDataset<'d> for View<'d> {
         graph: Option<Option<&Term<'d>>>,
     ) -> impl Iterator<Item = Result<InternalQuad<Term<'d>>, Infallible>> + use<'d> {
         let w = Wanted { s, p, o };
+        let is_focus = |p: &Term<'d>| matches!(p, Term::Iri(i) if **i == *FOCUS);
         let about = self.1.as_deref();
-        let default = about.map_or(&self.0.default, |a| &a.scope);
+        let default = about.map_or(&self.0.default, |a| &a.around.scope);
         let find = |scope: &Scope| -> Triples<'d> {
-            if let (Some(p @ Term::Iri(i)), Some(a)) = (w.p, about) {
-                if **i == *FOCUS {
-                    let nodes = a.nodes.iter().flat_map(|n| n.find(w.o));
-                    let nodes: Vec<_> = nodes.map(|n| (p.clone(), p.clone(), n)).collect();
-                    return Box::new(nodes.into_iter());
-                }
-                if let Some(iri) = i.strip_prefix(WIDE) {
-                    let p = p.clone();
-                    let all = self.find_wide(w, iri, a);
-                    return Box::new(all.map(move |t| (t.0, p.clone(), t.2)));
-                }
+            if let (Some(p), Some(a)) = (w.p, about)
+                && is_focus(p)
+            {
+                let nodes = a.nodes.iter().flat_map(|n| n.find(w.o));
+                let nodes: Vec<_> = nodes.map(|n| (p.clone(), p.clone(), n)).collect();
+                return Box::new(nodes.into_iter());
             }
             self.find(w, scope)
         };
@@ -1266,6 +1389,13 @@ impl<'d> QueryableDataset<'d> for View<'d> {
         };
         let all: Box<dyn Iterator<Item = _> + 'd> = match graph {
             Some(None) => Box::new(find(default).map(quad(None))),
+            Some(Some(g @ Term::Iri(name))) if **name == *WIDE => match about {
+                Some(a) if !w.p.is_some_and(is_focus) => {
+                    let all = self.find_around(w, &a.around);
+                    Box::new(all.map(quad(Some(g.clone()))))
+                }
+                _ => Box::new(find(default).map(quad(Some(g.clone())))),
+            },
             _ => {
                 let graphs = self.graphs(graph.flatten()).into_iter();
                 let parts: Vec<_> = graphs

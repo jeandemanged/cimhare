@@ -3,7 +3,7 @@
 //! The dataset as RDF, for code that looks at single triples instead of running queries.
 
 use crate::term::*;
-use crate::view::{Scope, View, Wanted};
+use crate::view::{Around, Scope, View, Wanted};
 use crate::{Cell, Values};
 use cimhare_meta::{Primitive, PropertyId};
 use cimhare_store::{Dataset, InstanceId};
@@ -28,27 +28,30 @@ type Parts = Rc<RefCell<HashMap<Vec<InstanceId>, Part>>>;
 #[derive(Clone, Debug)]
 pub struct Part(pub(crate) Scope);
 
-/// What the query of a shape sees.
+/// What a shape sees, with its paths and its queries: some instances, and what they refer to in others, of which only
+/// the classes are there, or the header of a model.
 #[derive(Clone, Copy, Debug)]
 pub struct Sees<'p> {
     /// The instances that it is for.
     pub part: &'p Part,
-    /// Where the classes are looked up of what these refer to.
+    /// Where the classes are looked up, with the same instances.
     pub types: &'p Part,
-    /// Where the headers are looked up of the models that these refer to.
+    /// Where the headers are looked up, with the same instances.
     pub all: &'p Part,
-    /// Whether something refers to the nodes, so that their own classes and headers are looked up there too.
-    pub reached: bool,
 }
 impl<'p> From<&'p Part> for Sees<'p> {
     /// Nothing else.
     fn from(part: &'p Part) -> Self {
         let (types, all) = (part, part);
-        Sees {
-            part,
-            types,
-            all,
-            reached: false,
+        Sees { part, types, all }
+    }
+}
+impl Sees<'_> {
+    pub(crate) fn around(&self) -> Around {
+        Around {
+            scope: self.part.0.clone(),
+            types: self.types.0.clone(),
+            all: self.all.0.clone(),
         }
     }
 }
@@ -156,6 +159,23 @@ impl<'d> Triples<'d> {
         self.find(Some(s), Some(p), None, part)
             .map(|t| Node(t.2))
             .collect()
+    }
+    /// The same with what the instances refer to in others.
+    pub fn values_seen(&self, s: &Node<'d>, p: &Node<'d>, sees: Sees<'_>) -> Vec<Node<'d>> {
+        let all = self.view.values_around(&s.0, &p.0, &sees.around());
+        all.into_iter().map(Node).collect()
+    }
+    /// The nodes with a value of a property, each once, with what the instances refer to in others.
+    pub fn subjects_seen(&self, p: &Node<'d>, o: &Node<'d>, sees: Sees<'_>) -> Vec<Node<'d>> {
+        let w = Wanted {
+            s: None,
+            p: Some(&p.0),
+            o: Some(&o.0),
+        };
+        let all = self.view.find_around(w, &sees.around());
+        let mut all: Vec<_> = all.map(|t| Node(t.0)).collect();
+        once(&mut all);
+        all
     }
     /// The nodes that have a value of a property, or any value, each once.
     pub fn subjects(&self, p: &Node<'d>, o: Option<&Node<'d>>, part: &Part) -> Vec<Node<'d>> {

@@ -217,6 +217,14 @@ pub(crate) struct Compiled {
     pub roots: Vec<(ShapeId, Vec<Target<Term>>)>,
     pub skipped: Vec<Skipped>,
 }
+impl Compiled {
+    pub fn has_queries(&self) -> bool {
+        let mut rules = self.shapes.iter().flat_map(|s| &s.rules);
+        let mut targets = self.roots.iter().flat_map(|r| &r.1);
+        rules.any(|r| matches!(r, Rule::Sparql(_)))
+            || targets.any(|t| matches!(t, Target::Select(_)))
+    }
+}
 
 /// Everything of SHACL Core that needs no check of its own.
 const DESCRIBING: [&str; 15] = [
@@ -263,20 +271,32 @@ const LATER: [&str; 8] = [
     "rule",
 ];
 
-/// The prefixes that nodes declare for queries.
-pub(crate) type Declared = HashMap<Term, Vec<(String, String)>>;
+/// What nodes say about the prefixes of queries.
+pub(crate) type Declared = HashMap<Term, Declaration>;
+#[derive(Default)]
+pub(crate) struct Declaration {
+    /// With an empty namespace if files contradict each other.
+    prefixes: Vec<(String, String)>,
+    imports: Vec<Term>,
+}
 
-/// Adds those of a file. Where files contradict each other, a prefix has no meaning.
+/// Adds those of a file.
 pub(crate) fn declare(g: &Graph, all: &mut Declared) {
     for s in g.subjects().filter(|s| iri(s).is_some()) {
-        for (p, n) in declared(g, s) {
-            let known = all.entry_ref(s).or_default();
-            match known.iter_mut().find(|k| k.0 == p) {
+        let (prefixes, imports) = (declared(g, s), g.values(s, OWL, "imports"));
+        let imports: Vec<_> = imports.cloned().collect();
+        if prefixes.is_empty() && imports.is_empty() {
+            continue;
+        }
+        let known = all.entry_ref(s).or_default();
+        for (p, n) in prefixes {
+            match known.prefixes.iter_mut().find(|k| k.0 == p) {
                 Some(k) if k.1 != n => k.1.clear(),
                 Some(_) => {}
-                None => known.push((p, n)),
+                None => known.prefixes.push((p, n)),
             }
         }
+        known.imports.extend(imports);
     }
 }
 fn declared(g: &Graph, s: &Term) -> Vec<(String, String)> {
@@ -448,11 +468,13 @@ impl Compiler<'_> {
                 continue;
             }
             let own = declared(g, o);
-            match self.declared.get(o).filter(|_| own.is_empty()) {
-                Some(all) => out.extend(all.iter().filter(|p| !p.1.is_empty()).cloned()),
-                None => out.extend(own),
+            if let Some(all) = self.declared.get(o) {
+                // of several, the one of the file with the query
+                let others = all.prefixes.iter().filter(|p| !p.1.is_empty());
+                out.extend(others.filter(|p| !own.iter().any(|q| q.0 == p.0)).cloned());
+                open.extend(&all.imports);
             }
-            open.extend(g.values(o, OWL, "imports"));
+            out.extend(own);
         }
         // of several, the one that is declared next to the query
         out.reverse();
@@ -794,17 +816,24 @@ fn sparql_path(p: &Path<Term>) -> String {
         Path::Alternative(all) => join(all, "|"),
     }
 }
-/// Puts a path where the text has `$PATH`.
+/// Puts a path where the text has `$PATH`, which can also be `?PATH`.
 fn with_path(text: &str, path: &str) -> String {
-    let mut parts = text.split("$PATH");
-    let mut out = parts.next().unwrap_or_default().to_owned();
-    for p in parts {
-        // a longer name
-        let other = p.starts_with(|c: char| c.is_alphanumeric() || c == '_');
-        out.push_str(if other { "$PATH" } else { path });
-        out.push_str(p);
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("PATH") {
+        let (before, after) = (&rest[..at], &rest[at + "PATH".len()..]);
+        // not a part of a longer name
+        let is_whole = !after.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+        match before.strip_suffix(['$', '?']) {
+            Some(before) if is_whole => {
+                out.push_str(before);
+                out.push_str(path);
+            }
+            _ => out.push_str(&rest[..at + "PATH".len()]),
+        }
+        rest = after;
     }
-    out
+    out + rest
 }
 fn ends_in_type(p: &Path<Term>) -> bool {
     match p {

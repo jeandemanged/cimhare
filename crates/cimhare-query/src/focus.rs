@@ -9,10 +9,12 @@
 
 use crate::check::Check;
 use crate::term::{SUB_CLASS_OF, TYPE, Term};
-use crate::triples::{Node, Sees, Triples};
-use crate::view::{About, BASE};
-use crate::walk::{inside, names_of_groups, within, within_mut};
-use crate::wide::{is_header, widen};
+use crate::triples::{Node, NodeKind, Sees, Triples};
+use crate::view::{About, BASE, Wanted, is_header};
+use crate::walk::{
+    inside, inside_mut, is, is_name, mentions, names_of_groups, uses, within, within_mut,
+};
+use crate::wide::widen;
 use crate::{QueryError, failed, limit, stack, unsupported};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::{NamedNode, Variable};
@@ -27,8 +29,6 @@ use std::time::Duration;
 
 /// The subject, and the predicate, of the triple that only the nodes have.
 pub(crate) const FOCUS: &str = "http://cimhare.invalid/focus";
-/// Before the IRI of a predicate that is looked up in more files.
-pub(crate) const WIDE: &str = "http://cimhare.invalid/wide#";
 /// Parts of a query inside one another: much more than anyone writes, and little enough for [`STACK`].
 const PARTS: usize = 1_000;
 /// Stack that a thread needs for [`Triples::select`].
@@ -60,8 +60,9 @@ impl<'d> Focus<'d> {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Select {
     query: Query,
-    /// The query for nodes that something refers to, if it is another one.
-    reached: Option<Box<Query>>,
+    /// Whether a path from the node can have no steps, so that it leads to the node itself even if the data does not
+    /// have it.
+    stays: bool,
     /// Of the rows of each node, those to leave out and to take.
     slice: (usize, Option<usize>),
     /// It has to run for each node by itself.
@@ -146,6 +147,8 @@ impl Select {
             }
         }
         names_of_groups(pattern);
+        let mut stays = false;
+        paths(pattern, &mut |_| stays = true);
         let mut parts = 0;
         count(pattern, &mut parts)?;
         if !selects_this(pattern) {
@@ -171,11 +174,20 @@ impl Select {
         }
         Ok(Select {
             query,
-            reached: None,
+            stays,
             slice,
             single,
             is_target,
         })
+    }
+    /// The query for one node, with the node itself in the paths of [`Select::stays`].
+    fn with(&self, node: &oxrdf::Term) -> Select {
+        let mut out = self.clone();
+        let node: TermPattern = node.clone().into();
+        if let Query::Select { pattern, .. } = &mut out.query {
+            paths(pattern, &mut |g| stay(g, &node));
+        }
+        out
     }
     /// The classes and properties that it looks for, but for those that every dataset has.
     pub fn names(&self) -> Vec<&str> {
@@ -299,40 +311,6 @@ fn names_in<'q>(p: &'q PropertyPathExpression, out: &mut Vec<&'q str>) {
     }
 }
 
-fn is(t: &TermPattern, v: &Variable) -> bool {
-    matches!(t, TermPattern::Variable(x) if x == v)
-}
-fn is_name(t: &NamedNodePattern, v: &Variable) -> bool {
-    matches!(t, NamedNodePattern::Variable(x) if x == v)
-}
-/// Whether an expression depends on a variable, also inside `EXISTS`.
-fn mentions(e: &Expression, v: &Variable) -> bool {
-    if let Expression::Variable(x) | Expression::Bound(x) = e {
-        return x == v;
-    }
-    let (patterns, expressions) = within(e);
-    patterns.into_iter().any(|g| uses(g, v)) || expressions.into_iter().any(|e| mentions(e, v))
-}
-/// Whether a pattern depends on a variable, which is another one inside a subquery that does not select it.
-fn uses(g: &GraphPattern, v: &Variable) -> bool {
-    match g {
-        GraphPattern::Bgp { patterns } => patterns
-            .iter()
-            .any(|t| is(&t.subject, v) || is_name(&t.predicate, v) || is(&t.object, v)),
-        GraphPattern::Path {
-            subject, object, ..
-        } => is(subject, v) || is(object, v),
-        GraphPattern::Values { variables, .. } | GraphPattern::Project { variables, .. } => {
-            variables.contains(v)
-        }
-        GraphPattern::Graph { name, .. } if is_name(name, v) => true,
-        g => {
-            let (patterns, expressions) = inside(g);
-            patterns.into_iter().any(|g| uses(g, v))
-                || expressions.into_iter().any(|e| mentions(e, v))
-        }
-    }
-}
 /// Whether a variable of this name is used at all.
 fn anywhere(g: &GraphPattern, v: &Variable) -> bool {
     fn within_any(e: &Expression, v: &Variable) -> bool {
@@ -352,6 +330,42 @@ fn anywhere(g: &GraphPattern, v: &Variable) -> bool {
     };
     own || patterns.into_iter().any(|g| anywhere(g, v))
         || expressions.into_iter().any(|e| within_any(e, v))
+}
+/// Calls `f` for the paths from or to `$this` that can have no steps.
+fn paths(g: &mut GraphPattern, f: &mut dyn FnMut(&mut GraphPattern)) {
+    fn stays(p: &PropertyPathExpression) -> bool {
+        use PropertyPathExpression as P;
+        match p {
+            P::ZeroOrMore(_) | P::ZeroOrOne(_) => true,
+            P::Reverse(p) | P::OneOrMore(p) => stays(p),
+            P::Sequence(a, b) => stays(a) && stays(b),
+            P::Alternative(a, b) => stays(a) || stays(b),
+            P::NamedNode(_) | P::NegatedPropertySet(_) => false,
+        }
+    }
+    if let GraphPattern::Path {
+        subject,
+        path,
+        object,
+    } = g
+    {
+        if stays(path) && [&*subject, &*object].iter().any(|t| is(t, &this())) {
+            f(g);
+        }
+        return;
+    }
+    let mut open: Vec<&mut Expression> = match g {
+        GraphPattern::Filter { expr, .. } => vec![expr],
+        GraphPattern::LeftJoin { expression, .. } => expression.iter_mut().collect(),
+        GraphPattern::Extend { expression, .. } => vec![expression],
+        _ => vec![],
+    };
+    while let Some(e) = open.pop() {
+        let (patterns, expressions) = within_mut(e);
+        patterns.into_iter().for_each(|g| paths(g, f));
+        open.extend(expressions);
+    }
+    inside_mut(g).into_iter().for_each(|g| paths(g, f));
 }
 /// Whether all solutions of a pattern have a value for a variable.
 fn binds(g: &GraphPattern, v: &Variable) -> bool {
@@ -376,39 +390,89 @@ fn binds(g: &GraphPattern, v: &Variable) -> bool {
     }
 }
 
+/// The triple that only the nodes have.
+fn focus() -> TriplePattern {
+    let node = NamedNode::new_unchecked(FOCUS);
+    TriplePattern {
+        // as an object it can be a literal, which the optimizer has to know
+        subject: node.clone().into(),
+        predicate: node.into(),
+        object: this().into(),
+    }
+}
+fn add_focus(g: &mut GraphPattern) {
+    let nodes = GraphPattern::Bgp {
+        patterns: vec![focus()],
+    };
+    *g = GraphPattern::Join {
+        left: Box::new(nodes),
+        right: Box::new(std::mem::take(g)),
+    };
+}
+/// Adds to a path from or to `$this`, which is one node, that it leads to the node itself: the evaluator only finds that
+/// for nodes that the data has.
+fn stay(g: &mut GraphPattern, node: &TermPattern) {
+    let GraphPattern::Path {
+        subject, object, ..
+    } = g
+    else {
+        return;
+    };
+    let other = match is(subject, &this()) {
+        true => object.clone(),
+        false => subject.clone(),
+    };
+    for end in [subject, object] {
+        if is(end, &this()) {
+            *end = node.clone();
+        }
+    }
+    add_focus(g);
+    let nodes = GraphPattern::Bgp {
+        patterns: vec![focus()],
+    };
+    let same = |e: Expression| Expression::SameTerm(Box::new(this().into()), Box::new(e));
+    let itself = match other {
+        TermPattern::Variable(v) if v == this() => nodes,
+        TermPattern::Variable(variable) => GraphPattern::Extend {
+            inner: Box::new(nodes),
+            variable,
+            expression: this().into(),
+        },
+        TermPattern::NamedNode(n) => GraphPattern::Filter {
+            expr: same(n.into()),
+            inner: Box::new(nodes),
+        },
+        TermPattern::Literal(l) => GraphPattern::Filter {
+            expr: same(l.into()),
+            inner: Box::new(nodes),
+        },
+        // the middle of a longer path, which goes on only from a node that the data has
+        TermPattern::BlankNode(_) => return,
+    };
+    *g = GraphPattern::Distinct {
+        inner: Box::new(GraphPattern::Union {
+            left: Box::new(std::mem::take(g)),
+            right: Box::new(itself),
+        }),
+    };
+}
 /// Changes a query so that its solutions for all nodes are those that it has for each of them.
 struct Prepare<'a> {
     this: Variable,
     single: &'a mut bool,
 }
 impl Prepare<'_> {
-    fn focus(&self) -> TriplePattern {
-        let node = NamedNode::new_unchecked(FOCUS);
-        TriplePattern {
-            // as an object it can be a literal, which the optimizer has to know
-            subject: node.clone().into(),
-            predicate: node.into(),
-            object: self.this.clone().into(),
-        }
-    }
     /// Adds the triple of the nodes where it is read first.
     fn add(&self, g: &mut GraphPattern) {
         use GraphPattern as G;
         match g {
-            G::Bgp { patterns } => patterns.insert(0, self.focus()),
+            G::Bgp { patterns } => patterns.insert(0, focus()),
             G::Filter { inner, .. } | G::Extend { inner, .. } | G::OrderBy { inner, .. } => {
                 self.add(inner);
             }
             G::LeftJoin { left, .. } | G::Join { left, .. } => self.add(left),
-            _ => {
-                let nodes = G::Bgp {
-                    patterns: vec![self.focus()],
-                };
-                *g = G::Join {
-                    left: Box::new(nodes),
-                    right: Box::new(std::mem::take(g)),
-                };
-            }
+            _ => add_focus(g),
         }
     }
     /// With `need`, all solutions have to say which node they are about.
@@ -545,17 +609,7 @@ impl<'d> Triples<'d> {
             )?;
             // a target finds its nodes in the files that the shape is for
             if !out.is_target {
-                let mut reached = pattern.clone();
-                widen(&mut reached, true);
-                widen(pattern, false);
-                let other = reached != *pattern;
-                out.reached = other.then(|| {
-                    let mut query = out.query.clone();
-                    if let Query::Select { pattern, .. } = &mut query {
-                        *pattern = reached;
-                    }
-                    query.into()
-                });
+                widen(pattern);
             }
         }
         Ok(out)
@@ -577,16 +631,52 @@ impl<'d> Triples<'d> {
             if select.is_target {
                 return self.run(select, None, sees, &token);
             }
-            if !select.single {
-                return self.run(select, Some(Focus::of(nodes)), sees, &token);
+            if select.stays {
+                let (alone, others): (Vec<_>, _) =
+                    nodes.iter().cloned().partition(|n| self.is_absent(n, sees));
+                if !alone.is_empty() {
+                    let mut plain = select.clone();
+                    plain.stays = false;
+                    let mut out = self.each(&plain, &others, sees, &token)?;
+                    for n in alone {
+                        let one = plain.with(&self.term(&n));
+                        out.append(&mut self.each(&one, &[n], sees, &token)?);
+                    }
+                    return Ok(out);
+                }
             }
-            let mut out = vec![];
-            for n in nodes {
-                let one = Focus::of(std::slice::from_ref(n));
-                out.append(&mut self.run(select, Some(one), sees, &token)?);
-            }
-            Ok(out)
+            self.each(select, nodes, sees, &token)
         })
+    }
+    /// Whether a node may not be in the data. Of a literal that would take long to find out.
+    fn is_absent(&self, n: &Node<'d>, sees: Sees<'_>) -> bool {
+        let around = sees.around();
+        let none = |s, o| {
+            let mut all = self.view.find_around(Wanted { s, p: None, o }, &around);
+            all.next().is_none()
+        };
+        match n.kind() {
+            NodeKind::Literal => true,
+            NodeKind::Iri => none(Some(&n.0), None) && none(None, Some(&n.0)),
+            NodeKind::Blank => false,
+        }
+    }
+    fn each(
+        &self,
+        select: &Select,
+        nodes: &[Node<'d>],
+        sees: Sees<'_>,
+        token: &CancellationToken,
+    ) -> Result<Vec<Solution<'d>>, QueryEvaluationError> {
+        if !select.single {
+            return self.run(select, Some(Focus::of(nodes)), sees, token);
+        }
+        let mut out = vec![];
+        for n in nodes {
+            let one = Focus::of(std::slice::from_ref(n));
+            out.append(&mut self.run(select, Some(one), sees, token)?);
+        }
+        Ok(out)
     }
     fn run(
         &self,
@@ -595,19 +685,14 @@ impl<'d> Triples<'d> {
         sees: Sees<'_>,
         token: &CancellationToken,
     ) -> Result<Vec<Solution<'d>>, QueryEvaluationError> {
-        let query = match &select.reached {
-            Some(q) if sees.reached => q,
-            _ => &select.query,
-        };
         let focus = focus.map(Rc::new);
         let view = self.view.about(About {
-            scope: sees.part.0.clone(),
-            types: sees.types.0.clone(),
-            all: sees.all.0.clone(),
+            around: sees.around(),
             nodes: focus.clone(),
         });
         let evaluator = QueryEvaluator::new().with_cancellation_token(token.clone());
-        let QueryResults::Solutions(solutions) = evaluator.prepare(query).execute(view)? else {
+        let QueryResults::Solutions(solutions) = evaluator.prepare(&select.query).execute(view)?
+        else {
             return Ok(vec![]);
         };
         let variables = solutions.variables().to_vec();

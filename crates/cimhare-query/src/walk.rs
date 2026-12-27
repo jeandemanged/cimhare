@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Going through the parts of a query.
 
-use hashbrown::HashMap;
 use oxrdf::Variable;
 use spargebra::algebra::{AggregateExpression, Expression, GraphPattern, OrderExpression};
+use spargebra::term::{NamedNodePattern, TermPattern};
 
 /// The patterns directly inside another one, and the expressions.
 pub(crate) fn inside(g: &GraphPattern) -> (Vec<&GraphPattern>, Vec<&Expression>) {
@@ -121,66 +121,51 @@ pub(crate) fn inside_mut(g: &mut GraphPattern) -> Vec<&mut GraphPattern> {
 /// Lets `HAVING` use the names that `SELECT` gives, as in `SELECT (COUNT(?x) AS ?n) … HAVING (?n > 1)`. In the standard
 /// they have no value yet there, so that nothing would be found; but others allow it, and ENTSO-E's shapes use it.
 pub(crate) fn names_of_groups(g: &mut GraphPattern) {
-    let mut end = &*g;
-    while let GraphPattern::Extend { inner, .. } = end {
-        end = inner;
-    }
-    // the names are only needed if there is a HAVING at the end
-    let has_having = is_having(end);
-    let mut names: Vec<(Variable, Expression)> = vec![];
-    let mut at = g;
+    let mut names = vec![];
+    let mut at = &mut *g;
     while let GraphPattern::Extend {
         inner,
         variable,
         expression,
     } = at
     {
-        if has_having {
-            names.push((variable.clone(), expression.clone()));
-        }
         within_exists(expression);
+        names.push(variable.clone());
         at = inner;
     }
-    if has_having && let Some((expr, variables)) = having(at) {
-        names.retain(|n| !variables.contains(&n.0));
-        // a name can use those before it
-        let mut known = HashMap::new();
-        let mut left = MOST;
-        for (v, mut e) in names.into_iter().rev() {
-            replace(&mut e, &known, &mut left);
-            let size = size(&e);
-            known.insert(v, (e, size));
-        }
-        replace(expr, &known, &mut left);
-    }
-    match at {
-        GraphPattern::Filter { expr, .. }
-        | GraphPattern::LeftJoin {
-            expression: Some(expr),
-            ..
-        } => within_exists(expr),
-        _ => {}
+    if let GraphPattern::Filter { expr, .. }
+    | GraphPattern::LeftJoin {
+        expression: Some(expr),
+        ..
+    } = at
+    {
+        within_exists(expr);
     }
     inside_mut(at).into_iter().for_each(names_of_groups);
-}
-fn is_having(g: &GraphPattern) -> bool {
-    match g {
-        GraphPattern::Filter { inner, .. } => matches!(**inner, GraphPattern::Group { .. }),
-        // VALUES after it
-        GraphPattern::Join { left, right } => {
-            matches!(**right, GraphPattern::Values { .. }) && is_having(left)
-        }
-        _ => false,
+    // then the names come first
+    if !names.is_empty()
+        && let Some(having) = having(at)
+        && let GraphPattern::Filter { expr, .. } = having
+        && names.iter().any(|n| mentions(expr, n))
+        && let GraphPattern::Filter { expr, inner } = std::mem::take(having)
+    {
+        *having = *inner;
+        *g = GraphPattern::Filter {
+            expr,
+            inner: Box::new(std::mem::take(g)),
+        };
     }
 }
-/// The condition, and what is grouped by.
-fn having(g: &mut GraphPattern) -> Option<(&mut Expression, &[Variable])> {
+/// The filter that is a `HAVING`.
+fn having(g: &mut GraphPattern) -> Option<&mut GraphPattern> {
     match g {
-        GraphPattern::Filter { expr, inner } => match &**inner {
-            GraphPattern::Group { variables, .. } => Some((expr, variables)),
-            _ => None,
-        },
-        GraphPattern::Join { left, .. } => having(left),
+        GraphPattern::Filter { inner, .. } if matches!(**inner, GraphPattern::Group { .. }) => {
+            Some(g)
+        }
+        // VALUES after it
+        GraphPattern::Join { left, right } if matches!(**right, GraphPattern::Values { .. }) => {
+            having(left)
+        }
         _ => None,
     }
 }
@@ -192,24 +177,37 @@ fn within_exists(e: &mut Expression) {
         open.extend(expressions);
     }
 }
-/// Parts that this can add. Names that use others twice, which use others twice, would soon be too long.
-const MOST: usize = 10_000;
-fn replace(e: &mut Expression, names: &HashMap<Variable, (Expression, usize)>, left: &mut usize) {
-    if let Expression::Variable(v) = e {
-        if let Some((with, size)) = names.get(v)
-            && let Some(rest) = left.checked_sub(*size)
-        {
-            *left = rest;
-            *e = with.clone();
-        }
-        return;
-    }
-    let (_, expressions) = within_mut(e);
-    for e in expressions {
-        replace(e, names, left);
-    }
+pub(crate) fn is(t: &TermPattern, v: &Variable) -> bool {
+    matches!(t, TermPattern::Variable(x) if x == v)
 }
-fn size(e: &Expression) -> usize {
-    let (_, expressions) = within(e);
-    1 + expressions.into_iter().map(size).sum::<usize>()
+pub(crate) fn is_name(t: &NamedNodePattern, v: &Variable) -> bool {
+    matches!(t, NamedNodePattern::Variable(x) if x == v)
+}
+/// Whether an expression depends on a variable, also inside `EXISTS`.
+pub(crate) fn mentions(e: &Expression, v: &Variable) -> bool {
+    if let Expression::Variable(x) | Expression::Bound(x) = e {
+        return x == v;
+    }
+    let (patterns, expressions) = within(e);
+    patterns.into_iter().any(|g| uses(g, v)) || expressions.into_iter().any(|e| mentions(e, v))
+}
+/// Whether a pattern depends on a variable, which is another one inside a subquery that does not select it.
+pub(crate) fn uses(g: &GraphPattern, v: &Variable) -> bool {
+    match g {
+        GraphPattern::Bgp { patterns } => patterns
+            .iter()
+            .any(|t| is(&t.subject, v) || is_name(&t.predicate, v) || is(&t.object, v)),
+        GraphPattern::Path {
+            subject, object, ..
+        } => is(subject, v) || is(object, v),
+        GraphPattern::Values { variables, .. } | GraphPattern::Project { variables, .. } => {
+            variables.contains(v)
+        }
+        GraphPattern::Graph { name, .. } if is_name(name, v) => true,
+        g => {
+            let (patterns, expressions) = inside(g);
+            patterns.into_iter().any(|g| uses(g, v))
+                || expressions.into_iter().any(|e| mentions(e, v))
+        }
+    }
 }

@@ -499,17 +499,22 @@ pub(crate) fn in_parallel_with<S, R: Send>(
     };
     let mut all = std::thread::scope(|s| {
         let threads = threads.clamp(1, n.max(1));
-        let started = |_| match stack {
-            // without the large stack, the queries would end the process
-            Some(size) => {
-                let new = std::thread::Builder::new().stack_size(size);
-                #[allow(clippy::expect_used)]
-                new.spawn_scoped(s, work).expect("a thread")
-            }
-            None => s.spawn(work),
+        let started = |_| {
+            let new = std::thread::Builder::new();
+            let new = match stack {
+                Some(size) => new.stack_size(size),
+                None => new,
+            };
+            new.spawn_scoped(s, work)
         };
+        // without the large stack, the queries would end the process
         let first = usize::from(stack.is_none());
-        let others: Vec<_> = (first..threads).map(started).collect();
+        // the system can refuse more; the others do the work of these
+        let others: Vec<_> = (first..threads).map_while(|n| started(n).ok()).collect();
+        assert!(
+            stack.is_none() || !others.is_empty(),
+            "the system does not have the memory for a thread"
+        );
         let mut all = match stack {
             Some(_) => vec![],
             None => work(),

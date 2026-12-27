@@ -1,153 +1,194 @@
 // SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
-//! What the query of a shape sees of files that the shape does not run on.
+//! What the query of a shape sees of other files.
 //!
-//! What something is that a file refers to is often only in another file: its class, or the header of a model. The
-//! paths of shapes look there, so queries do too, but only at the end of a reference in the same query: `?x a c:Line`
-//! by itself finds the lines of the files that the shape runs on. In `$this c:Pin.Line ?x . ?x a c:Line` the second
-//! pattern is changed to a predicate that has more triples, of which only those of `?x` are left.
-//!
-//! This is decided from the query alone, never from the order in which it is evaluated.
+//! A shape runs on some files, which refer to objects and models of others. Of these the classes and the headers are
+//! there too, in a graph of their own: [`WIDE`]. The patterns about a node that the query comes to are looked up in it.
+//! Those that only list nodes are not: `?x a cim:Line` finds the lines of the files, and not also those to which
+//! something in them refers.
 
-use crate::focus::WIDE;
+use crate::focus::FOCUS;
 use crate::term::TYPE;
-use crate::view::{DCAT, DCT, MD};
-use crate::walk::{inside_mut, within_mut};
+use crate::view::is_header;
+use crate::walk::{inside, inside_mut, mentions, within_mut};
 use hashbrown::HashSet;
-use oxrdf::NamedNode;
-use spargebra::algebra::{Expression, GraphPattern, PropertyPathExpression};
+use oxrdf::{NamedNode, Variable};
+use spargebra::algebra::{AggregateExpression, Expression, GraphPattern, PropertyPathExpression};
 use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 
+/// The name of the graph.
+pub(crate) const WIDE: &str = "http://cimhare.invalid/wide";
+
 /// Variables and blank nodes, as text.
-type Ends = HashSet<String>;
+type Names = HashSet<String>;
 
-/// With `reached`, `$this` is at the end of a reference itself.
-pub(crate) fn widen(g: &mut GraphPattern, reached: bool) {
-    let this = reached.then(|| "?this".to_owned());
-    pattern(g, &this.into_iter().collect());
+/// Looks up in [`WIDE`] what a query comes to.
+pub(crate) fn widen(g: &mut GraphPattern) {
+    change(g, &Names::from_iter(["?this".to_owned()]));
 }
 
-fn name(t: &TermPattern) -> Option<String> {
-    matches!(t, TermPattern::Variable(_) | TermPattern::BlankNode(_)).then(|| t.to_string())
-}
-/// What is at the end of a reference in all solutions of a pattern.
-fn ends(g: &GraphPattern) -> Ends {
-    use GraphPattern as G;
-    match g {
-        G::Bgp { patterns } => {
-            let refers = |t: &&TriplePattern| {
-                !matches!(&t.predicate, NamedNodePattern::NamedNode(p) if p.as_str() == TYPE)
-                    && !matches!(&t.subject, TermPattern::NamedNode(s) if s.as_str() == crate::focus::FOCUS)
-            };
-            let all = patterns.iter().filter(refers);
-            all.filter_map(|t| name(&t.object)).collect()
-        }
-        G::Path { path, object, .. } if is_forward(path) => name(object).into_iter().collect(),
-        G::Join { left, right } => {
-            let mut out = ends(left);
-            out.extend(ends(right));
-            out
-        }
-        G::Union { left, right } => {
-            let right = ends(right);
-            let mut out = ends(left);
-            out.retain(|v| right.contains(v));
-            out
-        }
-        G::LeftJoin { left, .. } | G::Minus { left, .. } => ends(left),
-        G::Filter { inner, .. }
-        | G::Extend { inner, .. }
-        | G::OrderBy { inner, .. }
-        | G::Distinct { inner }
-        | G::Reduced { inner }
-        | G::Slice { inner, .. } => ends(inner),
-        G::Project { inner, variables }
-        | G::Group {
-            inner, variables, ..
-        } => only(&ends(inner), variables),
-        _ => Ends::new(),
+fn is_known(t: &TermPattern, known: &Names) -> bool {
+    match t {
+        TermPattern::Variable(_) | TermPattern::BlankNode(_) => known.contains(&t.to_string()),
+        // it says which one
+        _ => true,
     }
 }
-fn only(of: &Ends, variables: &[oxrdf::Variable]) -> Ends {
-    let all = variables.iter().map(ToString::to_string);
-    all.filter(|v| of.contains(v)).collect()
-}
-/// Whether a path has a step, and all go from the subject to the object.
-fn is_forward(p: &PropertyPathExpression) -> bool {
-    use PropertyPathExpression as P;
-    match p {
-        P::NamedNode(p) => p.as_str() != TYPE,
-        P::Sequence(a, b) | P::Alternative(a, b) => is_forward(a) && is_forward(b),
-        P::OneOrMore(p) => is_forward(p),
-        _ => false,
-    }
-}
-
-/// `known` are the ends in the patterns that this one is joined with.
-fn pattern(g: &mut GraphPattern, known: &Ends) {
+/// Adds what a pattern comes to: all that something refers to, and what gets its value from that. Without `EXISTS`,
+/// which only checks.
+fn collect(g: &GraphPattern, out: &mut Names) {
     use GraphPattern as G;
-    let mut all = ends(g);
+    let mut add = |t: &TermPattern| {
+        if matches!(t, TermPattern::Variable(_) | TermPattern::BlankNode(_)) {
+            out.insert(t.to_string());
+        }
+    };
     match g {
         G::Bgp { patterns } => {
-            all.extend(known.iter().cloned());
-            for t in patterns {
-                if let NamedNodePattern::NamedNode(p) = &mut t.predicate
-                    && name(&t.subject).is_some_and(|s| all.contains(&s))
-                    && (p.as_str() == TYPE || is_header(p.as_str()))
-                {
-                    *p = NamedNode::new_unchecked(format!("{WIDE}{}", p.as_str()));
+            let is_type =
+                |p: &NamedNodePattern| matches!(p, NamedNodePattern::NamedNode(p) if *p == TYPE);
+            let all = patterns.iter().filter(|t| !is_type(&t.predicate));
+            all.for_each(|t| add(&t.object));
+        }
+        G::Path {
+            subject,
+            path,
+            object,
+        } => {
+            add(object);
+            if goes_back(path) {
+                add(subject);
+            }
+        }
+        G::Values { variables, .. } => {
+            out.extend(variables.iter().map(ToString::to_string));
+        }
+        _ => {}
+    }
+    inside(g).0.into_iter().for_each(|g| collect(g, out));
+    let mut from = |v: &Variable, e: &Expression| {
+        let names = |n: &String| n.strip_prefix('?').map(Variable::new_unchecked);
+        if out.iter().filter_map(names).any(|n| mentions(e, &n)) {
+            out.insert(v.to_string());
+        }
+    };
+    match g {
+        G::Extend {
+            variable,
+            expression,
+            ..
+        } => from(variable, expression),
+        G::Group { aggregates, .. } => {
+            for (v, a) in aggregates {
+                if let AggregateExpression::FunctionCall { expr, .. } = a {
+                    from(v, expr);
                 }
             }
         }
-        // `known` is joined with the groups or the rows, not with what they are made of
-        G::Project { inner, variables }
-        | G::Group {
-            inner, variables, ..
-        } => pattern(inner, &only(known, variables)),
-        G::Slice { inner, .. } => pattern(inner, &Ends::new()),
-        // these have only what is in the files
-        G::Path { .. } | G::Values { .. } | G::Graph { .. } | G::Service { .. } => {}
-        G::Filter { expr, inner } => {
-            all.extend(known.iter().cloned());
-            pattern(inner, &all);
-            expression(expr, &all);
+        _ => {}
+    }
+}
+fn goes_back(p: &PropertyPathExpression) -> bool {
+    use PropertyPathExpression as P;
+    match p {
+        P::Reverse(_) => true,
+        P::NamedNode(_) | P::NegatedPropertySet(_) => false,
+        P::ZeroOrMore(p) | P::OneOrMore(p) | P::ZeroOrOne(p) => goes_back(p),
+        P::Sequence(a, b) | P::Alternative(a, b) => goes_back(a) || goes_back(b),
+    }
+}
+/// Whether a path from any node lists nodes by what the other files say about them. Adds whether it can have no steps.
+fn lists(p: &PropertyPathExpression) -> (bool, bool) {
+    use PropertyPathExpression as P;
+    match p {
+        P::NamedNode(p) => (p.as_str() == TYPE || is_header(p.as_str()), false),
+        P::NegatedPropertySet(_) => (true, false),
+        // its last step comes first
+        P::Reverse(p) => (any_lists(p), lists(p).1),
+        P::ZeroOrMore(p) | P::ZeroOrOne(p) => (lists(p).0, true),
+        P::OneOrMore(p) => lists(p),
+        P::Sequence(a, b) => {
+            let (a, b) = (lists(a), lists(b));
+            (a.0 || a.1 && b.0, a.1 && b.1)
         }
-        G::Extend {
-            inner,
-            expression: e,
-            ..
-        } => {
-            all.extend(known.iter().cloned());
-            pattern(inner, &all);
-            expression(e, &all);
-        }
-        G::LeftJoin {
-            left,
-            right,
-            expression: e,
-        } => {
-            all.extend(known.iter().cloned());
-            pattern(left, &all);
-            pattern(right, &all);
-            if let Some(e) = e {
-                all.extend(ends(right));
-                expression(e, &all);
-            }
-        }
-        g => {
-            all.extend(known.iter().cloned());
-            for g in inside_mut(g) {
-                pattern(g, &all);
-            }
+        P::Alternative(a, b) => {
+            let (a, b) = (lists(a), lists(b));
+            (a.0 || b.0, a.1 || b.1)
         }
     }
 }
-fn expression(e: &mut Expression, known: &Ends) {
-    let (patterns, expressions) = within_mut(e);
-    patterns.into_iter().for_each(|g| pattern(g, known));
-    expressions.into_iter().for_each(|e| expression(e, known));
+fn any_lists(p: &PropertyPathExpression) -> bool {
+    use PropertyPathExpression as P;
+    match p {
+        P::Sequence(a, b) | P::Alternative(a, b) => any_lists(a) || any_lists(b),
+        P::Reverse(p) | P::ZeroOrMore(p) | P::OneOrMore(p) | P::ZeroOrOne(p) => any_lists(p),
+        p => lists(p).0,
+    }
 }
-/// Whether a property is one of headers.
-pub(crate) fn is_header(iri: &str) -> bool {
-    [MD, DCAT, DCT].iter().any(|n| iri.starts_with(n))
+
+fn change(g: &mut GraphPattern, known: &Names) {
+    let mut known = known.clone();
+    // the value of one can be that of one that comes later
+    loop {
+        let before = known.len();
+        collect(g, &mut known);
+        if known.len() == before {
+            break;
+        }
+    }
+    replace(g, &known);
+}
+fn replace(g: &mut GraphPattern, known: &Names) {
+    use GraphPattern as G;
+    let wide = |inner: GraphPattern| G::Graph {
+        name: NamedNode::new_unchecked(WIDE).into(),
+        inner: Box::new(inner),
+    };
+    match g {
+        G::Bgp { patterns } => {
+            let is_wide = |t: &TriplePattern| {
+                let focus = matches!(&t.predicate, NamedNodePattern::NamedNode(p) if *p == FOCUS);
+                !focus && is_known(&t.subject, known)
+            };
+            let (about, others): (Vec<_>, Vec<_>) =
+                std::mem::take(patterns).into_iter().partition(is_wide);
+            let about_is_empty = about.is_empty();
+            let about = wide(G::Bgp { patterns: about });
+            *g = match (about_is_empty, others.is_empty()) {
+                (true, _) => G::Bgp { patterns: others },
+                (_, true) => about,
+                _ => G::Join {
+                    left: Box::new(G::Bgp { patterns: others }),
+                    right: Box::new(about),
+                },
+            };
+        }
+        G::Path {
+            subject,
+            path,
+            object,
+        } => {
+            let is_from_known = is_known(subject, known) && !goes_back(path);
+            let is_between = is_known(subject, known) && is_known(object, known);
+            if is_from_known || is_between || !lists(path).0 {
+                *g = wide(std::mem::take(g));
+            }
+        }
+        // these say themselves where to look
+        G::Graph { .. } | G::Service { .. } => {}
+        g => {
+            let mut open: Vec<&mut Expression> = match g {
+                G::Filter { expr, .. } => vec![expr],
+                G::LeftJoin { expression, .. } => expression.iter_mut().collect(),
+                G::Extend { expression, .. } => vec![expression],
+                _ => vec![],
+            };
+            while let Some(e) = open.pop() {
+                let (patterns, expressions) = within_mut(e);
+                patterns.into_iter().for_each(|g| change(g, known));
+                open.extend(expressions);
+            }
+            inside_mut(g).into_iter().for_each(|g| replace(g, known));
+        }
+    }
 }

@@ -115,6 +115,16 @@ fn groups() {
         );
         assert_eq!(about(&q), "_1:2", "{having}");
     }
+    for having in [
+        "BOUND(?n) && ?n > 1",
+        "EXISTS { ?l a c:Line FILTER(?n > 1) }",
+        "?m > 2",
+    ] {
+        let q = format!(
+            "SELECT $this (COUNT(?p) AS ?n) (COUNT(?p) + 1 AS ?m) {{ ?p c:Pin.Line $this }} GROUP BY $this HAVING({having})"
+        );
+        assert_eq!(about(&q), "_1:-", "{having}");
+    }
     let exists = "SELECT $this { $this a c:Line FILTER NOT EXISTS { SELECT $this (COUNT(?p) AS ?n) { ?p c:Pin.Line $this } GROUP BY $this HAVING(?n > 1) } }";
     assert_eq!(about(exists), "_2:- _3:-");
     let values = "SELECT $this (COUNT(?p) AS ?n) { ?p c:Pin.Line $this } GROUP BY $this HAVING(?n > 1) VALUES ?x { 7 }";
@@ -275,7 +285,6 @@ fn files() {
                     part: &part,
                     types: &everything,
                     all: &everything,
-                    reached: node == "_1",
                 };
                 let mut out = vec![];
                 for s in t.select(&q, &[t.iri(node)], sees, None).unwrap() {
@@ -318,6 +327,21 @@ fn files() {
             // a graph that is not there
             let empty = "SELECT $this { $this a c:Pin . GRAPH <urn:uuid:m1> { } }";
             assert_eq!(run(2, "_p", empty), "");
+            // however the query comes to it
+            for q in [
+                "SELECT $this ?x { OPTIONAL { $this c:Pin.Line ?x } FILTER(BOUND(?x) && NOT EXISTS { ?x a c:Line }) }",
+                "SELECT $this ?x { OPTIONAL { $this c:Pin.Line ?x } OPTIONAL { ?x a ?t } FILTER(BOUND(?x) && !BOUND(?t)) }",
+                "SELECT $this ?x { $this c:Pin.Line ?x FILTER NOT EXISTS { ?x ?p ?o } }",
+                "SELECT $this ?x { $this c:Pin.Line ?x FILTER NOT EXISTS { ?x (a|c:none) c:Line } }",
+                "SELECT $this ?x { $this c:Pin.Line ?y BIND(?y AS ?x) FILTER NOT EXISTS { ?x a c:Line } }",
+            ] {
+                assert_eq!(run(2, "_p", q), "_9", "{q}");
+            }
+            let path = "SELECT $this ?x { $this ((c:Pin.Line/a)|(c:none/a)) ?t BIND($this AS ?x) }";
+            assert_eq!(run(2, "_p", path), "_p");
+            // what it only counts is that of the file
+            let count = "SELECT $this ?x { { SELECT (COUNT(?h) AS ?x) { ?h a md:FullModel } } $this a c:Pin }";
+            assert_eq!(run(2, "_p", count), "1");
             // and not of others, nor its data
             let lines = "SELECT $this ?x { ?x a c:Line BIND($this AS ?t) }";
             assert_eq!([run(0, "_p", lines), run(2, "_p", lines)], ["_1", ""]);
@@ -359,4 +383,62 @@ fn long_queries() {
     );
     assert!(out.is_ok() || start.elapsed().as_secs() < 5);
     assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+}
+
+/// A path without steps leads to the node itself, also if the data does not have it.
+#[test]
+fn paths_without_steps() {
+    let ds = dataset();
+    large(|| {
+        let t = Triples::new(&ds);
+        let all: Vec<_> = ds.instances().map(|i| i.id()).collect();
+        let part = t.part(&all);
+        let nodes = [
+            t.iri("urn:none"),
+            t.iri("_1"),
+            t.node(oxrdf::Literal::from("zz").into()),
+        ];
+        let run = |text: &str| {
+            let q = t
+                .prepare(&Select::constraint(text, &prefixes()).unwrap())
+                .unwrap();
+            let mut out = vec![];
+            for s in t.select(&q, &nodes, &part, None).unwrap() {
+                out.push(format!(
+                    "{}:{}",
+                    t.text(&s.this),
+                    s.get("x").map_or("-".into(), |x| t.text(x))
+                ));
+            }
+            out.sort();
+            out.join(" ")
+        };
+        let itself = "_1:_1 urn:none:urn:none zz:zz";
+        for q in [
+            "SELECT $this ?x { $this c:Pin.Line* ?x }",
+            "SELECT $this ?x { ?x ^c:Pin.Line? $this FILTER(?x = $this) }",
+            "SELECT $this ?x { $this c:none? ?x FILTER(BOUND($this)) }",
+            "SELECT $this (SAMPLE(?y) AS ?x) { $this c:none* ?y } GROUP BY $this HAVING(COUNT(*) = 1)",
+        ] {
+            assert_eq!(run(q), itself, "{q}");
+        }
+        assert_eq!(
+            run("SELECT $this ?x { $this a ?c . $this c:none* ?x }"),
+            "_1:_1"
+        );
+        assert_eq!(
+            run("SELECT $this { $this c:none* <urn:none> }"),
+            "urn:none:-"
+        );
+        assert_eq!(run("SELECT $this { $this c:none? 'zz' }"), "zz:-");
+        assert_eq!(
+            run("SELECT $this { $this c:none? $this }"),
+            "_1:- urn:none:- zz:-"
+        );
+        assert_eq!(
+            run("SELECT $this ?x { $this c:none*/c:Line.r ?x }"),
+            "_1:1.5"
+        );
+        assert_eq!(run("SELECT $this ?x { $this c:none+ ?x }"), "");
+    });
 }
