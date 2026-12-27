@@ -306,8 +306,10 @@ impl Model {
                 doc: doc(e.documentation()),
                 check: e.target_class().local_name().to_owned(),
             });
-            let singular = safe(&style.member(&snake(&name)), &members);
-            let plural = safe(&style.member(&plural(&snake(&name))), &members);
+            // not the names of the methods that all datasets have
+            let safe = |n: &str| safe(&safe(&style.member(n), &members), style.dataset());
+            let singular = safe(&snake(&name));
+            let plural = safe(&plural(&snake(&name)));
             for n in [&singular, &plural] {
                 if !dataset_names.insert(n.clone()) {
                     return Err(Error::Collision(format!(

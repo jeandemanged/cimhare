@@ -60,7 +60,7 @@ public final class GeneratedCode {
         var resource = directory + "/shapes.zip";
         try (var in = lookup.lookupClass().getClassLoader().getResourceAsStream(resource)) {
             if (in == null) throw new NoSuchElementException("no resource " + resource);
-            shapes = Shapes.load(List.of(Input.of("shapes.zip", in.readAllBytes())));
+            shapes = Shapes.load(List.of(Input.of("shapes.zip", in.readAllBytes()))).share();
             return shapes;
         } catch (IOException e) {
             throw new UncheckedIOException(e);

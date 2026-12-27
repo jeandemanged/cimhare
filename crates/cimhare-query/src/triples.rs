@@ -7,8 +7,10 @@ use crate::view::{Scope, View, Wanted};
 use crate::{Cell, Values};
 use cimhare_meta::{Primitive, PropertyId};
 use cimhare_store::{Dataset, InstanceId};
-use hashbrown::HashSet;
+use hashbrown::{HashMap, HashSet};
+use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::rc::Rc;
 
 /// The triples of a dataset, as a query sees them: see the [crate documentation](crate). For one thread; it takes
 /// a moment to make, and nothing to clone.
@@ -16,7 +18,11 @@ use std::cmp::Ordering;
 pub struct Triples<'d> {
     view: View<'d>,
     kind: Node<'d>,
+    parts: Parts,
 }
+/// One for the same instances: the view finds its indexes by the address of the scope, so that must not be used again
+/// for another one.
+type Parts = Rc<RefCell<HashMap<Vec<InstanceId>, Part>>>;
 
 /// Some instances of a dataset: the methods of [`Triples`] give only what these say.
 #[derive(Clone, Debug)]
@@ -43,6 +49,7 @@ impl<'d> Triples<'d> {
         Triples {
             view: View::new(ds, None, Values::Typed),
             kind: Node(Term::Type),
+            parts: Parts::default(),
         }
         .with_type()
     }
@@ -52,7 +59,13 @@ impl<'d> Triples<'d> {
     }
     /// Some of its instances.
     pub fn part(&self, instances: &[InstanceId]) -> Part {
-        Part(Scope::of(instances.iter().copied()))
+        let mut ids = instances.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut parts = self.parts.borrow_mut();
+        let part = parts.entry_ref(&ids[..]);
+        let new = || Part(Scope::of(instances.iter().copied()));
+        part.or_insert_with(new).clone()
     }
     /// The node for a term, which need not be in the dataset.
     pub fn node(&self, t: oxrdf::Term) -> Node<'d> {
@@ -183,6 +196,37 @@ fn valid(text: &str, p: Primitive) -> bool {
     }
 }
 
+/// Whether a number is in the range of a type derived from `xsd:integer`. `None` if that is no such type. Numbers too
+/// large for `n` are its limit.
+fn fits(n: i128, name: &str) -> Option<bool> {
+    let bits = |b: u32| Some((-(1i128 << (b - 1))..1i128 << (b - 1)).contains(&n));
+    let unsigned = |b: u32| Some((0..1i128 << b).contains(&n));
+    match name {
+        "nonNegativeInteger" => Some(n >= 0),
+        "positiveInteger" => Some(n > 0),
+        "nonPositiveInteger" => Some(n <= 0),
+        "negativeInteger" => Some(n < 0),
+        "long" => bits(64),
+        "int" => bits(32),
+        "short" => bits(16),
+        "byte" => bits(8),
+        "unsignedLong" => unsigned(64),
+        "unsignedInt" => unsigned(32),
+        "unsignedShort" => unsigned(16),
+        "unsignedByte" => unsigned(8),
+        _ => None,
+    }
+}
+/// The number of a literal of such a type.
+fn derived(t: &oxrdf::Term) -> Option<f64> {
+    let oxrdf::Term::Literal(l) = t else {
+        return None;
+    };
+    let n: i128 = l.value().trim().parse().ok()?;
+    let name = l.datatype().as_str().strip_prefix(XSD)?;
+    fits(n, name)?.then_some(n as f64)
+}
+
 impl Node<'_> {
     /// What kind of term it is.
     pub fn kind(&self) -> NodeKind {
@@ -210,12 +254,23 @@ impl Node<'_> {
         match &self.0 {
             Term::Float(_) => named(Primitive::Float),
             Term::Decimal(_) => named(Primitive::Decimal),
-            Term::Integer(_) => named(Primitive::Integer),
+            Term::Integer(i) => {
+                let derived = |n| fits(i128::from(*i), n) == Some(true);
+                named(Primitive::Integer) || iri.strip_prefix(XSD).is_some_and(derived)
+            }
             Term::Boolean(_) => named(Primitive::Boolean),
             Term::DateTime(t) => {
                 named(Primitive::DateTime)
                     || iri.strip_prefix(XSD) == Some("dateTimeStamp")
                         && t.value.timezone_offset().is_some()
+            }
+            Term::Text(t, Primitive::Integer) if valid(t, Primitive::Integer) => {
+                let n = match t.trim().starts_with('-') {
+                    true => i128::MIN,
+                    false => i128::MAX,
+                };
+                let derived = |name| fits(t.trim().parse().unwrap_or(n), name) == Some(true);
+                named(Primitive::Integer) || iri.strip_prefix(XSD).is_some_and(derived)
             }
             Term::Text(t, p) => named(*p) && valid(t, *p),
             Term::Lang(..) => iri.strip_prefix(RDF) == Some("langString"),
@@ -240,6 +295,7 @@ impl Node<'_> {
             Term::Float(x) => Some(x.0),
             Term::Decimal(x) => Some(x.value()),
             Term::Integer(i) => Some(*i as f64),
+            Term::Other(t) => derived(t),
             _ => None,
         };
         match (&self.0, &other.0) {

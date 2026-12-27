@@ -155,6 +155,47 @@ fn values() {
     assert_eq!(r, ["_3 Thing.name three In"]);
     let r = on_line("c:Thing.name", "sh:hasValue 'one'");
     assert_eq!(r, ["_2 Thing.name - HasValue", "_3 Thing.name - HasValue"]);
+    // types derived from integer, as limits and of values
+    for t in ["int", "long", "nonNegativeInteger", "unsignedByte"] {
+        let r = on_line("c:Line.r", &format!("sh:minInclusive '0'^^xsd:{t}"));
+        assert_eq!(r.len(), 2, "{t}: {r:?}");
+    }
+    let typed = |t: &str| on_node(&format!("sh:in (1) ; sh:datatype xsd:{t}"));
+    assert_eq!(typed("nonNegativeInteger"), NONE);
+    assert_eq!(typed("byte"), NONE);
+    assert_eq!(typed("negativeInteger").len(), 1);
+}
+/// Of a constraint on the number 1.
+fn on_node(constraint: &str) -> Vec<String> {
+    let body = format!("s:S a sh:NodeShape ; sh:targetNode 1 ; {constraint} .");
+    check(&dataset(&[("a", A)]), &body)
+}
+
+/// Several constraints of one kind are told apart.
+#[test]
+fn several() {
+    let ds = dataset(&[("a", A)]);
+    let s = shapes(&[(
+        "t.ttl",
+        "s:P a sh:PropertyShape ; sh:targetNode <urn:uuid:x> ; sh:targetClass c:Line ; sh:path c:Thing.name ; sh:hasValue 'one' , 'three' .",
+    )]);
+    let r = together(&ds, &s);
+    let mut all: Vec<_> = r
+        .results()
+        .filter(|x| x.object(&ds).starts_with('_'))
+        .map(|x| format!("{} {}", x.object(&ds), x.expected()))
+        .collect();
+    all.sort();
+    let lacks = |o: &str, v: &str| format!("{o} must have the value {v}");
+    assert_eq!(
+        all,
+        [
+            lacks("_1", "three"),
+            lacks("_2", "one"),
+            lacks("_2", "three"),
+            lacks("_3", "one")
+        ]
+    );
 }
 
 #[test]
@@ -197,6 +238,28 @@ fn paths() {
     );
     let none = |o: &str| format!("{o} Thing.name|Line.r - MinCount");
     assert_eq!(r, [none("_q"), none("_s")]);
+    // each file by itself, one after the other: what was looked up in one is not used for another
+    let line =
+        |id: &str| format!(r#"<c:Line rdf:ID="{id}"><c:Thing.name>{id}</c:Thing.name></c:Line>"#);
+    let body = |k: usize| {
+        (0..9)
+            .map(|n| line(&format!("_{k}{n}")))
+            .collect::<String>()
+    };
+    let bodies: Vec<_> = (1..5).map(body).collect();
+    let files: Vec<_> = ["a", "b", "c", "d"]
+        .into_iter()
+        .zip(bodies.iter().map(String::as_str))
+        .collect();
+    let back = "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path (c:Thing.name [sh:inversePath c:Thing.name]) ; sh:minCount 1 .";
+    let options = ValidateOptions {
+        scope: Some(Scope::Instance),
+        threads: 1,
+        ..ValidateOptions::default()
+    };
+    let many = dataset(&files);
+    let r = validate(&many, &shapes(&[("t.ttl", back)]), &options);
+    assert_eq!((r.runs().len(), lines(&many, &r).len()), (4, 0));
     let r = check(
         &dataset(&[("a", A)]),
         "s:S a sh:NodeShape ; sh:targetClass c:Line ; sh:property [ sh:path (c:Line.address x:Street) ; sh:in ('Side') ] .",
@@ -309,12 +372,36 @@ fn not_run() {
         ("sh:nodeKind s:x", "is not a kind of node"),
         ("sh:node s:P", "refers to itself"),
         ("sh:in 'one'", "sh:in is not a list"),
+        (
+            "sh:qualifiedValueShape [ sh:deactivated true ; sh:in ('x') ] ; sh:qualifiedMinCount 1",
+            "with a deactivated shape",
+        ),
     ] {
         let (not, _) = reasons(&format!(
             "s:P a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Thing.name ; {body} ."
         ));
         assert!(not.iter().any(|n| n.1.contains(reason)), "{body}: {not:?}");
     }
+    // the shape with the part that is missing is known before, and further inside
+    let (not, found) = reasons(
+        "s:C a sh:PropertyShape ; sh:targetClass c:Line ; sh:path c:Thing.name ; sh:pattern 'z' . s:B a sh:NodeShape ; sh:property s:C .
+         s:R a sh:NodeShape ; sh:targetClass c:Line ; sh:not s:B .",
+    );
+    assert!(not.iter().any(|n| n.1.starts_with("sh:not: ")), "{not:?}");
+    assert_eq!(found, NONE);
+    // very deep
+    let deep = format!(
+        "{}sh:in ('x'){}",
+        "sh:not [ ".repeat(20_000),
+        " ]".repeat(20_000)
+    );
+    let (not, _) = reasons(&format!(
+        "s:R a sh:NodeShape ; sh:targetClass c:Line ; {deep} ."
+    ));
+    assert!(
+        not.iter().any(|n| n.1.contains("inside each other")),
+        "{not:?}"
+    );
     // the same twice is no contradiction
     let ds = dataset(&[("a", A)]);
     let r = check(
@@ -371,11 +458,79 @@ fn files() {
     std::fs::write(dir.path().join("in/s.ttl"), PREFIXES).unwrap();
     std::fs::write(dir.path().join("readme.txt"), "x").unwrap();
     let load = |p: &std::path::Path| Shapes::load(&[Input::path(p)]);
+    // a zip with nothing in it
+    let empty = [b"PK\x05\x06".as_slice(), &[0; 18]].concat();
+    std::fs::write(dir.path().join("docs.zip"), empty).unwrap();
     assert_eq!(load(dir.path()).unwrap().files().len(), 1);
     std::fs::remove_file(dir.path().join("in/s.ttl")).unwrap();
     assert!(matches!(load(dir.path()), Err(ShapesError::NoFiles)));
     let gone = load(&dir.path().join("gone"));
     assert!(matches!(gone, Err(ShapesError::Read(_))));
+}
+
+/// Which file an import means, and what runs of files that import each other.
+#[test]
+fn imports() {
+    let ds = dataset(&[("a", A)]);
+    let main = |n: usize| {
+        format!(
+            "s:O{n} a owl:Ontology ; owl:imports <http://example.org/common.ttl> . s:S{n} a sh:NodeShape ; sh:targetClass c:Line ; sh:property s:P ."
+        )
+    };
+    let limit =
+        |x: &str| format!("s:P a sh:PropertyShape ; sh:path c:Line.r ; sh:maxInclusive {x} .");
+    let (one, two, low, high) = (main(1), main(2), limit("1.0"), limit("2.0"));
+    let s = shapes(&[
+        ("v1/main1.ttl", &one),
+        ("v1/common.ttl", &low),
+        ("v2/main2.ttl", &two),
+        ("v2/common.ttl", &high),
+    ]);
+    assert_eq!(s.problems(), []);
+    let r = together(&ds, &s);
+    let of = |file: &str| {
+        let all = r.results().filter(|x| x.file().name() == file);
+        all.map(|x| x.object(&ds)).collect::<Vec<_>>()
+    };
+    assert_eq!((of("main1.ttl").len(), of("main2.ttl").len()), (2, 1));
+    // by its IRI from another directory
+    let named = format!("<http://example.org/common.ttl> a owl:Ontology . {low}");
+    let s = shapes(&[
+        ("x/main.ttl", &one),
+        ("y/common.ttl", &named),
+        ("z/common.ttl", &high),
+    ]);
+    assert_eq!((s.problems().len(), together(&ds, &s).len()), (0, 2));
+    // it could be either
+    let s = shapes(&[
+        ("x/main.ttl", &one),
+        ("y/common.ttl", &low),
+        ("z/common.ttl", &high),
+    ]);
+    let all = s.problems();
+    assert!(
+        all.iter()
+            .any(|p| p.reason.contains("several of the files")),
+        "{all:?}"
+    );
+    assert!(!together(&ds, &s).conforms());
+
+    let part = |own: &str, other: &str, class: &str| {
+        format!(
+            "s:{own}O a owl:Ontology ; owl:imports <{other}.ttl> , <more.ttl> . s:{own} a sh:NodeShape ; sh:targetClass c:{class} ; sh:property s:P{other} .
+             s:P{own} a sh:PropertyShape ; sh:path c:Thing.name ; sh:maxCount 0 ."
+        )
+    };
+    let (a, b) = (part("a", "b", "Line"), part("b", "a", "Pin"));
+    let more = "s:M a sh:PropertyShape ; sh:targetClass c:Line ; sh:path x:extra ; sh:maxCount 0 .";
+    let s = shapes(&[("a.ttl", &a), ("b.ttl", &b), ("more.ttl", more)]);
+    let r = together(&ds, &s);
+    let mut all: Vec<_> = r
+        .results()
+        .map(|x| format!("{} {}", x.file().name(), x.object(&ds)))
+        .collect();
+    all.sort();
+    assert_eq!(all, ["a.ttl _1", "a.ttl _3", "a.ttl _3", "b.ttl _p"]);
 }
 
 #[test]
@@ -398,5 +553,26 @@ fn chosen_files() {
     assert_eq!(run(&[0], 1), NONE);
     assert_eq!(run(&[0, 1], 1), [missing("_q"), missing("_s")]);
     assert_eq!(run(&[0, 1], 4), run(&[0, 1], 1));
+    // twice the same
+    assert_eq!(run(&[0, 1, 0, 1], 1), run(&[0, 1], 1));
     assert_eq!(run(&[], 1), NONE);
+}
+
+/// The class of what a path leads to can be in another equipment file, however the shapes ask for it.
+#[test]
+fn class_in_another_file() {
+    let ds = dataset(&[("a", A), ("b", B)]);
+    for ask in [
+        "sh:path (c:Pin.Line rdf:type) ; sh:minCount 1",
+        "sh:path c:Pin.Line ; sh:property [ sh:path rdf:type ; sh:minCount 1 ]",
+        "sh:path c:Pin.Line ; sh:node [ sh:property [ sh:path rdf:type ; sh:minCount 1 ] ]",
+    ] {
+        let body = format!(
+            "s:O a owl:Ontology ; dcat:keyword 'EQ' . s:P a sh:PropertyShape ; sh:targetClass c:Pin ; {ask} ."
+        );
+        let s = shapes(&[("t.ttl", &body)]);
+        let r = validate(&ds, &s, &ValidateOptions::default());
+        assert_eq!(r.runs().len(), 2);
+        assert_eq!(lines(&ds, &r), NONE, "{ask}");
+    }
 }

@@ -11,6 +11,8 @@ use std::cmp::Ordering;
 /// Something that does not conform.
 pub(crate) struct Raw<'d> {
     pub shape: ShapeId,
+    /// The place of the constraint in the shape, which can have several of a kind.
+    pub rule: usize,
     /// Constraint component.
     pub component: &'static str,
     pub focus: Node<'d>,
@@ -94,6 +96,17 @@ pub(crate) struct Check<'c, 'd> {
     pub all: &'c Part,
 }
 
+/// A node with the shape that it is checked for.
+struct At<'a, 'd> {
+    shape: ShapeId,
+    focus: &'a Node<'d>,
+    /// Where the path of the shape leads to.
+    values: &'a [Node<'d>],
+    is_node_shape: bool,
+    /// Whether a path led to the values.
+    inner: bool,
+}
+
 type Sink<'s, 'd> = dyn FnMut(Raw<'d>) + 's;
 
 impl<'d> Check<'_, 'd> {
@@ -116,17 +129,19 @@ impl<'d> Check<'_, 'd> {
                 if targets.len() == 1 && !matches!(target, Target::ObjectsOf(_))
                     || seen.insert(focus.clone())
                 {
-                    self.shape(*id, &focus, found);
+                    self.shape(*id, &focus, false, found);
                 }
             }
         }
     }
-    fn conforms(&self, id: ShapeId, n: &Node<'d>) -> bool {
+    /// `inner` if a path led to the node, as in [`Self::walk`].
+    fn conforms(&self, id: ShapeId, n: &Node<'d>, inner: bool) -> bool {
         let mut ok = true;
-        self.shape(id, n, &mut |_| ok = false);
+        self.shape(id, n, inner, &mut |_| ok = false);
         ok
     }
 
+    /// `inner` if `from` is not what was checked, but a path led to it.
     fn walk(&self, path: &Path<Node<'d>>, from: &Node<'d>, inner: bool, out: &mut Vec<Node<'d>>) {
         match path {
             Path::Property(p) => {
@@ -173,33 +188,40 @@ impl<'d> Check<'_, 'd> {
             }
         }
     }
-    fn shape(&self, id: ShapeId, focus: &Node<'d>, found: &mut Sink<'_, 'd>) {
+    fn shape(&self, id: ShapeId, focus: &Node<'d>, inner: bool, found: &mut Sink<'_, 'd>) {
         let s = &self.shapes.shapes[id as usize];
         let mut values = vec![];
         match &s.path {
             Some(p) => {
-                self.walk(p, focus, false, &mut values);
+                self.walk(p, focus, inner, &mut values);
                 once(&mut values);
             }
             None => values.push(focus.clone()),
         }
-        for r in &s.rules {
-            self.rule(id, r, focus, &values, s.path.is_none(), found);
+        let at = At {
+            shape: id,
+            focus,
+            values: &values,
+            is_node_shape: s.path.is_none(),
+            inner: inner || s.path.is_some(),
+        };
+        for (n, r) in s.rules.iter().enumerate() {
+            self.rule(n, r, &at, found);
         }
     }
 
-    fn rule(
-        &self,
-        shape: ShapeId,
-        rule: &Rule<Node<'d>>,
-        focus: &Node<'d>,
-        values: &[Node<'d>],
-        is_node_shape: bool,
-        found: &mut Sink<'_, 'd>,
-    ) {
+    fn rule(&self, n: usize, rule: &Rule<Node<'d>>, at: &At<'_, 'd>, found: &mut Sink<'_, 'd>) {
         use Rule as R;
+        let At {
+            shape,
+            focus,
+            values,
+            is_node_shape,
+            inner,
+        } = *at;
         let raw = |value: Option<&Node<'d>>| Raw {
             shape,
+            rule: n,
             component: rule.component(),
             focus: focus.clone(),
             value: value.cloned(),
@@ -261,14 +283,16 @@ impl<'d> Check<'_, 'd> {
                 };
                 each(&|v| others.iter().all(|x| is(v, x, orders)));
             }
-            R::And(all) => each(&|v| all.iter().all(|s| self.conforms(*s, v))),
-            R::Or(all) => each(&|v| all.iter().any(|s| self.conforms(*s, v))),
-            R::Xone(all) => each(&|v| all.iter().filter(|s| self.conforms(**s, v)).count() == 1),
-            R::Not(s) => each(&|v| !self.conforms(*s, v)),
-            R::Node(s) => each(&|v| self.conforms(*s, v)),
+            R::And(all) => each(&|v| all.iter().all(|s| self.conforms(*s, v, inner))),
+            R::Or(all) => each(&|v| all.iter().any(|s| self.conforms(*s, v, inner))),
+            R::Xone(all) => {
+                each(&|v| all.iter().filter(|s| self.conforms(**s, v, inner)).count() == 1)
+            }
+            R::Not(s) => each(&|v| !self.conforms(*s, v, inner)),
+            R::Node(s) => each(&|v| self.conforms(*s, v, inner)),
             R::Property(s) => {
                 for v in values {
-                    self.shape(*s, v, found);
+                    self.shape(*s, v, inner, found);
                 }
             }
             R::Closed(allowed) => {
@@ -284,7 +308,10 @@ impl<'d> Check<'_, 'd> {
                 }
             }
             R::Qualified { shape: s, min, max } => {
-                let n = values.iter().filter(|v| self.conforms(*s, v)).count();
+                let n = values
+                    .iter()
+                    .filter(|v| self.conforms(*s, v, inner))
+                    .count();
                 let of = |component| Raw {
                     component,
                     count: Some(n),

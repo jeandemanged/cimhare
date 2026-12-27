@@ -608,7 +608,15 @@ impl<'d> View<'d> {
                 let p = p.clone();
                 let groups: Vec<Group<'d>> = match class {
                     Some(c) => inner.groups.get(c).cloned().unwrap_or_default(),
-                    None => inner.groups.values().flatten().copied().collect(),
+                    None => {
+                        let mut all: Vec<_> = inner.groups.values().flatten().copied().collect();
+                        // the same order each time
+                        all.sort_by_cached_key(|g| {
+                            let first = g.fragments().next().map(|f| f.object().id());
+                            (g.instance().id(), first)
+                        });
+                        all
+                    }
                 };
                 let inside = scope.clone();
                 let groups = groups.into_iter();

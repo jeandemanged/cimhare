@@ -173,3 +173,84 @@ fn mistakes() {
     let r = new("cim:ACLineSegment.x>", "cim:ACLineSegment.y>");
     assert!(r.contains("ACLineSegment.x-cardinality MinCount"), "{r}");
 }
+
+/// How headers put files together.
+#[test]
+fn headers() {
+    let Some(root) = root() else { return };
+    let s = set(&root, &["cgmes-3.0/CGMES/RDFS"], "cgmes-3.0-ap/CGMES/SHACL");
+    let micro = root.join(V3).join("MicroGrid/MicroGid-BaseCase");
+    let mut files = vec![];
+    for dir in ["MicroGrid-BE-MAS", "MicroGrid-BD-MAS"] {
+        for f in std::fs::read_dir(micro.join(dir)).unwrap() {
+            let p = f.unwrap().path();
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            files.push((name, std::fs::read_to_string(p).unwrap()));
+        }
+    }
+    let get = |part: &str| files.iter().find(|f| f.0.contains(part)).unwrap().clone();
+    let check = |files: &[(String, String)]| {
+        let input = |(name, data): &(String, String)| Input::Bytes {
+            name: name.clone(),
+            data: data.clone().into_bytes(),
+        };
+        let inputs: Vec<_> = files.iter().map(input).collect();
+        let ds = read(&s.registry, &inputs, &ReadOptions::default())
+            .unwrap()
+            .dataset;
+        let r = validate(&ds, &s.shapes, &ValidateOptions::default());
+        let of_models = r.runs().iter().filter(|r| r.scope() == Scope::Model);
+        let mut models: Vec<_> = of_models.map(|r| r.instances().to_vec()).collect();
+        models.sort();
+        models.dedup();
+        let no_model = r.not_run().filter(|n| n.1.instance().is_some());
+        let mut no_model: Vec<_> = no_model.map(|n| n.1.reason().to_owned()).collect();
+        no_model.sort();
+        no_model.dedup();
+        (models, no_model)
+    };
+    let (models, not) = check(&files);
+    assert_eq!((models.len(), &not[..]), (1, &[][..]));
+
+    // ids in upper case where they are referred to
+    let upper = files.iter().map(|(name, data)| {
+        let tag = "Model.DependentOn rdf:resource=\"";
+        let mut parts = data.split(tag);
+        let mut out = parts.next().unwrap().to_owned();
+        for p in parts {
+            let (id, rest) = p.split_once('"').unwrap();
+            let id = id.replace("urn:uuid:", "").to_uppercase();
+            out += &format!("{tag}urn:uuid:{id}\"{rest}");
+        }
+        (name.clone(), out)
+    });
+    assert_eq!(check(&upper.collect::<Vec<_>>()), (models, vec![]));
+
+    // an SSH that supersedes another one, without an SV
+    let (name, ssh) = get("_SSH_");
+    let start = ssh.find("FullModel rdf:about=\"").unwrap() + 21;
+    let id = ssh[start..].split('"').next().unwrap();
+    let new = ssh
+        .replacen(id, "urn:uuid:00000000-0000-4000-8000-000000000001", 1)
+        .replacen(
+            "</md:FullModel>",
+            &format!("<md:Model.Supersedes rdf:resource=\"{id}\"/></md:FullModel>"),
+            1,
+        );
+    let mut both: Vec<_> = files
+        .iter()
+        .filter(|f| !f.0.contains("_SV_"))
+        .cloned()
+        .collect();
+    both.push((name.replace("_SSH_", "_SSH_new_"), new));
+    let (models, not) = check(&both);
+    assert_eq!((models.len(), not), (2, vec![]));
+
+    // without the EQ, what refers to it is reported
+    let (models, not) = check(&[get("_DL_")]);
+    assert!(models.is_empty());
+    assert!(
+        not.len() == 1 && not[0].contains("no EQ that is loaded"),
+        "{not:?}"
+    );
+}

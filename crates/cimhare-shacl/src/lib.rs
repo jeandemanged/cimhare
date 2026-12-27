@@ -25,7 +25,7 @@
 //! - **One instance:** the shapes of a profile, on each instance with that profile. For equipment, the classes of
 //!   referenced objects are looked up in all equipment and boundary files, and for `sh:class` in all files.
 //! - **One operator's model:** `NotSolvedMAS`, and `SolvedMAS` if there is an SV. An EQ with its boundary, SSH,
-//!   TP and SV, as the headers put them together.
+//!   TP and SV, as the headers put them together. An SSH and the one that supersedes it make one model each.
 //! - **Also the merged model:** `CrossProfile` and `InverseAssociation`. In it, each SSH is replaced by the one that
 //!   supersedes it.
 //!
@@ -63,8 +63,14 @@ use std::sync::Arc;
 
 /// Checks a dataset.
 pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -> Report {
-    let (mut runs, mut not_run) =
-        plan::plan(ds, shapes, options.instances.as_deref(), options.scope);
+    let everything: Vec<InstanceId> = match &options.instances {
+        Some(all) => {
+            let mut seen = HashSet::new();
+            all.iter().copied().filter(|i| seen.insert(*i)).collect()
+        }
+        None => ds.instances().map(|i| i.id()).collect(),
+    };
+    let (mut runs, mut not_run) = plan::plan(ds, shapes, &everything, options.scope);
     drop_foreign(ds, shapes, &mut runs, &mut not_run);
     let threads = match options.threads {
         0 => std::thread::available_parallelism().map_or(1, usize::from),
@@ -74,10 +80,6 @@ pub fn validate(ds: &Dataset, shapes: &Arc<Shapes>, options: &ValidateOptions) -
     let tasks: Vec<(usize, usize)> = (0..runs.len())
         .flat_map(|n| (0..roots(&runs[n])).map(move |root| (n, root)))
         .collect();
-    let everything = match &options.instances {
-        Some(all) => all.clone(),
-        None => ds.instances().map(|i| i.id()).collect(),
-    };
     // tasks next to each other use the same shapes and instances
     const TOGETHER: usize = 8;
     let results = load::in_parallel_with(
@@ -133,6 +135,7 @@ fn found<'d>(ds: &Dataset, t: &Triples<'d>, r: &Run, run: usize, raw: Raw<'d>) -
         run,
         file: r.file,
         shape: raw.shape,
+        rule: raw.rule,
         component: raw.component,
         class: match &focus {
             cimhare_query::Cell::Object(o) => ds

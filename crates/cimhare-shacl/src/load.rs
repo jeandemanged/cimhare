@@ -3,9 +3,9 @@
 //! Reading shape files, and telling what each is for.
 
 use crate::graph::{Graph, OWL, SH, iri, literal};
-use crate::shape::{Compiled, Severity, Target, compile, local};
+use crate::shape::{Compiled, Severity, Target, compile, local, targeted};
 use cimhare_io::{Input, ReadError, turtle_files};
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashSet;
 use oxrdf::Term;
 
 /// Why shapes could not be loaded.
@@ -156,14 +156,38 @@ pub struct Shapes {
 
 struct Read {
     name: String,
+    data: Vec<u8>,
     graph: Graph,
+}
+/// The file that an import means: by its IRI, else by its name, and of several the one next to the importing file.
+fn find(read: &[Read], by: usize, import: &str) -> Result<usize, &'static str> {
+    let named = |g: &Graph| {
+        let ontology = g.subjects().filter(|s| g.has_type(s, OWL, "Ontology"));
+        let mut all = ontology.chain(ontology_values(g, "versionIRI"));
+        all.any(|t| iri(t).is_some_and(|n| n.as_str() == import))
+    };
+    let directory = |n: usize| read[n].name.strip_suffix(file_name(&read[n].name));
+    let all = 0..read.len();
+    let mut fits: Vec<usize> = all.clone().filter(|n| named(&read[*n].graph)).collect();
+    if fits.is_empty() {
+        let same = |n: &usize| file_name(&read[*n].name) == file_name(import);
+        fits = all.filter(same).collect();
+    }
+    if fits.iter().any(|n| directory(*n) == directory(by)) {
+        fits.retain(|n| directory(*n) == directory(by));
+    }
+    match fits[..] {
+        [] => Err("which is not loaded"),
+        [one, ref more @ ..] if more.iter().all(|n| read[*n].data == read[one].data) => Ok(one),
+        _ => Err("which could be several of the files"),
+    }
 }
 
 impl Shapes {
     /// Reads SHACL files in Turtle, also from directories and zips.
     ///
     /// Each file is a set of shapes of its own, with the files that it imports (`owl:imports`), which are found by
-    /// their file names among the others. Files that others import are not checked again by themselves. What
+    /// their IRIs or file names among the others. Files that others import are not checked again by themselves. What
     /// cannot be used, down to a whole file that is not valid Turtle, is in [`problems`](Shapes::problems).
     ///
     /// # Errors
@@ -177,16 +201,12 @@ impl Shapes {
         let graphs = in_parallel(files.len(), threads, |n| Graph::read(&files[n].1, n));
         let mut out = Shapes::default();
         let mut read = vec![];
-        for ((name, _), graph) in files.into_iter().zip(graphs) {
+        for ((name, data), graph) in files.into_iter().zip(graphs) {
             match graph {
-                Ok(graph) => read.push(Read { name, graph }),
+                Ok(graph) => read.push(Read { name, data, graph }),
                 Err(e) => out.problem(&name, None, format!("not valid Turtle: {e}")),
             }
         }
-        let by_name: HashMap<&str, usize> = (0..)
-            .zip(&read)
-            .map(|(n, r)| (file_name(&r.name), n))
-            .collect();
         let mut imported = HashSet::new();
         let mut parts = vec![];
         for (n, r) in read.iter().enumerate() {
@@ -197,16 +217,15 @@ impl Shapes {
                 }
                 all.push(at);
                 for import in imports(&read[at].graph) {
-                    match by_name.get(file_name(&import)) {
-                        Some(m) => {
-                            imported.insert((n, *m));
-                            open.push(*m);
+                    match find(&read, at, &import) {
+                        Ok(m) => {
+                            imported.insert((n, m));
+                            open.push(m);
                         }
-                        None if at == n => {
-                            let reason = format!("imports {import}, which is not loaded");
-                            out.problem(&r.name, None, reason);
+                        Err(e) if at == n => {
+                            out.problem(&r.name, None, format!("imports {import}, {e}"));
                         }
-                        None => {}
+                        Err(_) => {}
                     }
                 }
             }
@@ -220,15 +239,33 @@ impl Shapes {
         };
         let alone: Vec<usize> = (0..read.len()).filter(|n| !by_others(n)).collect();
         let compiled = in_parallel(alone.len(), threads, |i| {
-            let parts = &parts[alone[i]];
+            let n = alone[i];
+            let parts = &parts[n];
             if parts.len() == 1 {
-                return compile(&read[parts[0]].graph);
+                return compile(&read[n].graph, &HashSet::new());
             }
             let mut all = Graph::default();
             for p in parts {
                 all.merge(&read[*p].graph);
             }
-            compile(&all)
+            // files that import each other all have the same shapes: each runs its own, and the first one also those
+            // that they import from others
+            let circle = |p: &usize| *p == n || imported.contains(&(*p, n));
+            let first = parts.iter().filter(|p| circle(p)).min() == Some(&n);
+            let own: HashSet<&Term> = targeted(&read[n].graph).collect();
+            let mut elsewhere = HashSet::new();
+            for p in parts.iter().filter(|p| **p != n) {
+                for s in targeted(&read[*p].graph) {
+                    let theirs = match circle(p) {
+                        true => *p < n || !own.contains(s),
+                        false => !first && !own.contains(s),
+                    };
+                    if theirs {
+                        elsewhere.insert(s.clone());
+                    }
+                }
+            }
+            compile(&all, &elsewhere)
         });
         for (n, compiled) in alone.into_iter().zip(compiled) {
             let r = &read[n];
@@ -236,7 +273,7 @@ impl Shapes {
             for s in &compiled.skipped {
                 out.problem(&name, Some(s.shape.clone()), s.reason.clone());
             }
-            let iri = ontology(&r.graph, "versionIRI").next().and_then(iri);
+            let iri = ontology_values(&r.graph, "versionIRI").next().and_then(iri);
             let iri = iri.map(|n| n.as_str().to_owned());
             let keyword = keyword(&r.graph);
             out.files.push(ShapeFile {
@@ -271,7 +308,7 @@ fn file_name(path: &str) -> &str {
 }
 
 /// Values that the ontology of a file has.
-fn ontology<'g>(g: &'g Graph, name: &'g str) -> impl Iterator<Item = &'g Term> {
+fn ontology_values<'g>(g: &'g Graph, name: &'g str) -> impl Iterator<Item = &'g Term> {
     let all = g.subjects().filter(|s| g.has_type(s, OWL, "Ontology"));
     all.flat_map(move |s| g.values(s, OWL, name))
 }

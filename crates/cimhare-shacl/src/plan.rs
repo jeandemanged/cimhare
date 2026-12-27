@@ -19,6 +19,8 @@ const BOUNDARY: [&str; 4] = ["EQBD", "EQ_BD", "TPBD", "TP_BD"];
 /// What a header says of an instance.
 struct Member<'d> {
     id: InstanceId,
+    /// Its place among all.
+    place: usize,
     keywords: Vec<&'d str>,
     /// Those of the dataset that it depends on.
     depends: Vec<usize>,
@@ -46,17 +48,22 @@ struct Model {
     merged: bool,
 }
 
-/// The same for all spellings of a model id.
-fn key(id: &str) -> &str {
+/// The same for all spellings of a model id: UUIDs are the same in upper and lower case.
+fn key(id: &str) -> String {
     let id = id.trim();
     let id = id.strip_prefix("urn:uuid:").unwrap_or(id);
     let id = id.strip_prefix('#').unwrap_or(id);
-    id.strip_prefix('_').unwrap_or(id)
+    let id = id.strip_prefix('_').unwrap_or(id);
+    let is_uuid = id.len() == 36 && id.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit());
+    match is_uuid {
+        true => id.to_ascii_lowercase(),
+        false => id.to_owned(),
+    }
 }
 
 fn members<'d>(ds: &'d Dataset, among: &[InstanceId]) -> Vec<Member<'d>> {
     let headers: Vec<_> = among.iter().map(|i| Header::of(ds.instance(*i))).collect();
-    let mut by_id: HashMap<&str, usize> = HashMap::new();
+    let mut by_id: HashMap<String, usize> = HashMap::new();
     for (n, h) in headers.iter().enumerate() {
         if let Some(h) = h {
             by_id.entry(key(h.id)).or_insert(n);
@@ -69,16 +76,18 @@ fn members<'d>(ds: &'d Dataset, among: &[InstanceId]) -> Vec<Member<'d>> {
             replaced.entry(key(old)).or_insert(n);
         }
     }
-    let find = |ids: &[&str], among: &HashMap<&str, usize>| -> Vec<usize> {
+    let find = |ids: &[&str], among: &HashMap<String, usize>| -> Vec<usize> {
         ids.iter()
-            .filter_map(|i| among.get(key(i)).copied())
+            .filter_map(|i| among.get(&key(i)).copied())
             .collect()
     };
     among
         .iter()
         .zip(&headers)
-        .map(|(id, h)| Member {
+        .enumerate()
+        .map(|(place, (id, h))| Member {
             id: *id,
+            place,
             keywords: ds
                 .instance(*id)
                 .profiles()
@@ -109,9 +118,9 @@ fn closure(all: &[Member<'_>], from: usize) -> BTreeSet<usize> {
 /// - **One operator:** an EQ, what it depends on (boundary, and an EQ that several share), other files that only depend on it (OP, SC, DL, GL,
 ///   DY), and one state: an SV with the TP and SSH it depends on, or an SSH that no SV depends on, with its TP.
 /// - **Merged:** an SV that leads to several EQs, with all their files. Each SSH is replaced by the one that
-///   supersedes it, and that one also makes one more model of its operator.
+///   supersedes it.
 ///
-/// An SSH and the one that supersedes it are never in one model: their values would contradict each other.
+/// An SSH that supersedes another one makes one more model of its operator. An SSH and the one that supersedes it are never in one model: their values would contradict each other.
 fn models(all: &[Member<'_>]) -> Vec<Model> {
     let reach: Vec<_> = (0..all.len()).map(|n| closure(all, n)).collect();
     // the EQ of operators, without one that others share by depending on it
@@ -131,6 +140,18 @@ fn models(all: &[Member<'_>]) -> Vec<Model> {
             at = m;
         }
         at
+    };
+    let older = |n: usize| {
+        let (mut out, mut open) = (vec![], vec![n]);
+        while let Some(at) = open.pop() {
+            for m in &all[at].supersedes {
+                if *m != n && !out.contains(m) {
+                    out.push(*m);
+                    open.push(*m);
+                }
+            }
+        }
+        out
     };
     // what some EQs have without any state
     let fixed = |of: &[usize]| -> BTreeSet<usize> {
@@ -152,7 +173,7 @@ fn models(all: &[Member<'_>]) -> Vec<Model> {
             out.push(Model { members, merged });
         }
     };
-    let (mut solved, mut replacing) = (HashSet::new(), vec![]);
+    let mut solved = HashSet::new();
     for v in (0..all.len()).filter(|n| all[*n].is(&["SV"])) {
         let of: Vec<_> = eqs(v).collect();
         match of[..] {
@@ -165,17 +186,9 @@ fn models(all: &[Member<'_>]) -> Vec<Model> {
                 let mut members = fixed(&of);
                 for m in reach[v].iter().copied() {
                     match all[m].is(&["SSH"]) {
-                        true => {
-                            let new = newest(m);
-                            if new != m {
-                                replacing.push(new);
-                            }
-                            members.insert(new);
-                        }
-                        false => {
-                            members.insert(m);
-                        }
-                    }
+                        true => members.insert(newest(m)),
+                        false => members.insert(m),
+                    };
                 }
                 add(members, true);
             }
@@ -189,7 +202,6 @@ fn models(all: &[Member<'_>]) -> Vec<Model> {
             .filter(|n| all[*n].is(&["SSH"]) && !all[*n].is_eq())
             .filter(own)
             .filter(|n| !solved.contains(n))
-            .filter(|n| all[*n].supersedes.is_empty() || replacing.contains(n))
             .collect();
         let topologies: Vec<_> = (0..all.len())
             .filter(|n| all[*n].is(&["TP"]) && !all[*n].is(&["SV"]) && !all[*n].is_eq())
@@ -197,7 +209,7 @@ fn models(all: &[Member<'_>]) -> Vec<Model> {
             .collect();
         for s in &states {
             // the TP depends on it, or on the one it supersedes, or only on the EQ as in CGMES 2.4.15
-            let old = &all[*s].supersedes;
+            let old = older(*s);
             let goes_with = |t: &&usize| {
                 let ssh = reach[**t].iter().filter(|m| all[**m].is(&["SSH"]));
                 let ssh: Vec<_> = ssh.copied().collect();
@@ -229,13 +241,9 @@ fn models(all: &[Member<'_>]) -> Vec<Model> {
 pub(crate) fn plan(
     ds: &Dataset,
     shapes: &Shapes,
-    chosen: Option<&[InstanceId]>,
+    instances: &[InstanceId],
     scope: Option<Scope>,
 ) -> (Vec<Run>, Vec<NotRun>) {
-    let instances: Vec<InstanceId> = match chosen {
-        Some(all) => all.to_vec(),
-        None => ds.instances().map(|i| i.id()).collect(),
-    };
     let (mut runs, mut not) = (vec![], vec![]);
     let forced = |file, instances: Vec<InstanceId>, scope| Run {
         file,
@@ -251,14 +259,16 @@ pub(crate) fn plan(
                     runs.extend(instances.iter().map(|i| forced(file, vec![*i], scope)));
                 }
                 _ if instances.is_empty() => {}
-                _ => runs.push(forced(file, instances.clone(), scope)),
+                _ => runs.push(forced(file, instances.to_vec(), scope)),
             }
         }
         return (runs, not);
     }
-    let all = members(ds, &instances);
+    let all = members(ds, instances);
     let models = models(&all);
     let ids = |of: &BTreeSet<usize>| of.iter().map(|m| all[*m].id).collect::<Vec<_>>();
+    // also those of a merged model only: that shapes are not for it is no gap
+    let placed: HashSet<InstanceId> = models.iter().flat_map(|m| ids(&m.members)).collect();
     // a file without a known profile can also have some: the boundary files of the Network Codes do
     let equipment = |m: &&Member<'_>| m.is(&EQUIPMENT) || m.keywords.is_empty();
     let family: Vec<_> = all.iter().filter(equipment).map(|m| m.id).collect();
@@ -295,10 +305,9 @@ pub(crate) fn plan(
             }
             continue;
         }
-        let states: Vec<_> = matching
+        let loose: Vec<_> = matching
             .clone()
-            .filter(|m| m.is_state())
-            .map(|m| m.id)
+            .filter(|m| !placed.contains(&m.id) && !m.is(&BOUNDARY) && !m.keywords.is_empty())
             .collect();
         let matching: Vec<_> = matching.map(|m| m.id).collect();
         for m in &models {
@@ -317,18 +326,17 @@ pub(crate) fn plan(
                 runs.push(forced(n, members, scope));
             }
         }
-        // those of a merged model only are no gap: the shapes are not for it
-        let placed = |i: &InstanceId| {
-            models
-                .iter()
-                .any(|m| m.members.iter().any(|m| all[*m].id == *i))
-        };
-        for i in states.iter().filter(|i| !placed(i)) {
+        for m in loose {
+            let eqs = closure(&all, m.place).into_iter();
+            let reason = match eqs.filter(|e| all[*e].is_eq()).count() {
+                0 => "its header leads to no EQ that is loaded, so it is in no model",
+                _ => "its header leads to the EQ of several operators, so it is in no model",
+            };
             not.push(NotRun {
                 file: Some(n),
                 shape: None,
-                instance: Some(*i),
-                reason: "its header leads to no EQ, so it is in no model".into(),
+                instance: Some(m.id),
+                reason: reason.into(),
             });
         }
     }

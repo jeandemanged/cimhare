@@ -200,7 +200,12 @@ pub fn turtle_files(inputs: &[Input]) -> Result<Vec<(String, Vec<u8>)>, ReadErro
             out.push((name.clone(), data.clone()));
             continue;
         }
-        for s in collect(std::slice::from_ref(i), None)? {
+        let sources = match collect(std::slice::from_ref(i), None) {
+            // a zip with something else
+            Err(ReadError::NoModel) => continue,
+            all => all?,
+        };
+        for s in sources {
             if s.format == Format::Turtle {
                 let data = s.bytes()?;
                 out.push((s.name, data));

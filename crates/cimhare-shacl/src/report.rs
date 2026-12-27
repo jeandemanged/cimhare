@@ -102,6 +102,7 @@ pub(crate) struct Found {
     pub run: usize,
     pub file: usize,
     pub shape: ShapeId,
+    pub rule: usize,
     pub component: &'static str,
     pub focus: Cell,
     pub class: Option<String>,
@@ -114,6 +115,7 @@ pub(crate) struct Found {
 type Key = (
     usize,
     ShapeId,
+    usize,
     &'static str,
     Cell,
     Option<Cell>,
@@ -122,11 +124,11 @@ type Key = (
 impl Found {
     pub fn key(&self) -> Key {
         let (focus, value) = (self.focus.clone(), self.value.clone());
-        let place = (self.run, self.shape, self.component);
         (
-            place.0,
-            place.1,
-            place.2,
+            self.run,
+            self.shape,
+            self.rule,
+            self.component,
             focus,
             value,
             self.property.clone(),
@@ -276,10 +278,7 @@ impl<'r> ValidationResult<'r> {
     pub fn expected(self) -> String {
         let f = self.found;
         let shape = self.data();
-        let rule = shape.rules.iter().find(|r| match r {
-            Rule::Qualified { .. } => f.component.starts_with("Qualified"),
-            r => r.component() == f.component,
-        });
+        let rule = shape.rules.get(f.rule);
         let text = |t: &oxrdf::Term| match t {
             oxrdf::Term::NamedNode(n) => local(n.as_str()).to_owned(),
             oxrdf::Term::Literal(l) => l.value().to_owned(),

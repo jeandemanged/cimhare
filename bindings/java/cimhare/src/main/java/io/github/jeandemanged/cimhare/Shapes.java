@@ -15,6 +15,7 @@ public final class Shapes implements AutoCloseable {
     private final Handle handle;
     private final List<ShapeFile> files;
     private final List<ShapeProblem> problems;
+    private boolean shared;
 
     private Shapes(Handle handle) {
         this.handle = handle;
@@ -64,10 +65,13 @@ public final class Shapes implements AutoCloseable {
     public List<ShapeProblem> problems() {
         return problems;
     }
-    /** Frees the memory now, instead of when the garbage collector finds it. Reports stay valid. */
+    /**
+     * Frees the memory now, instead of when the garbage collector finds it. Reports stay valid. The shapes that come
+     * with generated classes stay open, as all their datasets share them.
+     */
     @Override
     public void close() {
-        handle.close();
+        if (!shared) handle.close();
     }
     /** Number of files and problems. */
     @Override
@@ -75,6 +79,11 @@ public final class Shapes implements AutoCloseable {
         return files.size() + " shape files, " + problems.size() + " problems";
     }
 
+    /** Makes {@link #close} do nothing. */
+    Shapes share() {
+        shared = true;
+        return this;
+    }
     MemorySegment pointer() {
         return handle.get();
     }

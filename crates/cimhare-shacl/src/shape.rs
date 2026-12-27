@@ -243,15 +243,22 @@ struct Compiler<'g> {
     out: Compiled,
     /// `None` while it is being compiled.
     known: HashMap<Term, Option<Result<ShapeId, String>>>,
+    /// How many shapes are being compiled, one inside the other.
+    depth: usize,
 }
+/// Deeper than any real file; checking takes as many nested calls.
+const DEEPEST: usize = 100;
+const QUERIED: &str = "targets by SPARQL are not supported yet";
 
-pub(crate) fn compile(graph: &Graph) -> Compiled {
+/// Compiles the shapes with targets, but those of `elsewhere`, and all that they refer to.
+pub(crate) fn compile(graph: &Graph, elsewhere: &HashSet<Term>) -> Compiled {
     let mut c = Compiler {
         graph,
         out: Compiled::default(),
         known: HashMap::new(),
+        depth: 0,
     };
-    for s in graph.subjects() {
+    for s in graph.subjects().filter(|s| !elsewhere.contains(*s)) {
         c.root(s);
     }
     c.out
@@ -280,6 +287,26 @@ fn property(t: &Term) -> Result<Term, String> {
     Ok(t.clone())
 }
 
+fn targets(g: &Graph, s: &Term) -> Vec<Target<Term>> {
+    let mut targets = vec![];
+    let node = |t: &Term| t.clone();
+    targets.extend(g.sh(s, "targetNode").map(node).map(Target::Node));
+    targets.extend(g.sh(s, "targetClass").map(node).map(Target::Class));
+    let subjects = g.sh(s, "targetSubjectsOf").map(node);
+    targets.extend(subjects.map(Target::SubjectsOf));
+    targets.extend(g.sh(s, "targetObjectsOf").map(node).map(Target::ObjectsOf));
+    let is_shape = g.has_type(s, SH, "NodeShape") || g.has_type(s, SH, "PropertyShape");
+    if is_shape && g.has_type(s, "http://www.w3.org/2000/01/rdf-schema#", "Class") {
+        targets.push(Target::Class(s.clone()));
+    }
+    targets
+}
+/// The shapes to which a graph gives targets.
+pub(crate) fn targeted(g: &Graph) -> impl Iterator<Item = &Term> {
+    g.subjects()
+        .filter(|s| !targets(g, s).is_empty() || g.sh(s, "target").next().is_some())
+}
+
 impl Compiler<'_> {
     fn skip(&mut self, s: &Term, reason: impl Into<String>) {
         let skipped = Skipped {
@@ -293,23 +320,13 @@ impl Compiler<'_> {
 
     fn root(&mut self, s: &Term) {
         let g = self.graph;
-        let mut targets = vec![];
-        let node = |t: &Term| t.clone();
-        targets.extend(g.sh(s, "targetNode").map(node).map(Target::Node));
-        targets.extend(g.sh(s, "targetClass").map(node).map(Target::Class));
-        let subjects = g.sh(s, "targetSubjectsOf").map(node);
-        targets.extend(subjects.map(Target::SubjectsOf));
-        targets.extend(g.sh(s, "targetObjectsOf").map(node).map(Target::ObjectsOf));
-        let is_shape = g.has_type(s, SH, "NodeShape") || g.has_type(s, SH, "PropertyShape");
-        if is_shape && g.has_type(s, "http://www.w3.org/2000/01/rdf-schema#", "Class") {
-            targets.push(Target::Class(s.clone()));
-        }
+        let targets = targets(g, s);
         let queried = g.sh(s, "target").next().is_some();
         if targets.is_empty() && !queried || self.is_off(s) {
             return;
         }
         if queried {
-            self.skip(s, "targets by SPARQL are not supported yet");
+            self.skip(s, QUERIED);
         }
         if targets.is_empty() {
             return;
@@ -330,8 +347,13 @@ impl Compiler<'_> {
             Some(None) => return Err(format!("{} refers to itself", local(&label(s)))),
             None => {}
         }
+        if self.depth >= DEEPEST {
+            return Err(format!("more than {DEEPEST} shapes inside each other"));
+        }
         self.known.insert(s.clone(), None);
+        self.depth += 1;
         let made = self.make(s);
+        self.depth -= 1;
         self.known.insert(s.clone(), Some(made.clone()));
         made
     }
@@ -510,6 +532,9 @@ impl Compiler<'_> {
                 if path.is_none() {
                     return Err("sh:qualifiedValueShape without sh:path".into());
                 }
+                if self.is_off(o) {
+                    return Err("sh:qualifiedValueShape with a deactivated shape".into());
+                }
                 let shape = self.complete(name, o)?;
                 R::Qualified { shape, min, max }
             }
@@ -545,16 +570,11 @@ impl Compiler<'_> {
     }
     /// A shape inside another: if a part of it cannot be checked, it cannot be said whether a node conforms.
     fn complete(&mut self, name: &str, s: &Term) -> Result<ShapeId, String> {
-        let before = self.out.skipped.len();
-        let again = matches!(self.known.get(s), Some(Some(Ok(_))));
         let id = self.shape(s).map_err(|e| format!("sh:{name}: {e}"))?;
-        let mut missing = self.out.skipped.get(before..).unwrap_or_default().to_vec();
-        if again {
-            let inside = self.labels(id);
-            let all = self.out.skipped.iter();
-            missing.extend(all.filter(|x| inside.contains(&x.shape)).cloned());
-        }
-        match missing.first() {
+        // also of shapes that were compiled before, for something else
+        let inside = self.labels(id);
+        let mut all = self.out.skipped.iter();
+        match all.find(|x| x.reason != QUERIED && inside.contains(&x.shape)) {
             None => Ok(id),
             Some(m) => Err(format!("sh:{name}: {}", m.reason)),
         }

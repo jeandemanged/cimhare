@@ -48,7 +48,7 @@ A rule for one file is wrong for all files together, and the other way round. So
 | Scope | Shapes | Run on |
 | --- | --- | --- |
 | `instance` | those of a profile, such as SSH | each file with that profile |
-| `model` | those across profiles, and for a model with or without its solution | the files of one operator that go together, by their headers |
+| `model` | those across profiles, and for a model with or without its solution | the files of one operator that go together, by their headers; an SSH and the one that supersedes it make one model each |
 | `merged` | those that also hold for all operators | the files of a merged model, with the updated SSH of each operator |
 
 === "Python"
@@ -68,7 +68,8 @@ and a dataset only conforms if there are none. So with the shapes of ENTSO-E, lo
 
 ## Your own rules
 
-Write shapes in Turtle, and load them from files, folders or zips:
+Write shapes in Turtle, and load them from files, folders or zips. A file that another one imports (`owl:imports`) is
+found by its IRI or file name, next to that file first:
 
 ```turtle
 --8<-- "line-length.ttl"
