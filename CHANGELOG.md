@@ -20,6 +20,8 @@ the C ABI and the binary format.
 - `validate` can leave out shapes that are less serious (`severity`), and stop each shape after a number of results (`limit`).
 - `cimhare-entsoe` contains ENTSO-E's shapes, so that `ds.validate()` needs no argument, and `shapes()` gives them.
   `cimhare codegen --shapes` puts shapes into your own packages.
+- An object whose UUID has capital letters has the IRI `urn:uuid:…`, as others have. Before it was `_…`, which is not an
+  absolute IRI, and shapes on the syntax of identifiers rejected it. The letters stay as in the file.
 - Python on Windows: a file in a folder that does not exist raises `FileNotFoundError`, and one without access
   `PermissionError`. Before, they were other kinds of `OSError`.
 

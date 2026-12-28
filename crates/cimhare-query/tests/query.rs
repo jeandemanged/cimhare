@@ -133,6 +133,19 @@ fn links_and_classes() {
         let q = format!("SELECT ?r {{ VALUES ?l {{ <{id}> }} ?l ex:Line.r ?r }}");
         assert_eq!(rows(&ds, &q), ["1.5"], "{id}");
     }
+    // a UUID with capitals has an absolute IRI too, with its letters as in the file
+    let id = "2C897906-9B7F-460c-B132-74EA3EE1D3B0";
+    let ds = files(&[(
+        "a",
+        &format!(
+            r##"<c:Line rdf:ID="_{id}"/><c:Pin rdf:ID="_p"><c:Pin.Line rdf:resource="#_{id}"/></c:Pin>"##
+        ),
+    )]);
+    for x in [format!("#_{id}"), format!("urn:uuid:{id}")] {
+        let q = format!("SELECT (STR(?l) AS ?t) {{ ?p ex:Pin.Line ?l FILTER(?l = <{x}>) }}");
+        assert_eq!(rows(&ds, &q), [format!("'urn:uuid:{id}'")], "{x}");
+    }
+    let ds = dataset();
     // subclasses only if asked for
     let (found, warnings) = run(&ds, "SELECT ?x { ?x a ex:Thing }", &QueryOptions::default());
     assert_eq!(found, NONE);

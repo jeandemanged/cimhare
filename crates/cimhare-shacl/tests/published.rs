@@ -80,7 +80,6 @@ fn cgmes3() {
     let (found, scopes) = s.check(&at("MicroGrid/MicroGid-BaseCase/MicroGrid-BaseCase-Merged"));
     let micro = [
         ("C:456:SSH:NA:singleActivePowerSlack", 1),
-        ("C:600:ALL:NA:GENC4", 6),
         ("C:600:EQ:Substation:count", 1),
     ];
     assert_eq!(found, and(27, &micro));
@@ -93,7 +92,6 @@ fn cgmes3() {
         ("C:456:SV:SvPowerFlow.p:synchronousMachine", 1),
         // the TP of the Netherlands uses seven nodes that only the one of Belgium has, each hour
         ("C:600:ALL:NA:FBOD4", 7 * 24),
-        ("C:600:ALL:NA:GENC4", 6),
         ("C:600:EQ:Substation:count", 1),
     ];
     assert_eq!(s.check(&type3).0, and(1056, &expected));
