@@ -192,6 +192,32 @@ fn references_keep_their_form() {
     assert_eq!(canonical("urn:uuid:"), canonical("#_"));
 }
 
+/// Case counts in an IRI, so a UUID with capitals is written as it was read, in every form.
+#[test]
+fn uuids_with_capitals() {
+    let id = "2C897906-9B7F-460c-B132-74EA3EE1D3B0";
+    for (line, reference) in [
+        (format!("rdf:ID=\"_{id}\""), format!("#_{id}")),
+        (format!("rdf:about=\"#_{id}\""), format!("#_{id}")),
+        (
+            format!("rdf:about=\"urn:uuid:{id}\""),
+            format!("urn:uuid:{id}"),
+        ),
+    ] {
+        let f = file(&format!(
+            "  <c:Line {line}/>\n  <c:Pin rdf:ID=\"_p\">\n    <c:Pin.Line rdf:resource=\"{reference}\"/>\n  </c:Pin>\n"
+        ));
+        assert_eq!(written(&f), f);
+        let ds = load(&[("f.xml", &f)]);
+        let o = ds.object(id).unwrap();
+        assert_eq!(
+            (o.iri(), o.mrid()),
+            (format!("urn:uuid:{id}"), id.to_owned())
+        );
+        assert!(o.is_resolved());
+    }
+}
+
 #[test]
 fn canonical_style_depends_on_content_only() {
     let a = file(&format!(

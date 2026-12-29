@@ -96,7 +96,7 @@ pub(crate) struct Identity {
 enum Norm<'a> {
     Uuid([u8; 16]),
     Name(&'a str),
-    /// `urn:uuid:x` where `x` is not a UUID: the same object as `_x`.
+    /// `urn:uuid:x` where `x` is not a lowercase UUID, or only `x` for one with capitals: the same object as `_x`.
     Prefixed(String),
 }
 
@@ -116,7 +116,21 @@ fn normalize(s: &str) -> Norm<'_> {
         Some((base, l)) if l.starts_with('_') && base.contains(':') && !base.starts_with('_') => l,
         _ => s,
     };
-    parse_uuid(local.strip_prefix('_').unwrap_or(local)).map_or(Norm::Name(local), Norm::Uuid)
+    match parse_uuid(local.strip_prefix('_').unwrap_or(local)) {
+        Some(u) => Norm::Uuid(u),
+        None if is_uuid(local) => Norm::Prefixed(format!("_{local}")),
+        None => Norm::Name(local),
+    }
+}
+
+/// Whether this is a UUID in letters of any case. Those with capitals are kept as the name `_x`, as case counts in an
+/// IRI and has to be written back.
+fn is_uuid(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
 }
 
 /// Value of a lowercase hexadecimal digit, 16 for anything else.
@@ -195,7 +209,13 @@ impl Identity {
                     v & 0xffff_ffff_ffff
                 )
             }
-            Key::Name(n) => self.names.get(n).to_owned(),
+            Key::Name(n) => {
+                let name = self.names.get(n);
+                match name.strip_prefix('_').filter(|u| is_uuid(u)) {
+                    Some(uuid) => format!("urn:uuid:{uuid}"),
+                    None => name.to_owned(),
+                }
+            }
         }
     }
     /// The key of an object: its UUID, or its name.
@@ -303,9 +323,26 @@ mod tests {
         assert_ne!(ids.intern("#node 1"), n);
         let abs = ids.intern("http://iec.ch/x#Thing");
         assert_eq!(ids.iri(abs), "http://iec.ch/x#Thing");
-        // not valid lowercase hex: kept as written
-        let upper = ids.intern(&format!("_{}", u.to_uppercase()));
-        assert_eq!(ids.iri(upper), format!("_{}", u.to_uppercase()));
+        // capitals: another object, as case counts in an IRI, and kept as written
+        for x in [u.to_uppercase(), u.replace("b8de", "B8de")] {
+            let mut ids = Identity::default();
+            let upper = ids.intern(&format!("_{x}"));
+            assert_ne!(ids.intern(u), upper);
+            assert_eq!(ids.iri(upper), format!("urn:uuid:{x}"));
+            for s in [
+                format!("#_{x}"),
+                format!("urn:uuid:{x}"),
+                format!("urn:uuid:_{x}"),
+                format!("http://b#_{x}"),
+                format!("#{x}"),
+                x.clone(),
+            ] {
+                assert_eq!(ids.intern(&s), upper, "{s}");
+                assert_eq!(ids.find(&s), Some(upper), "{s}");
+            }
+        }
+        let almost = ids.intern(&format!("_{}", u.replace('a', "G")));
+        assert_eq!(ids.iri(almost), format!("_{}", u.replace('a', "G")));
         assert_eq!(ids.find(""), None);
         let empty = ids.intern("");
         assert_eq!((ids.find(""), ids.len()), (Some(empty), 7));
