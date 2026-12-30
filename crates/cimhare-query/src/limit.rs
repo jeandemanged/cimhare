@@ -83,3 +83,79 @@ pub(crate) fn within<R>(
         Err(panic) => resume_unwind(panic),
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::COPIES;
+    use crate::{Answer, Cell, QueryOptions, run};
+    use cimhare_io::{Input, ReadOptions, read};
+    use cimhare_meta::{Registry, Source};
+    use cimhare_store::Dataset;
+
+    /// A model with `n` lines, and two pins at each.
+    fn dataset(n: usize) -> Dataset {
+        let mut r = Registry::new();
+        let data = include_str!("../../../tests/data/rdfs/new-eq.rdf");
+        let source = Source::Bytes {
+            name: "eq".into(),
+            data: data.into(),
+        };
+        r.load("test", &[source]).unwrap();
+        let all = (0..n).map(|i| {
+            format!(
+                r##"<c:Line rdf:ID="_{i}"><c:Thing.name>n{i}</c:Thing.name></c:Line>
+                <c:Pin rdf:ID="_a{i}"><c:Pin.Line rdf:resource="#_{i}"/></c:Pin>
+                <c:Pin rdf:ID="_b{i}"><c:Pin.Line rdf:resource="#_{i}"/></c:Pin>"##
+            )
+        });
+        let all: String = all.collect();
+        let data = format!(
+            r##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="http://example.org/cim#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#">
+            <md:FullModel rdf:about="urn:uuid:a"><md:Model.profile>http://example.org/EQ/1.2</md:Model.profile></md:FullModel>{all}</rdf:RDF>"##
+        );
+        let input = Input::Bytes {
+            name: "a".into(),
+            data: data.into_bytes(),
+        };
+        read(&r, &[input], &ReadOptions::default()).unwrap().dataset
+    }
+
+    /// The copies of terms that a query makes are its work, and the same on each machine. They have to grow with the
+    /// size, not with its square.
+    #[test]
+    fn joins_are_look_ups() {
+        let two = "?l a ex:Line . ?p a ex:Pin ; ex:Pin.Line ?l . ?q a ex:Pin ; ex:Pin.Line ?l";
+        let min = "{ SELECT ?p (MIN(?x) AS ?l) { ?p ex:Pin.Line ?x } GROUP BY ?p }";
+        let maybe = "?p a ex:Pin OPTIONAL { ?p ex:Pin.Line ?l } OPTIONAL { ?l ex:Thing.name ?n }";
+        let value = "?a ex:Thing.name ?n FILTER EXISTS { ?b ex:Thing.name ?n }";
+        let (small, large) = (dataset(100), dataset(400));
+        for (pattern, rows) in [
+            (two.to_owned(), 4),
+            (format!("GRAPH ?g {{ {two} }}"), 4),
+            (format!("{min} ?l ex:Thing.name ?n"), 2),
+            (format!("GRAPH ?g {{ {min} ?l ex:Thing.name ?n }}"), 2),
+            (maybe.to_owned(), 2),
+            (value.to_owned(), 1),
+            (format!("GRAPH ?g {{ {value} }}"), 1),
+        ] {
+            let q = format!("SELECT (COUNT(*) AS ?n) {{ {pattern} }}");
+            let work = |ds: &Dataset, n: i64| {
+                let before = COPIES.get();
+                let out = run(ds, &q, &QueryOptions::default()).unwrap();
+                let Answer::Rows(found) = out.answer else {
+                    return 0;
+                };
+                assert_eq!(
+                    found.iter().next(),
+                    Some(&[Some(Cell::Integer(n))][..]),
+                    "{q}"
+                );
+                COPIES.get().wrapping_sub(before)
+            };
+            let (a, b) = (work(&small, 100 * rows), work(&large, 400 * rows));
+            // four times the size: a square would be 16 times the work
+            assert!(a > 0 && b < 6 * a, "{q}: {a} and {b} copies");
+        }
+    }
+}

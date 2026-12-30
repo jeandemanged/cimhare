@@ -1091,7 +1091,8 @@ def test_query_after_fork(ds: cimhare.Dataset) -> None:
     child = os.fork()
     if child == 0:
         os._exit(0 if len(ds.query(q)) == 2 else 1)
-    end = time.monotonic() + 20
+    # only so that a child that never ends does not block the tests
+    end = time.monotonic() + 300
     while (done := os.waitpid(child, os.WNOHANG)) == (0, 0) and time.monotonic() < end:
         time.sleep(0.01)
     if done == (0, 0):
