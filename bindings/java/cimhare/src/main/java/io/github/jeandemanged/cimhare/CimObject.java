@@ -259,7 +259,10 @@ public class CimObject {
             return Arrays.stream(Native.ids(out)).mapToObj(dataset::instance).toList();
         }
     }
-    /** Every value of an attribute, with the file that gives it, in load order; {@link #get} gives the first. */
+    /**
+     * Every value of an attribute, or target of an association in either direction, with the file that gives it;
+     * {@link #get} gives the first. Also those that a file has too many of, such as a second {@code TieFlow.Terminal}.
+     */
     public final List<Given> getAll(PropertyInfo p) {
         int[] files;
         List<Values.Raw> values;
@@ -276,7 +279,7 @@ public class CimObject {
             all.add(new Given(dataset.instance(files[i]), Values.value(dataset, values.get(i))));
         return List.copyOf(all);
     }
-    /** Every value of an attribute, by name. */
+    /** The same by name. */
     public final List<Given> getAll(String name) {
         return getAll(property(name));
     }

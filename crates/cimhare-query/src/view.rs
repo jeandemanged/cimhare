@@ -3,11 +3,14 @@
 //! A dataset as RDF triples, made while a query reads them.
 //!
 //! - The default graph has the triples of all instances in scope, each once. Each named graph has those of one
-//!   model, and its IRI is that of the model. All of them have `rdfs:subClassOf` of the profile set.
+//!   model or file, see [`Graphs`]. For a query that names it, all of them have `rdfs:subClassOf` of
+//!   the profile set: see [`hierarchy`](crate::hierarchy).
 //! - Only what the profile set declares is found through the columns and referrers of the store. The rest is
 //!   listed once, when a query first needs it: see [`Extra`].
 
 use crate::focus::{FOCUS, Focus};
+use crate::graphs::{Graphs, model, names};
+use crate::hierarchy::HIERARCHY;
 use crate::term::*;
 use crate::wide::WIDE;
 use crate::{Cell, Values};
@@ -153,7 +156,7 @@ struct Inner<'d> {
     graph_of: HashMap<InstanceId, usize>,
     /// Models by the key of their id.
     models: HashMap<String, u32>,
-    /// Their ids; empty for an instance without one.
+    /// Their ids.
     model_ids: Vec<&'d str>,
     /// Classes, properties, literals and models that are also objects: the Network Codes refer to properties.
     /// Their term is that of the object.
@@ -186,7 +189,12 @@ struct Inner<'d> {
 
 /// Cheap to clone.
 #[derive(Clone)]
-pub(crate) struct View<'d>(Rc<Inner<'d>>, Option<Rc<About<'d>>>);
+pub(crate) struct View<'d> {
+    inner: Rc<Inner<'d>>,
+    about: Option<Rc<About<'d>>>,
+    /// Whether the classes are there when the evaluator asks for any property, under the name [`HIERARCHY`].
+    hierarchy: bool,
+}
 
 /// Some instances, and what they refer to in others: of an object its classes, and of a model its header.
 #[derive(Clone)]
@@ -208,7 +216,7 @@ pub(crate) fn is_header(iri: &str) -> bool {
     [MD, DCAT, DCT].iter().any(|n| iri.starts_with(n))
 }
 /// The same for all spellings of a model id.
-fn key(id: &str) -> &str {
+pub(crate) fn key(id: &str) -> &str {
     let id = id.strip_prefix("urn:uuid:").unwrap_or(id);
     let id = id.strip_prefix('#').unwrap_or(id);
     id.strip_prefix('_').unwrap_or(id)
@@ -218,7 +226,12 @@ fn iri(s: &str) -> oxrdf::Term {
 }
 
 impl<'d> View<'d> {
-    pub fn new(ds: &'d Dataset, instances: Option<&[InstanceId]>, values: Values) -> View<'d> {
+    pub fn new(
+        ds: &'d Dataset,
+        instances: Option<&[InstanceId]>,
+        values: Values,
+        graphs: Graphs,
+    ) -> View<'d> {
         let default = match instances {
             Some(i) => Scope::of(i.iter().copied()),
             None => Scope(None),
@@ -264,16 +277,26 @@ impl<'d> View<'d> {
         let mut scopes: Vec<(Term<'d>, Vec<InstanceId>)> = vec![];
         let chosen = ds.instances().filter(|i| inner.default.has(i.id()));
         let chosen: Vec<Instance<'d>> = chosen.collect();
+        // most models have ids
+        let needs_files = graphs == Graphs::Files || chosen.iter().any(|i| model(*i).is_none());
+        let files = if needs_files { names(ds) } else { vec![] };
+        let file = |i: InstanceId| Term::Iri(files[i.index()].clone().into());
+        // the graph of each model
+        let mut of_models: Vec<usize> = vec![];
         for i in &chosen {
-            let n = scopes.len() as u32;
-            let Some(id) = i.info().model.as_deref().filter(|m| !m.is_empty()) else {
-                scopes.push((nameless(*i), vec![i.id()]));
-                inner.model_ids.push("");
+            let Some(id) = model(*i) else {
+                scopes.push((file(i.id()), vec![i.id()]));
                 continue;
             };
+            if graphs == Graphs::Files {
+                scopes.push((file(i.id()), vec![i.id()]));
+            }
+            let n = inner.model_ids.len() as u32;
             let known = *inner.models.entry(key(id).to_owned()).or_insert(n);
             if known < n {
-                scopes[known as usize].1.push(i.id());
+                if graphs == Graphs::Models {
+                    scopes[of_models[known as usize]].1.push(i.id());
+                }
                 continue;
             }
             let name = Term::Model(n);
@@ -284,11 +307,18 @@ impl<'d> View<'d> {
                     inner.models_too.insert(o.id(), n);
                 }
             }
-            scopes.push((name, vec![i.id()]));
+            if graphs == Graphs::Models {
+                scopes.push((name, vec![i.id()]));
+            }
+            of_models.push(scopes.len() - 1);
             inner.model_ids.push(id);
         }
         for (name, ids) in scopes {
-            let name = inner.canonical(name);
+            let name = match name {
+                // files can refer to it
+                Term::Iri(name) => inner.intern_iri(&name),
+                name => inner.canonical(name),
+            };
             let scope = Scope::of(ids);
             inner.graphs.push(Graph { name, scope });
         }
@@ -307,7 +337,11 @@ impl<'d> View<'d> {
             inner.header(i, &mut headers);
         }
         inner.headers = headers;
-        View(Rc::new(inner), None)
+        View {
+            inner: Rc::new(inner),
+            about: None,
+            hierarchy: false,
+        }
     }
 
     /// With more triples, as if an instance said them in its header.
@@ -318,32 +352,51 @@ impl<'d> View<'d> {
             (term(s), term(p), term(t.object.clone()))
         });
         let all: Vec<_> = all.collect();
-        if let Some(inner) = Rc::get_mut(&mut self.0) {
+        if let Some(inner) = Rc::get_mut(&mut self.inner) {
             all.into_iter().for_each(|t| inner.headers.add(t, instance));
         }
         self
     }
     /// Only some instances, and the nodes that a query is about.
     pub fn about(&self, about: About<'d>) -> View<'d> {
-        View(self.0.clone(), Some(Rc::new(about)))
+        View {
+            about: Some(Rc::new(about)),
+            ..self.clone()
+        }
+    }
+    /// For a query with a path along the classes.
+    pub fn with_hierarchy(self, hierarchy: bool) -> View<'d> {
+        View { hierarchy, ..self }
+    }
+    /// Whether a file says nothing at all.
+    pub fn has_empty_graph(&self) -> bool {
+        let inner = &*self.inner;
+        let full: HashSet<usize> = inner
+            .ds
+            .groups()
+            .map(|g| g.instance().id())
+            .chain(inner.headers.all.iter().map(|t| t.1))
+            .filter_map(|i| inner.graph_of.get(&i).copied())
+            .collect();
+        full.len() < inner.graphs.len()
     }
     /// Whether a term is the model of an instance.
     pub fn is_model(&self, t: &Term<'d>) -> bool {
         match t {
             Term::Model(_) => true,
-            Term::Object(o) => self.0.model_objects.contains(o),
+            Term::Object(o) => self.inner.model_objects.contains(o),
             _ => false,
         }
     }
     /// The named graphs, with what they have of the scope.
     fn graphs(&self, name: Option<&Term<'d>>) -> Vec<(Term<'d>, Scope)> {
-        let all = self.0.graphs.iter().enumerate();
+        let all = self.inner.graphs.iter().enumerate();
         self.within(all.filter(|(_, g)| name.is_none_or(|x| *x == g.name)))
     }
     /// Those that can have what a query looks for. A dataset can have a hundred files, and few of them say something of
     /// an object.
     fn graphs_with(&self, w: &Wanted<'_, 'd>) -> Vec<(Term<'d>, Scope)> {
-        let inner = &*self.0;
+        let inner = &*self.inner;
         let of = |x: Object<'d>, all: &mut Vec<usize>| {
             let instances = x.fragments().map(|f| f.instance().id());
             all.extend(instances.filter_map(|i| inner.graph_of.get(&i)));
@@ -378,7 +431,7 @@ impl<'d> View<'d> {
     {
         let mut out = vec![];
         for (n, g) in graphs {
-            let scope = match &self.1 {
+            let scope = match &self.about {
                 Some(a) if !a.around.scope.meets(&g.scope) => continue,
                 Some(a) => self.cut(&a.around.scope, n, &g.scope),
                 None => g.scope.clone(),
@@ -392,14 +445,14 @@ impl<'d> View<'d> {
         if ids().all(|i| scope.has(i)) {
             return of.clone();
         }
-        let mut cuts = self.0.cuts.borrow_mut();
+        let mut cuts = self.inner.cuts.borrow_mut();
         let cut = cuts.entry((scope.key(), graph));
         cut.or_insert_with(|| Scope::of(ids().filter(|i| scope.has(*i))))
             .clone()
     }
     /// The triples of some instances, and what they refer to in others. Each once.
-    pub fn find_around(&self, w: Wanted<'_, 'd>, a: &Around) -> Triples<'d> {
-        let own = self.find(w, &a.scope);
+    pub fn find_around(&self, w: Wanted<'_, 'd>, a: &Around, classes: bool) -> Triples<'d> {
+        let own = self.find(w, &a.scope, classes);
         let more = self.around(w, a);
         match more.is_empty() {
             true => own,
@@ -408,7 +461,7 @@ impl<'d> View<'d> {
     }
     /// Those of others.
     fn around(&self, w: Wanted<'_, 'd>, a: &Around) -> Vec<Triple<'d>> {
-        let inner = &*self.0;
+        let inner = &*self.inner;
         let mut out = vec![];
         let own = |t: &Triple<'d>| {
             let w = Wanted {
@@ -416,7 +469,7 @@ impl<'d> View<'d> {
                 p: Some(&t.1),
                 o: Some(&t.2),
             };
-            self.find(w, &a.scope).next().is_some()
+            self.find(w, &a.scope, true).next().is_some()
         };
         let kind = inner.canonical(Term::Type);
         if a.types.key() != a.scope.key()
@@ -424,7 +477,7 @@ impl<'d> View<'d> {
             && w.s.is_none_or(|s| matches!(s, Term::Object(_)))
         {
             let p = Some(&kind);
-            let all = self.find(Wanted { p, ..w }, &a.types);
+            let all = self.find(Wanted { p, ..w }, &a.types, false);
             out.extend(all.filter(|t| !own(t) && self.is_around(&t.0, a)));
         }
         if a.all.key() != a.scope.key() && w.s.is_none_or(|s| self.is_in_header(s)) {
@@ -443,12 +496,12 @@ impl<'d> View<'d> {
                     p: Some(p),
                     o: None,
                 };
-                self.find(w, scope).map(|t| t.2).collect()
+                self.find(w, scope, true).map(|t| t.2).collect()
             })
         };
         let mut out = values(&a.scope);
         // most are neither, or the other files say nothing more
-        let is_type = || *p == self.0.canonical(Term::Type);
+        let is_type = || *p == self.inner.canonical(Term::Type);
         let more = self.is_in_header(s)
             || a.types.key() != a.scope.key() && is_type() && values(&a.types).len() > out.len();
         if more {
@@ -471,7 +524,7 @@ impl<'d> View<'d> {
     }
     /// Whether an object is a value of something that instances say, but for headers.
     fn refers(&self, o: ObjectId, scope: &Scope) -> bool {
-        let inner = &*self.0;
+        let inner = &*self.inner;
         let at = (scope.key(), o);
         if let Some(known) = inner.referred.borrow().get(&at) {
             return *known;
@@ -491,7 +544,7 @@ impl<'d> View<'d> {
     /// What the headers of some instances refer to, and the models to which their objects refer, with what the headers
     /// of these refer to in turn.
     fn reach(&self, a: &Around) -> Terms<'d> {
-        let inner = &*self.0;
+        let inner = &*self.inner;
         let at = (a.scope.key(), a.all.key());
         if let Some(known) = inner.reaches.borrow().get(&at) {
             return known.clone();
@@ -521,10 +574,10 @@ impl<'d> View<'d> {
         seen
     }
     pub fn dataset(&self) -> &'d Dataset {
-        self.0.ds
+        self.inner.ds
     }
     pub fn set(&self) -> &'d cimhare_meta::ProfileSet {
-        self.0.ds.profile_set()
+        self.inner.ds.profile_set()
     }
 
     /// Only these models: those of the default graph, and the named graphs. `Err` has the first one that is
@@ -535,13 +588,13 @@ impl<'d> View<'d> {
         named: &[oxrdf::NamedNode],
     ) -> Result<(), String> {
         let find = |n: &oxrdf::NamedNode| {
-            let term = self.0.intern_iri(n.as_str());
-            let at = self.0.graphs.iter().position(|g| g.name == term);
+            let term = self.inner.intern_iri(n.as_str());
+            let at = self.inner.graphs.iter().position(|g| g.name == term);
             at.ok_or_else(|| n.as_str().to_owned())
         };
         let default: Vec<_> = default.iter().map(find).collect::<Result<_, _>>()?;
         let named: Vec<_> = named.iter().map(find).collect::<Result<_, _>>()?;
-        if let Some(inner) = Rc::get_mut(&mut self.0) {
+        if let Some(inner) = Rc::get_mut(&mut self.inner) {
             let of = |g: &usize| inner.graphs[*g].scope.0.iter().flat_map(|s| s.iter());
             inner.default = Scope::of(default.iter().flat_map(of).copied());
             let keep: HashSet<usize> = named.into_iter().collect();
@@ -555,7 +608,7 @@ impl<'d> View<'d> {
     }
 
     pub fn intern(&self, t: oxrdf::Term) -> Term<'d> {
-        let inner = &*self.0;
+        let inner = &*self.inner;
         match t {
             oxrdf::Term::NamedNode(n) => inner.intern_iri(n.as_str()),
             oxrdf::Term::BlankNode(b) => match Blank::from_label(b.as_str()) {
@@ -574,7 +627,7 @@ impl<'d> View<'d> {
     }
     /// Also the way to the evaluator, which compares language tags as they are: `languages` changes them.
     fn term_with(&self, t: &Term<'d>, languages: fn(&str) -> String) -> oxrdf::Term {
-        let ds = self.0.ds;
+        let ds = self.inner.ds;
         let set = ds.profile_set();
         let literal = |text: &str, p: Primitive| -> oxrdf::Term {
             let datatype = oxrdf::NamedNode::new_unchecked(format!("{XSD}{}", xsd(p)));
@@ -582,7 +635,7 @@ impl<'d> View<'d> {
         };
         match t {
             Term::Object(o) => iri(&self.object_iri(*o)),
-            Term::Model(n) => iri(self.0.model_ids[*n as usize]),
+            Term::Model(n) => iri(self.inner.model_ids[*n as usize]),
             Term::Type => iri(TYPE),
             Term::SubClassOf => iri(SUB_CLASS_OF),
             Term::Class(c) => iri(set.class(*c).iri()),
@@ -613,21 +666,21 @@ impl<'d> View<'d> {
     }
     /// A model has the IRI of its header, not the spelling of a reference.
     fn object_iri(&self, o: ObjectId) -> String {
-        match self.0.models_too.get(&o) {
-            Some(m) => self.0.model_ids[*m as usize].to_owned(),
-            None => self.0.ds.object_by_id(o).iri(),
+        match self.inner.models_too.get(&o) {
+            Some(m) => self.inner.model_ids[*m as usize].to_owned(),
+            None => self.inner.ds.object_by_id(o).iri(),
         }
     }
     /// The value for a result.
     pub fn cell(&self, t: oxrdf::Term) -> Cell {
         let t = self.intern(t);
         match &t {
-            Term::Object(o) => match self.0.roles.get(o) {
+            Term::Object(o) => match self.inner.roles.get(o) {
                 // files also refer to it, as to an object
                 Some(Term::Literal(l)) => Cell::Literal(*l),
                 role => {
-                    let other = role.is_some() || self.0.models_too.contains_key(o);
-                    match other && !self.0.ds.object_by_id(*o).is_resolved() {
+                    let other = role.is_some() || self.inner.models_too.contains_key(o);
+                    match other && !self.inner.ds.object_by_id(*o).is_resolved() {
                         true => Cell::Iri(self.object_iri(*o)),
                         false => Cell::Object(*o),
                     }
@@ -653,7 +706,7 @@ impl<'d> View<'d> {
     }
     /// The IRI of the same thing as the view gives it.
     pub fn canonical_iri(&self, n: &str) -> Option<oxrdf::NamedNode> {
-        match self.term(&self.0.intern_iri(n)) {
+        match self.term(&self.inner.intern_iri(n)) {
             oxrdf::Term::NamedNode(n) => Some(n),
             _ => None,
         }
@@ -663,7 +716,7 @@ impl<'d> View<'d> {
 
     /// Whether a triple can have this predicate.
     pub fn knows_property(&self, iri: &str) -> bool {
-        let inner = &*self.0;
+        let inner = &*self.inner;
         let t = inner.intern_iri(iri);
         match inner.role(&t) {
             Term::Property(_) | Term::Type | Term::SubClassOf => true,
@@ -675,7 +728,7 @@ impl<'d> View<'d> {
         }
     }
     pub fn knows_class(&self, iri: &str) -> bool {
-        let inner = &*self.0;
+        let inner = &*self.inner;
         let t = inner.intern_iri(iri);
         matches!(inner.role(&t), Term::Class(_))
             || inner.groups.contains_key(&t)
@@ -685,38 +738,38 @@ impl<'d> View<'d> {
     }
     /// Whether no object has exactly this class, but some have a subclass of it.
     pub fn has_only_subclasses(&self, iri: &str) -> bool {
-        let Term::Class(c) = self.0.role(&self.0.intern_iri(iri)) else {
+        let Term::Class(c) = self.inner.role(&self.inner.intern_iri(iri)) else {
             return false;
         };
-        let has = |c: Class<'_>| self.0.groups.contains_key(&self.0.class(c.id()));
-        let class = self.0.ds.profile_set().class(c);
+        let has = |c: Class<'_>| self.inner.groups.contains_key(&self.inner.class(c.id()));
+        let class = self.inner.ds.profile_set().class(c);
         !has(class) && class.descendants().any(has)
     }
 
     // --- triples
 
     fn loose(&self) -> &Extra<'d> {
-        self.0.loose.get_or_init(|| self.0.find_loose())
+        self.inner.loose.get_or_init(|| self.inner.find_loose())
     }
 
     fn strays(&self) -> &Extra<'d> {
-        self.0.strays.get_or_init(|| self.0.find_strays())
+        self.inner.strays.get_or_init(|| self.inner.find_strays())
     }
 
     /// The class and its subclasses; any other term alone.
     pub fn with_subclasses(&self, class: &Term<'d>) -> Vec<Term<'d>> {
         let mut all = vec![class.clone()];
-        if let Term::Class(c) = self.0.role(class) {
-            let below = self.0.ds.profile_set().class(c).descendants();
-            all.extend(below.map(|c| self.0.class(c.id())));
+        if let Term::Class(c) = self.inner.role(class) {
+            let below = self.inner.ds.profile_set().class(c).descendants();
+            all.extend(below.map(|c| self.inner.class(c.id())));
         }
         all
     }
     /// Whether a class is another one or a subclass of it.
     pub fn is_subclass(&self, class: &Term<'d>, of: &Term<'d>) -> bool {
         class == of
-            || match (self.0.role(class), self.0.role(of)) {
-                (Term::Class(c), Term::Class(d)) => self.0.ds.profile_set().class(c).is_a(d),
+            || match (self.inner.role(class), self.inner.role(of)) {
+                (Term::Class(c), Term::Class(d)) => self.inner.ds.profile_set().class(c).is_a(d),
                 _ => false,
             }
     }
@@ -728,7 +781,7 @@ impl<'d> View<'d> {
         p: &Term<'d>,
         scope: &Scope,
     ) -> Option<Vec<Term<'d>>> {
-        let inner = &*self.0;
+        let inner = &*self.inner;
         let (Term::Object(o), false, true) =
             (s, inner.has_undeclared, inner.objects_too.is_empty())
         else {
@@ -753,11 +806,14 @@ impl<'d> View<'d> {
         Some(out)
     }
 
-    pub fn find(&self, w: Wanted<'_, 'd>, scope: &Scope) -> Triples<'d> {
-        let inner = &self.0;
+    /// `classes`: with `rdfs:subClassOf` of the profile set.
+    pub fn find(&self, w: Wanted<'_, 'd>, scope: &Scope, classes: bool) -> Triples<'d> {
+        let inner = &self.inner;
         let mut out = vec![];
-        // also in the graph of a file: a path only starts at terms of its graph
-        inner.schema(&w, &mut out);
+        if classes {
+            // also in the graph of a file: a path only starts at terms of its graph
+            inner.schema(&w, &mut out);
+        }
         match (w.s, w.p, w.o) {
             (Some(Term::Object(o)), ..) => {
                 inner.of_object(inner.ds.object_by_id(*o), &w, scope, &mut out);
@@ -825,14 +881,14 @@ impl<'d> View<'d> {
         scope: &Scope,
     ) -> impl Iterator<Item = Triple<'d>> + use<'d> {
         let (view, scope) = (self.clone(), scope.clone());
-        self.0.ds.objects().flat_map(move |x| {
+        self.inner.ds.objects().flat_map(move |x| {
             let w = Wanted {
                 s: None,
                 p: None,
                 o: o.as_ref(),
             };
             let mut out = vec![];
-            view.0.of_object(x, &w, &scope, &mut out);
+            view.inner.of_object(x, &w, &scope, &mut out);
             once(&mut out);
             out
         })
@@ -846,7 +902,7 @@ impl<'d> View<'d> {
         scope: &Scope,
         first: Vec<Triple<'d>>,
     ) -> Triples<'d> {
-        let inner = &self.0;
+        let inner = &self.inner;
         let mut out = first;
         out.extend(inner.headers.find(&w, scope));
         let set = inner.ds.profile_set();
@@ -888,12 +944,12 @@ impl<'d> View<'d> {
                 let groups = groups.filter(move |g| inside.has(g.instance().id()));
                 let (view, scope) = (self.clone(), scope.clone());
                 Box::new(out.chain(groups.flat_map(move |g| {
-                    let class = view.0.class_of(g);
+                    let class = view.inner.class_of(g);
                     let (view, scope, p) = (view.clone(), scope.clone(), p.clone());
                     g.fragments().filter_map(move |f| {
                         let class = class.clone()?;
-                        let said = |f: Fragment<'d>| view.0.class_of_fragment(f);
-                        let mut before = view.0.before(f, &scope);
+                        let said = |f: Fragment<'d>| view.inner.class_of_fragment(f);
+                        let mut before = view.inner.before(f, &scope);
                         let known = before.any(|b| said(b).as_ref() == Some(&class));
                         (!known).then(|| (Term::Object(f.object().id()), p.clone(), class))
                     })
@@ -905,7 +961,7 @@ impl<'d> View<'d> {
                 };
                 let (view, scope, e, o) = (self.clone(), scope.clone(), *e, *o);
                 let from = ds.object_by_id(o).referrers();
-                let from = from.filter(move |r| r.0 == e && view.0.refers(r.1, e, o, &scope));
+                let from = from.filter(move |r| r.0 == e && view.inner.refers(r.1, e, o, &scope));
                 let p = p.clone();
                 Box::new(out.chain(
                     from.map(move |(_, r)| (Term::Object(r.id()), p.clone(), Term::Object(o))),
@@ -928,15 +984,15 @@ impl<'d> View<'d> {
     /// All values of a declared property of objects, each triple once.
     fn column(&self, q: PropertyId, scope: &Scope) -> impl Iterator<Item = Triple<'d>> + use<'d> {
         let (view, scope) = (self.clone(), scope.clone());
-        let groups = self.0.ds.groups();
-        let (inside, p) = (scope.clone(), self.0.property(q));
+        let groups = self.inner.ds.groups();
+        let (inside, p) = (scope.clone(), self.inner.property(q));
         let groups =
             groups.filter(move |g| inside.has(g.instance().id()) && g.properties().any(|x| x == q));
         groups.flat_map(Group::fragments).flat_map(move |f| {
-            let mut values = view.0.values(f, q);
+            let mut values = view.inner.values(f, q);
             let single = values.len() <= 1;
-            for b in view.0.before(f, &scope) {
-                let known = view.0.values(b, q);
+            for b in view.inner.before(f, &scope) {
+                let known = view.inner.values(b, q);
                 values.retain(|v| !known.contains(v));
             }
             if !single {
@@ -952,7 +1008,7 @@ impl<'d> View<'d> {
     }
     /// Objects by the value of a property, once it was searched a few times.
     fn search(&self, q: PropertyId, scope: &Scope) -> Option<ByValue<'d>> {
-        let mut searches = self.0.searches.borrow_mut();
+        let mut searches = self.inner.searches.borrow_mut();
         let s = searches.entry((scope.key(), q)).or_insert(Search::Count(0));
         match s {
             Search::Index(i) => return Some(i.clone()),
@@ -1430,10 +1486,16 @@ impl<'d> QueryableDataset<'d> for View<'d> {
         o: Option<&Term<'d>>,
         graph: Option<Option<&Term<'d>>>,
     ) -> impl Iterator<Item = Result<InternalQuad<Term<'d>>, Infallible>> + use<'d> {
-        let w = Wanted { s, p, o };
+        let sub = self.inner.canonical(Term::SubClassOf);
+        let classes = matches!(p, Some(Term::Iri(i)) if **i == *HIERARCHY);
+        let w = Wanted {
+            s,
+            p: if classes { Some(&sub) } else { p },
+            o,
+        };
         let is_focus = |p: &Term<'d>| matches!(p, Term::Iri(i) if **i == *FOCUS);
-        let about = self.1.as_deref();
-        let default = about.map_or(&self.0.default, |a| &a.around.scope);
+        let about = self.about.as_deref();
+        let default = about.map_or(&self.inner.default, |a| &a.around.scope);
         let find = |scope: &Scope| -> Triples<'d> {
             if let (Some(p), Some(a)) = (w.p, about)
                 && is_focus(p)
@@ -1442,23 +1504,45 @@ impl<'d> QueryableDataset<'d> for View<'d> {
                 let nodes: Vec<_> = nodes.map(|n| (p.clone(), p.clone(), n)).collect();
                 return Box::new(nodes.into_iter());
             }
-            self.find(w, scope)
+            self.find(w, scope, classes)
         };
+        // the evaluator compares it with what it asked for
+        let asked = p.filter(|_| classes).cloned();
         let quad = |g: Option<Term<'d>>| {
+            let asked = asked.clone();
             move |(subject, predicate, object)| {
                 Ok(InternalQuad {
                     subject,
-                    predicate,
+                    predicate: asked.clone().unwrap_or(predicate),
                     object,
                     graph_name: g.clone(),
                 })
             }
         };
+        // the classes, for paths without steps
+        let mut nodes = vec![];
+        if w.p.is_none() && self.hierarchy {
+            let mut found = vec![];
+            self.inner.schema(&w, &mut found);
+            let graphs = match graph {
+                Some(None) => vec![None],
+                Some(Some(g @ Term::Iri(name))) if **name == *WIDE => vec![Some(g.clone())],
+                _ => {
+                    let graphs = self.graphs(graph.flatten());
+                    graphs.into_iter().map(|g| Some(g.0)).collect()
+                }
+            };
+            let hidden = || Term::Iri(Str::Ref(HIERARCHY));
+            for g in graphs {
+                let found = found.iter().cloned();
+                nodes.extend(found.map(|(s, _, o)| (s, hidden(), o)).map(quad(g)));
+            }
+        }
         let all: Box<dyn Iterator<Item = _> + 'd> = match graph {
             Some(None) => Box::new(find(default).map(quad(None))),
             Some(Some(g @ Term::Iri(name))) if **name == *WIDE => match about {
                 Some(a) if !w.p.is_some_and(is_focus) => {
-                    let all = self.find_around(w, &a.around);
+                    let all = self.find_around(w, &a.around, classes);
                     Box::new(all.map(quad(Some(g.clone()))))
                 }
                 _ => Box::new(find(default).map(quad(Some(g.clone())))),
@@ -1475,7 +1559,7 @@ impl<'d> QueryableDataset<'d> for View<'d> {
                 Box::new(parts.into_iter().flatten())
             }
         };
-        all
+        all.chain(nodes)
     }
 
     fn internal_named_graphs(
@@ -1594,13 +1678,13 @@ mod tests {
             p: None,
             o: None,
         };
-        v.find(w, s).collect()
+        v.find(w, s, true).collect()
     }
 
     /// Every way to ask gives what the full list has, and each triple once.
     fn consistent(v: &View<'_>, samples: usize) {
-        let graphs = v.0.graphs.iter().map(|g| &g.scope);
-        for scope in graphs.chain([&v.0.default]) {
+        let graphs = v.inner.graphs.iter().map(|g| &g.scope);
+        for scope in graphs.chain([&v.inner.default]) {
             let full = all(v, scope);
             let set: HashSet<_> = full.iter().cloned().collect();
             assert_eq!(set.len(), full.len(), "repeated triples");
@@ -1615,12 +1699,12 @@ mod tests {
                     };
                     // no graph is left out that has some
                     let known = v.graphs_with(&w);
-                    let named = scope.key() != v.0.default.key();
+                    let named = scope.key() != v.inner.default.key();
                     let found = known.iter().any(|(_, s)| s.key() == scope.key());
                     assert!(!named || found, "{shape} {t:?}");
                     // more than once: later searches use an index
                     for _ in 0..if shape == 6 { 7 } else { 1 } {
-                        let found: Vec<_> = v.find(w, scope).collect();
+                        let found: Vec<_> = v.find(w, scope, true).collect();
                         let n = found.len();
                         let found: HashSet<_> = found.into_iter().collect();
                         assert_eq!(n, found.len(), "repeated for {shape} {t:?}");
@@ -1635,8 +1719,8 @@ mod tests {
 
     /// The triples of each file are those that a plain parser finds, with the types of the profiles.
     fn as_parsed(set: &ProfileSet, v: &View<'_>, files: &[(String, Vec<u8>)]) {
-        assert_eq!(v.0.graphs.len(), files.len());
-        for (g, (name, data)) in v.0.graphs.iter().zip(files) {
+        assert_eq!(v.inner.graphs.len(), files.len());
+        for (g, (name, data)) in v.inner.graphs.iter().zip(files) {
             let text = |t: &oxrdf::Term| match t {
                 // nodes without a name are only counted
                 oxrdf::Term::BlankNode(_) => "_".to_owned(),
@@ -1711,19 +1795,22 @@ mod tests {
         let files = small_files();
         let ds = load(&r, &files);
         for values in [Values::Typed, Values::Text] {
-            let v = View::new(&ds, None, values);
+            let v = View::new(&ds, None, values, Graphs::Models);
             consistent(&v, usize::MAX);
             let one = ds.instances().last().unwrap().id();
-            consistent(&View::new(&ds, Some(&[one]), values), usize::MAX);
+            consistent(
+                &View::new(&ds, Some(&[one]), values, Graphs::Models),
+                usize::MAX,
+            );
         }
         as_parsed(
             ds.profile_set(),
-            &View::new(&ds, None, Values::Typed),
+            &View::new(&ds, None, Values::Typed, Graphs::Models),
             &files,
         );
         // terms survive the way out and back
-        let v = View::new(&ds, None, Values::Typed);
-        for (s, p, o) in all(&v, &v.0.default) {
+        let v = View::new(&ds, None, Values::Typed, Graphs::Models);
+        for (s, p, o) in all(&v, &v.inner.default) {
             for t in [s, p, o] {
                 assert_eq!(v.intern(v.term(&t)), t);
                 let e = v.externalize_expression_term(t.clone()).unwrap();
@@ -1791,10 +1878,10 @@ mod tests {
             }
             assert!(!files.is_empty(), "{dir}");
             let ds = load(&r, &files);
-            let v = View::new(&ds, None, Values::Typed);
+            let v = View::new(&ds, None, Values::Typed, Graphs::Models);
             as_parsed(ds.profile_set(), &v, &files);
             consistent(&v, 40);
-            consistent(&View::new(&ds, None, Values::Text), 20);
+            consistent(&View::new(&ds, None, Values::Text, Graphs::Models), 20);
         };
         std::thread::scope(|s| {
             for m in &models {

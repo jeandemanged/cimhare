@@ -63,14 +63,8 @@ public final class Report {
                 shapeFile = Native.textAt(r, 320);
         int instance = r.get(JAVA_INT, 336);
         return new ValidationResult(object.type() == Native.T_OBJECT ? ds.object(object.object()) : null, object.text(),
-                className, property, propertyIri, value(ds, value), severity, message, expected, constraint, shape,
+                className, property, propertyIri, Values.value(ds, value), severity, message, expected, constraint, shape,
                 shapeName, shapeFile, instance(ds, instance));
-    }
-    private static Object value(Dataset ds, Values.Raw v) {
-        return switch (v.type()) {
-            case Native.T_ENUMERATION, Native.T_IRI -> v.text();
-            default -> Values.value(ds, v);
-        };
     }
     private static Instance instance(Dataset ds, int id) {
         return id == Native.NONE ? null : ds.instance(id);

@@ -149,6 +149,8 @@ pub struct InstanceBuilder {
     last: Vec<Option<(u32, u32)>>,
     /// Earlier fragments of the few objects that have several classes here: (object, table) to row.
     earlier: HashMap<(ObjectId, u32), u32>,
+    /// Where the last value was put, if there can be others.
+    several: Option<(RowId, PropertyId)>,
 }
 
 impl fmt::Debug for InstanceBuilder {
@@ -170,7 +172,11 @@ impl InstanceBuilder {
     }
     fn push(&mut self, row: RowId, property: PropertyId, cell: Cell) -> bool {
         let col = Self::tab(&mut self.core, row).col_mut(property, &self.profiles);
-        col.push(row.row, cell)
+        let first = col.push(row.row, cell);
+        // nearly always false
+        let several = col.extra.last().is_some_and(|e| e.0 == row.row);
+        self.several = several.then_some((row, property));
+        first
     }
     fn fragment(&mut self, object: ObjectId, spelling: Spelling, table: u32) -> RowId {
         if self.last.len() <= object.index() {
@@ -224,6 +230,7 @@ impl InstanceBuilder {
             compound_tables: HashMap::new(),
             last: vec![],
             earlier: HashMap::new(),
+            several: None,
         }
     }
     /// What was given to [`new`](Self::new), to add what is only known while reading.
@@ -239,6 +246,42 @@ impl InstanceBuilder {
     /// this builder; the loader translates it.
     pub fn intern(&mut self, iri: &str) -> ObjectId {
         self.core.ids.intern(iri)
+    }
+
+    /// Whether the last value was one of several for its property, of which there are more than all profiles of the
+    /// instance allow; or all profiles, if none of its own has the property. Gives how many are allowed. The same value
+    /// twice counts once.
+    pub fn too_many(&self) -> Option<u32> {
+        let (row, property) = self.several?;
+        let of = |own: bool| {
+            let profiles = self.profiles.profiles();
+            let used = profiles.filter(|p| !own || self.info.profiles.contains(&p.id()));
+            let all: Vec<_> = used.filter_map(|p| p.multiplicity(property)).collect();
+            all
+        };
+        let mut all = of(true);
+        if all.is_empty() {
+            all = of(false);
+        }
+        // `None` is no limit
+        let limits: Option<Vec<u32>> = all.iter().map(|m| m.max).collect();
+        let most = limits?.into_iter().max()?;
+        let tables = match row.compound {
+            true => &self.core.compounds,
+            false => &self.core.tables,
+        };
+        let col = tables[row.table as usize].col(property)?;
+        (col.count_last(row.row) > most as usize).then_some(most)
+    }
+    /// The identifier of the object in a row; empty for a compound.
+    pub fn iri_of(&self, row: RowId) -> String {
+        match row.compound {
+            true => String::new(),
+            false => {
+                let object = self.core.tables[row.table as usize].objects[row.row as usize];
+                self.core.ids.iri(object)
+            }
+        }
     }
 
     /// Starts an object, or continues it if this instance already has it with the same class.

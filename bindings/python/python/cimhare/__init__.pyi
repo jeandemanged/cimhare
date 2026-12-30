@@ -679,6 +679,7 @@ class Dataset:
         instances: Sequence[Instance] | None = None,
         timeout: float | None = None,
         values: Literal["typed", "text"] = "typed",
+        graphs: Literal["models", "files"] = "models",
     ) -> QueryResult:
         """Runs a SPARQL query, `SELECT` or `ASK`:
 
@@ -687,7 +688,8 @@ class Dataset:
 
         The prefixes of the profiles (`cim`, `eu`, …) are declared, and `rdf`, `rdfs`, `xsd`, `md`, `dcat` and `dct`.
         The query sees what all files say together; `GRAPH ?file { … }` takes one file, by the IRI of its
-        model. `instances` limits it to some files.
+        model. With `graphs="files"` it is one file by its name as an IRI, such as `file:EQ.xml`, see
+        `Instance.graph_name`. `instances` limits the query to some files.
 
         Values have the types of the profiles, so `?r = 1` works and `?r = "1"` is never true. With
         `values="text"` all are text, for queries written for stores that do not know the profiles.
@@ -866,6 +868,9 @@ class Instance:
     @property
     def name(self) -> str:
         """Path of the file, for a file in a zip `grid.zip/EQ.xml`."""
+    def graph_name(self, graphs: Literal["models", "files"] = "models") -> Iri:
+        """Name of the named graph that the file is in, for `Dataset.query`: the IRI of its model, or its name
+        as an IRI, such as `file:EQ.xml`, if it has none or with `graphs="files"`."""
     @property
     def is_removed(self) -> bool:
         """Whether the file is no longer in the dataset, after `Dataset.remove`. It keeps its name and
@@ -1003,8 +1008,9 @@ class Object:
 
     def is_a(self, class_name: ClassName) -> bool:
         """Whether the class is this one or a subclass of it."""
-    def get_all(self, name: PropertyName) -> list[tuple[Instance, Scalar]]:
-        """Every value of an attribute, with the file that gives it."""
+    def get_all(self, name: PropertyName) -> list[tuple[Instance, Any]]:
+        """Every value of an attribute, or target of an association in either direction, with the file that gives
+        it. Also those that a file has too many of, such as a second `TieFlow.Terminal`."""
     def set_in(self, instance: Instance, name: PropertyName, value: Scalar) -> None:
         """Sets a property in a given file, if `obj.name = value` cannot choose one. The file does not have
         to describe the object yet. For associations with several targets, use `add`."""
@@ -1292,8 +1298,8 @@ class QueryResult(Sequence[Row]):
 class Row:
     """One row of a `QueryResult`: `row["line"]`, `row[0]`, `line, r = row` or `dict(row)`.
 
-    A value is an `Object`, a number, a `bool` or a `str`; an enumeration value is its local name, such as
-    `UnitSymbol.s`. None if the variable has no value. Rows are equal if their names and values are.
+    A value is an `Object`, a number, a `bool`, a `str` or a `LangStr`. The two kinds of `str` that are not text have
+    classes: `EnumValue`, such as `UnitSymbol.s`, and `Iri`. None if the variable has no value. Rows are equal if their names and values are.
     """
 
     def keys(self) -> list[str]:
@@ -1480,6 +1486,17 @@ class Compound:
         """A part, by any form of its name."""
     def to_dict(self) -> dict[str, Any]:
         """The parts, by short name; nested compounds as dictionaries."""
+
+class Iri(str):
+    """The IRI of something that is not an object, such as a class, a property or a model. Otherwise a `str`."""
+
+class EnumValue(str):
+    """A value of an enumeration: a `str` with its local name, such as `UnitSymbol.s`, that also has the `iri`."""
+
+    def __new__(cls, name: str, iri: str) -> EnumValue: ...
+    @property
+    def iri(self) -> str:
+        """Full IRI."""
 
 @final
 class LangStr:

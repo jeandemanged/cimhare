@@ -12,8 +12,9 @@ use spargebra::algebra::GraphPattern;
 use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 use std::collections::BTreeSet;
 
-pub(crate) fn improve(g: &mut GraphPattern) {
-    if let Some(names) = names_of_graphs(g) {
+/// `empty`: whether a named graph can have no triples.
+pub(crate) fn improve(g: &mut GraphPattern, empty: bool) {
+    if !empty && let Some(names) = names_of_graphs(g) {
         *g = names;
         return;
     }
@@ -21,11 +22,11 @@ pub(crate) fn improve(g: &mut GraphPattern) {
         let mut parts = vec![];
         flatten(std::mem::take(g), &mut parts);
         // not into the joins again, which are done here
-        parts.iter_mut().for_each(improve);
+        parts.iter_mut().for_each(|g| improve(g, empty));
         *g = join(parts);
         return;
     }
-    inside_mut(g).into_iter().for_each(improve);
+    inside_mut(g).into_iter().for_each(|g| improve(g, empty));
     if let GraphPattern::LeftJoin { left, right, .. } = g
         && is_look_up(right)
         && are_only_maybe_joined(&Names::of(left), &Names::of(right))
@@ -178,8 +179,8 @@ fn join(parts: Vec<GraphPattern>) -> GraphPattern {
     joined(groups.into_iter().flat_map(|g| g.parts).collect())
 }
 
-/// `SELECT DISTINCT ?g { GRAPH ?g { ?s ?p ?o } }` reads all to give a few names, and `GRAPH ?g {}` gives them at once: each
-/// graph has a triple.
+/// `SELECT DISTINCT ?g { GRAPH ?g { ?s ?p ?o } }` reads all to give a few names, and `GRAPH ?g {}` gives them at once, if
+/// each graph has a triple.
 fn names_of_graphs(g: &GraphPattern) -> Option<GraphPattern> {
     let GraphPattern::Distinct { inner } = g else {
         return None;
@@ -234,7 +235,7 @@ mod tests {
         else {
             panic!()
         };
-        improve(&mut pattern);
+        improve(&mut pattern, false);
         format!("{pattern:?}")
     }
 

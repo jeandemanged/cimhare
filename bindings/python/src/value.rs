@@ -6,12 +6,13 @@ use crate::errors;
 use crate::object::{Object, Objects, Targets};
 use crate::shared::{Data, Member, Shared};
 use cimhare::binding::NewValue;
-use cimhare::meta::{AttrId, ClassId, EndId, ProfileSet};
+use cimhare::meta::{AttrId, ClassId, EndId, LiteralId, ProfileSet};
 use cimhare::names::{self, NameError};
 use cimhare::store::{self, ObjectId, StatementValue, Value};
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyOverflowError, PyTypeError};
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString};
 
 /// A copy of something in a dataset, made while the dataset is locked.
@@ -21,8 +22,10 @@ pub(crate) enum Out {
     Float(f64),
     Integer(i64),
     Boolean(bool),
-    /// Also the local name of a literal.
     Text(String),
+    Literal(LiteralId),
+    /// The IRI of something that is not an object.
+    Iri(String),
     LangText(String, String),
     Invalid(String),
     Compound(Parts),
@@ -31,6 +34,15 @@ pub(crate) enum Out {
     Targets(ObjectId, EndId, Vec<ObjectId>, ClassId),
     List(Vec<Out>),
     Dict(Vec<(String, Out)>),
+}
+/// A class of the Python part of the package.
+pub(crate) fn python_class<'py>(
+    py: Python<'py>,
+    cell: &'py PyOnceLock<Py<PyAny>>,
+    name: &str,
+) -> PyResult<&'py Bound<'py, PyAny>> {
+    let class = || Ok::<_, PyErr>(py.import("cimhare")?.getattr(name)?.unbind());
+    Ok(cell.get_or_try_init(py, class)?.bind(py))
 }
 /// Content of a compound.
 #[derive(Clone)]
@@ -49,7 +61,7 @@ impl Out {
             Value::Boolean(x) => Out::Boolean(x),
             Value::Text(t) => Out::Text(t.into()),
             Value::LangText { text, language } => Out::LangText(text.into(), language.into()),
-            Value::Literal(l) => Out::Text(set.literal(l).local_name().into()),
+            Value::Literal(l) => Out::Literal(l),
             Value::Compound(c) => Out::Compound(Parts::of(set, c)),
             Value::Invalid(t) => Out::Invalid(t.into()),
             // a type this binding does not know yet
@@ -59,7 +71,7 @@ impl Out {
     pub fn of_statement(v: StatementValue<'_>) -> Out {
         match v {
             StatementValue::Object(o) => Out::Object(o),
-            StatementValue::Iri(i) => Out::Text(i.into()),
+            StatementValue::Iri(i) => Out::Iri(i.into()),
             StatementValue::Text { text, language, .. } => match language {
                 Some(l) => Out::LangText(text.into(), l.into()),
                 None => Out::Text(text.into()),
@@ -81,6 +93,11 @@ impl Out {
             Out::Integer(x) => x.into_py_any(py),
             Out::Boolean(x) => x.into_py_any(py),
             Out::Text(t) => t.into_py_any(py),
+            Out::Literal(l) => data().meta.enum_value(py, l),
+            Out::Iri(t) => {
+                static IRI: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+                Ok(python_class(py, &IRI, "Iri")?.call1((t,))?.unbind())
+            }
             Out::LangText(text, language) => LangStr { text, language }.into_py_any(py),
             Out::Invalid(text) => Invalid { text }.into_py_any(py),
             Out::Compound(parts) => Compound {

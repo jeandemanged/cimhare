@@ -101,12 +101,14 @@ def test_repeated(folder: Path) -> None:
     line = next(line for line in ds.ac_line_segments() if line.r == 5.203)
     assert [value for _, value in line.get_all("r")] == [5.203, 5.3]
 
-    # to_dict() has everything that the files say, also several targets of a link
+    # the same for links
     flow = ds.tie_flow("90c53a07-7065-4faa-b12a-f80185d56fa5")
-    terminals = flow.to_dict()["Terminal"]
+    terminals = [terminal for _, terminal in flow.get_all("Terminal")]
     assert len(terminals) == 2 and flow.terminal == terminals[0]
+
+    # a warning for each
+    assert [warning.kind for warning in ds.warnings] == ["TooManyValues", "TooManyValues"]
     # --8<-- [end:repeated]
-    assert not ds.warnings
 
 
 def test_core(folder: Path, rdfs: Path) -> None:

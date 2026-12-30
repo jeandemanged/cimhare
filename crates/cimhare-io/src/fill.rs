@@ -527,6 +527,25 @@ impl<'a> Fill<'a> {
         Ok(kind)
     }
 
+    /// Reports a value that is one too many, after it was added.
+    fn check_count(&mut self, place: Place, name: Name, line: u32) -> Result<(), ReadError> {
+        let Some(most) = self.builder.too_many().filter(|_| self.removed.is_none()) else {
+            return Ok(());
+        };
+        let property = self.names.iri(name).to_owned();
+        let object = self.builder.iri_of(place.row);
+        self.warn(WarningKind::TooManyValues, name.0, line, || {
+            let object = if object.is_empty() {
+                "a compound"
+            } else {
+                &object
+            };
+            format!(
+                "{object} has more values of {property} than the profiles allow, which is {most}"
+            )
+        })
+    }
+
     /// Adds a value that refers to something. `to` is as written.
     pub fn reference(
         &mut self,
@@ -548,6 +567,7 @@ impl<'a> Fill<'a> {
                 let target = self.target(&format!("#_{part}"), line)?;
                 if let Kind::End(e) = kind {
                     self.builder.reference(place.row, e, target);
+                    self.check_count(place, name, line)?;
                 } else {
                     self.builder.undeclared(
                         place.row,
@@ -562,6 +582,7 @@ impl<'a> Fill<'a> {
             Kind::End(e) => {
                 let target = self.target(to, line)?;
                 self.builder.reference(place.row, e, target);
+                self.check_count(place, name, line)?;
             }
             Kind::Attribute(_, Datatype::Primitive(p)) if !is_text(p) => {
                 self.invalid(name, to, line)?;
@@ -581,6 +602,7 @@ impl<'a> Fill<'a> {
                     .map(|b| format!("{}{to}", b.split('#').next().unwrap_or("")));
                 let to = full.as_deref().unwrap_or(to);
                 let valid = self.builder.attribute(place.row, a, to);
+                self.check_count(place, name, line)?;
                 if !valid {
                     self.invalid(name, to, line)?;
                 } else if !matches!(datatype, Datatype::Enumeration(_)) {
@@ -637,6 +659,7 @@ impl<'a> Fill<'a> {
             Kind::Attribute(a, Datatype::Primitive(p)) if language.is_some() && is_text(p) => {
                 self.builder
                     .lang_text(place.row, a, text, language.unwrap_or(""));
+                self.check_count(place, name, line)?;
             }
             Kind::Attribute(a, Datatype::Enumeration(e)) => {
                 let message = format!("{} has text instead of a reference", self.names.iri(name));
@@ -644,6 +667,7 @@ impl<'a> Fill<'a> {
                 let literal = self.set.literal_by_iri(text.trim());
                 if literal.is_some_and(|l| l.enumeration().id() == e) {
                     self.builder.attribute(place.row, a, text);
+                    self.check_count(place, name, line)?;
                 } else {
                     // an invalid value of an enumeration stands for a reference, and this is none
                     let value = StatementValue::Text {
@@ -656,7 +680,9 @@ impl<'a> Fill<'a> {
                 }
             }
             Kind::Attribute(a, _) => {
-                if !self.builder.attribute(place.row, a, text) {
+                let valid = self.builder.attribute(place.row, a, text);
+                self.check_count(place, name, line)?;
+                if !valid {
                     self.invalid(name, text, line)?;
                 }
             }
@@ -754,6 +780,7 @@ impl<'a> Fill<'a> {
                     row: self.builder.compound(place.row, a),
                     class: compound,
                 };
+                self.check_count(place, name, line)?;
                 // the store only knows the class that the attribute declares
                 if let Some(n) = node.class.filter(|_| !same || compound.is_none()) {
                     let class = StatementValue::Iri(self.names.iri(n));

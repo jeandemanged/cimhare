@@ -287,6 +287,13 @@ fn query() {
     assert_eq!(j["rows"][0], row);
     assert!(j["rows"][1][2].is_null());
 
+    let q = file(
+        "graphs",
+        "SELECT DISTINCT ?g { GRAPH ?g { ?l ex:Line.r ?r } }",
+    );
+    let (_, out, _) = cli(&format!("{q} --graphs-of-files --csv"));
+    assert!(out.starts_with("g\nfile:"), "{out}");
+
     let q = file("text", "ASK { ?l ex:Line.r '1.5' }");
     let (code, out, err) = cli(&q);
     assert_eq!((code, out.as_str()), (0, "false\n"));

@@ -136,6 +136,10 @@ class SmallTest {
             var pins = line5.targets("Pins");
             assertEquals(1, pins.size());
             assertEquals(line5, pins.get(0).target("Line"));
+            // with the file that says it, from both sides
+            var given = line5.getAll("Pins");
+            assertEquals(pins.size(), given.size());
+            assertEquals(pins.get(0).getAll("Line"), List.of(new CimObject.Given(given.getFirst().file(), line5)));
             assertTrue(line5.has("Pins"));
             assertFalse(line.has("Pins"));
             assertEquals(List.of(pins.get(0)), lines.follow("Pins").stream().filter(p -> p.equals(pins.get(0))).toList());
@@ -644,7 +648,6 @@ class SmallTest {
             line.set("name", "theirs", ssh);
             assertEquals(List.of(new CimObject.Given(eq, "ours"), new CimObject.Given(ssh, "theirs")), line.getAll("name"));
             assertEquals(List.of(new Conflict(line, line.property("name"), List.of(eq, ssh))), ds.conflicts());
-            assertThrows(IllegalArgumentException.class, () -> line.getAll("Pins"));
         }
     }
 
@@ -814,7 +817,13 @@ class SmallTest {
             assertEquals(ds.get("_1"), row.object("l"));
             assertEquals(row.object("?l"), row.get(0));
             assertEquals(1.5, row.getDouble("r", 0));
-            assertEquals("Color.red", row.get("c"));
+            assertEquals(new Literal("Color.red"), row.get("c"));
+            assertEquals("Color.red", row.getString("c"));
+            var kinds = ds.query("SELECT ?c (STR(?c) AS ?t) ?class { ?l ext:Thing.color ?c ; a ?class }").get(0);
+            assertEquals(kinds.get("t"), assertInstanceOf(Literal.class, kinds.get("c")).iri());
+            assertEquals(kinds.get("t"), assertInstanceOf(Literal.class, ds.get("_1").get("color")).iri());
+            assertEquals(new Iri("http://example.org/cim#Line"), kinds.get("class"));
+            assertEquals("http://example.org/cim#Line", kinds.getString("class"));
             assertEquals("a <b> c", row.getString("n"));
             assertEquals((long) "http://example.org/cim#Color.red".length(), row.getLong("i", 0));
             assertTrue(row.getBoolean("b", false) && row.has("r"));
@@ -860,6 +869,12 @@ class SmallTest {
 
             var lines = "SELECT ?l { ?l a ex:Line }";
             var file = ds.instances().get(0);
+            var graphs = "SELECT DISTINCT ?g { GRAPH ?g { ?l a ex:Line } }";
+            assertTrue(ds.query(graphs).stream().anyMatch(r -> r.getString("g").equals(file.graphName().value())));
+            var name = file.graphName(QueryOptions.Graphs.FILES);
+            assertTrue(name.value().startsWith("file:"), name.value());
+            var byFile = ds.query(graphs, defaults.withGraphs(QueryOptions.Graphs.FILES));
+            assertTrue(byFile.stream().anyMatch(r -> r.get("g").equals(name)));
             assertEquals(ds.query(lines).size(), ds.query(lines, defaults.withFiles(file)).size());
             assertEquals(List.of(), ds.query(lines, defaults.withFiles()));
             assertThrows(IllegalArgumentException.class, () -> other.query(lines, defaults.withFiles(file)));

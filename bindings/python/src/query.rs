@@ -7,7 +7,7 @@ use crate::errors;
 use crate::shared::{Data, Shared};
 use crate::value::Out;
 use cimhare::meta::LiteralId;
-use cimhare::query::{self, Answer, Cell, QueryOptions, Rows, Values};
+use cimhare::query::{self, Answer, Cell, Graphs, QueryOptions, Rows, Values};
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
@@ -19,6 +19,13 @@ pub(crate) fn time_limit(seconds: Option<f64>) -> PyResult<Option<Duration>> {
     let limit = seconds.map(Duration::try_from_secs_f64).transpose();
     limit.map_err(|e| PyValueError::new_err(format!("timeout: {e}")))
 }
+pub(crate) fn graphs(name: &str) -> PyResult<Graphs> {
+    match name {
+        "models" => Ok(Graphs::Models),
+        "files" => Ok(Graphs::Files),
+        _ => Err(PyValueError::new_err("graphs is models or files")),
+    }
+}
 pub(crate) fn run(
     py: Python<'_>,
     data: &Shared<Data>,
@@ -26,6 +33,7 @@ pub(crate) fn run(
     instances: Option<Vec<Py<Instance>>>,
     timeout: Option<f64>,
     values: &str,
+    graphs: Graphs,
 ) -> PyResult<QueryResult> {
     let ids = instances.map(|all| {
         let ids = all.iter().map(|i| i.get().id_in(data));
@@ -39,6 +47,7 @@ pub(crate) fn run(
             "text" => Values::Text,
             _ => return Err(PyValueError::new_err("values is typed or text")),
         },
+        graphs,
     };
     let found = data.with_released(py, |ds, _| query::query(ds, text, &options))?;
     let found = found.map_err(errors::query)?;
@@ -169,12 +178,13 @@ fn position(i: isize, len: usize) -> Option<usize> {
 }
 
 /// A value of a result, to turn into a Python object.
-pub(crate) fn value(data: &Data, cell: Option<&Cell>) -> Out {
+pub(crate) fn value(cell: Option<&Cell>) -> Out {
     match cell {
         None => Out::None,
         Some(Cell::Object(o)) => Out::Object(*o),
-        Some(Cell::Literal(l)) => Out::Text(data.meta.set.literal(*l).local_name().to_owned()),
-        Some(Cell::Iri(t) | Cell::Text(t)) => Out::Text(t.clone()),
+        Some(Cell::Literal(l)) => Out::Literal(*l),
+        Some(Cell::Iri(t)) => Out::Iri(t.clone()),
+        Some(Cell::Text(t)) => Out::Text(t.clone()),
         Some(Cell::Blank(label)) => Out::Text(format!("_:{label}")),
         Some(Cell::Float(x)) => Out::Float(*x),
         Some(Cell::Integer(x)) => Out::Integer(*x),
@@ -213,7 +223,7 @@ impl Row {
         self.rows.names == other.rows.names && self.cells().iter().zip(other.cells()).all(same)
     }
     fn value(&self, py: Python<'_>, column: usize) -> PyResult<Py<PyAny>> {
-        value(&self.data, self.cells()[column].as_ref()).into_python(py, &self.data)
+        value(self.cells()[column].as_ref()).into_python(py, &self.data)
     }
     fn all(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         (0..self.rows.names.len())

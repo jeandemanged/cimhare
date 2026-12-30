@@ -9,8 +9,8 @@ import java.util.stream.IntStream;
 
 /**
  * One row of a {@link QueryResult}. A value is a {@link CimObject}, {@code Double}, {@code Long}, {@code Boolean},
- * {@code String} or {@link LangString}; an enumeration value is its local name, such as {@code UnitSymbol.s}. It is null
- * if the variable has no value. Rows are equal if their names and values are.
+ * {@code String}, {@link LangString}, {@link Literal} for a value of an enumeration, or {@link Iri} for anything else with
+ * one. It is null if the variable has no value. Rows are equal if their names and values are.
  */
 public final class Row {
     private final QueryResult result;
@@ -56,10 +56,15 @@ public final class Row {
         var v = as(name, Boolean.class);
         return v == null ? absent : v;
     }
-    /** Any value as text: the IRI of an object, the text without its language; null for none. */
+    /** Any value as text: an IRI, the text without its language, the local name of an enumeration value; null for none. */
     public String getString(String name) {
         var v = get(name);
-        return v instanceof CimObject o ? o.iri() : v == null ? null : v.toString();
+        return switch (v) {
+            case null -> null;
+            case CimObject o -> o.iri();
+            case Literal l -> l.literal();
+            default -> v.toString();
+        };
     }
     /** The values by name, also those that are null. */
     public Map<String, Object> toMap() {

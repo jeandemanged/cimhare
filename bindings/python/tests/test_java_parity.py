@@ -17,6 +17,7 @@ CLASSES = {
     "Object": "CimObject",
     "Objects": "CimObjects",
     "LangStr": "LangString",
+    "EnumValue": "Literal",
     "ReadWarning": "Warning",
     "WriteError": "WriteException",
     "EditError": "EditException",
@@ -71,8 +72,9 @@ PYTHON_ONLY = {
 }
 # what only Java has, and why
 JAVA_ONLY = {
+    "Iri.value": "a str in Python",
+    "Literal.literal": "a str in Python",
     "CimEnum": "for generated enumerations; Python uses str",
-    "Literal": "as CimEnum",
     "GeneratedCode": "for generated code",
     "Link": "a tuple in Python",
     "Input": "a path or bytes in Python",

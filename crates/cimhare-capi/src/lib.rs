@@ -276,7 +276,7 @@ pub enum cimhare_type {
     Integer = 2,
     /// `bool`.
     Boolean = 3,
-    /// Text. Also dates, durations and IRIs.
+    /// Text. Also dates, durations and `xsd:anyURI`.
     Text = 4,
     /// Local name of a literal, such as `PhaseCode.ABC`.
     Enumeration = 5,
@@ -286,8 +286,8 @@ pub enum cimhare_type {
     Compound = 7,
     /// Text that is not valid for the type of the attribute.
     Invalid = 8,
-    /// IRI of something that is not an object, or `_:` and a label for something without one. Only in results
-    /// of queries.
+    /// IRI of something that is not an object, or `_:` and a label for something without one. In results
+    /// of queries, and what the profiles do not declare.
     Iri = 9,
 }
 /// An attribute or association end.
@@ -1080,7 +1080,8 @@ pub struct cimhare_value {
     pub value_type: u32,
     /// For `BOOLEAN`.
     pub boolean: bool,
-    /// For `OBJECT`.
+    /// For `OBJECT`: its id. For `ENUMERATION`: the id of the literal, for `cimhare_literal_describe`; it is not
+    /// read when a value is set.
     pub object: u32,
     /// For `COMPOUND`: its class; `UINT32_MAX` if unknown.
     pub class_id: u32,
@@ -1088,7 +1089,7 @@ pub struct cimhare_value {
     pub number: f64,
     /// For `INTEGER`.
     pub integer: i64,
-    /// For `TEXT`, `ENUMERATION` and `INVALID`.
+    /// For `TEXT`, `ENUMERATION`, `IRI` and `INVALID`.
     pub text: cimhare_str,
     /// Language of a text; `ptr` is NULL if it has none.
     pub language: cimhare_str,

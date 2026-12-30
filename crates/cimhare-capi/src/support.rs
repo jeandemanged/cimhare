@@ -487,6 +487,7 @@ impl Keep {
             }
             Value::Literal(l) => {
                 v.text = self.text(set.literal(l).local_name());
+                v.object = l.index();
                 cimhare_type::Enumeration
             }
             Value::Compound(c) => return self.compound(set, c),
@@ -533,7 +534,10 @@ impl Keep {
                 v.value_type = cimhare_type::Object as u32;
                 v.object = o.index() as u32;
             }
-            StatementValue::Iri(i) => v.text = self.text(i),
+            StatementValue::Iri(i) => {
+                v.value_type = cimhare_type::Iri as u32;
+                v.text = self.text(i);
+            }
             StatementValue::Text { text, language, .. } => {
                 v.text = self.text(text);
                 v.language = language.map_or(cimhare_str::NONE, |l| self.text(l));

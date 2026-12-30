@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tutorial, chapter 5: docs/pages/tutorial/query.md."""
 
+import cimhare
 from cimhare_entsoe import cgmes3
 
 
@@ -80,6 +81,37 @@ def test_files(ds: cgmes3.Dataset) -> None:
     assert len(ds.query(machines, instances=[ssh])) == 2
     assert len(ds.query(machines, instances=[ds.instance("EQ")])) == 0
     # --8<-- [end:files]
+
+
+def test_graphs(ds: cgmes3.Dataset) -> None:
+    # --8<-- [start:graphs]
+    query = "SELECT DISTINCT ?file { GRAPH ?file { ?machine cim:RotatingMachine.p ?p } }"
+    rows = ds.query(query, graphs="files")
+
+    # the graph of a file, to find it in the result or to use it in a query
+    ssh = ds.instance("SSH")
+    assert ssh.graph_name("files").endswith("20210325T1530Z_1D_BE_SSH_001.xml")
+    assert [row["file"] for row in rows] == [ssh.graph_name("files")]
+    # --8<-- [end:graphs]
+
+
+def test_types(ds: cgmes3.Dataset) -> None:
+    # --8<-- [start:types]
+    row = ds.query("""
+        SELECT ?name ?kind ?class {
+            ?machine cim:SynchronousMachine.operatingMode ?kind ; cim:IdentifiedObject.name ?name ; a ?class
+        }
+    """)[0]
+
+    # an enumeration value and an IRI are also a str
+    assert type(row["name"]) is str
+    assert isinstance(row["kind"], cimhare.EnumValue)
+    assert isinstance(row["class"], cimhare.Iri)
+
+    assert row["kind"] == "SynchronousMachineOperatingMode.generator"
+    assert row["kind"].iri == "http://iec.ch/TC57/CIM100#SynchronousMachineOperatingMode.generator"
+    assert row["class"] == "http://iec.ch/TC57/CIM100#SynchronousMachine"
+    # --8<-- [end:types]
 
 
 def test_warnings(ds: cgmes3.Dataset) -> None:

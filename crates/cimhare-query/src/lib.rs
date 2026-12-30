@@ -20,7 +20,7 @@
 //! # What a query sees
 //!
 //! - The default graph is everything that the files say, together. `GRAPH ?file { … }` and `FROM` take one
-//!   file, by the IRI of its model.
+//!   file, by the IRI of its model, or by its name with [`Graphs::Files`].
 //! - Values have the types of the profiles: `cim:ACLineSegment.r` is an `xsd:float`. Values that are not
 //!   valid have the type too, and expressions with them are errors. [`Values::Text`] gives all as text.
 //! - Numbers are calculated and compared in 64 bits, as the dataset has them, and `xsd:double` is the same type
@@ -30,8 +30,8 @@
 //! - Associations are there in the direction that files write.
 //! - Headers are there: `?file a md:FullModel ; md:Model.scenarioTime ?t`.
 //! - `GROUP_CONCAT` joins the `STR` of its values, so also IRIs and numbers, which are errors in the standard.
-//! - There is no inference. `rdfs:subClassOf` of the profile set is there, so that
-//!   `?x a/rdfs:subClassOf* cim:Switch` also gives breakers, also in `GRAPH`.
+//! - There is no inference. `rdfs:subClassOf` of the profile set is there for queries that name it as a property, so that
+//!   `?x a/rdfs:subClassOf* cim:Switch` also gives breakers, also in `GRAPH`. `?s ?p ?o` only gives what files say.
 //!
 //! The prefixes of the profile set are declared, and `rdf`, `rdfs`, `xsd`, `md`, `dcat` and `dct`. If profiles use
 //! one for several namespaces, it is the first of them, with a warning where that matters.
@@ -43,6 +43,8 @@
 mod cache;
 mod check;
 mod focus;
+mod graphs;
+mod hierarchy;
 mod limit;
 mod plan;
 mod stack;
@@ -65,6 +67,7 @@ use view::{BASE, View};
 
 pub use check::regex;
 pub use focus::{STACK, Select, Solution};
+pub use graphs::{Graphs, graph_name};
 pub use triples::{Node, NodeKind, Part, Sees, Triples};
 
 /// How a query sees values.
@@ -87,6 +90,8 @@ pub struct QueryOptions {
     pub timeout: Option<Duration>,
     /// How values appear.
     pub values: Values,
+    /// What the named graphs are.
+    pub graphs: Graphs,
 }
 
 /// Why a query has no result.
@@ -99,9 +104,9 @@ pub enum QueryError {
     /// It is SPARQL, or an extension, but not supported.
     #[error("not supported: {0}")]
     Unsupported(String),
-    /// `FROM` or `FROM NAMED` with a model that is not in the dataset.
-    #[error("the dataset has no model <{0}>")]
-    UnknownModel(String),
+    /// `FROM` or `FROM NAMED` with a graph that is not in the dataset.
+    #[error("the dataset has no graph <{0}>")]
+    UnknownGraph(String),
     /// It took longer than [`QueryOptions::timeout`].
     #[error("the query took longer than {} s", .0.as_secs_f64())]
     Timeout(Duration),
@@ -249,7 +254,12 @@ pub fn query(ds: &Dataset, text: &str, options: &QueryOptions) -> Result<Outcome
 fn run(ds: &Dataset, text: &str, options: &QueryOptions) -> Result<Outcome, QueryError> {
     let parsed = cache::parsed(ds.profile_set(), text, || parse(ds, text))?;
     let mut query = parsed.query.clone();
-    let mut view = View::new(ds, options.instances.as_deref(), options.values);
+    let mut view = View::new(
+        ds,
+        options.instances.as_deref(),
+        options.values,
+        options.graphs,
+    );
     let (dataset, pattern) = match &mut query {
         Query::Select {
             dataset, pattern, ..
@@ -263,11 +273,12 @@ fn run(ds: &Dataset, text: &str, options: &QueryOptions) -> Result<Outcome, Quer
     if let Some(QueryDataset { default, named }) = dataset.take() {
         let named = named.unwrap_or_default();
         view.restrict(&default, &named)
-            .map_err(QueryError::UnknownModel)?;
+            .map_err(QueryError::UnknownGraph)?;
     }
     let set = ds.profile_set().clone();
     let warnings = check::Check::run(&view, &set, options.values, &parsed.ambiguous, pattern)?;
-    plan::improve(pattern);
+    plan::improve(pattern, view.has_empty_graph());
+    let view = view.with_hierarchy(hierarchy::name(pattern));
     let answer = limit::within(options.timeout, |token| evaluate(&query, &view, token))?;
     Ok(Outcome { answer, warnings })
 }

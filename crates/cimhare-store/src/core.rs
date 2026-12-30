@@ -301,6 +301,18 @@ impl Col {
         self.present[word] |= 1 << (row % 64);
         true
     }
+    /// Number of different values of the row that was filled last. Works before the table is finished.
+    pub fn count_last(&self, row: u32) -> usize {
+        let extra = self.extra.iter().rev().take_while(|e| e.0 == row);
+        let extra: Vec<Cell> = extra.map(|e| e.1).collect();
+        if extra.is_empty() {
+            return 1;
+        }
+        let first = self.has(row).then(|| self.values.get(row as usize));
+        let all: Vec<Cell> = extra.into_iter().rev().chain(first).collect();
+        let is_new = |n: &usize| !all[..*n].contains(&all[*n]);
+        (0..all.len()).filter(is_new).count()
+    }
     /// Replaces all values of a row and returns the old ones. Needs a finished table, and values of
     /// the column type or what an earlier call returned.
     pub fn replace(&mut self, row: u32, new: RowCells) -> RowCells {

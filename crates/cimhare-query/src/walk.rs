@@ -120,6 +120,30 @@ pub(crate) fn inside_mut(g: &mut GraphPattern) -> Vec<&mut GraphPattern> {
     }
 }
 
+/// The expressions directly inside a pattern, to change them.
+pub(crate) fn expressions_mut(g: &mut GraphPattern) -> Vec<&mut Expression> {
+    use GraphPattern as G;
+    match g {
+        G::LeftJoin { expression, .. } => expression.iter_mut().collect(),
+        G::Filter { expr, .. } => vec![expr],
+        G::Extend { expression, .. } => vec![expression],
+        G::OrderBy { expression, .. } => {
+            let all = expression.iter_mut().map(|e| match e {
+                OrderExpression::Asc(e) | OrderExpression::Desc(e) => e,
+            });
+            all.collect()
+        }
+        G::Group { aggregates, .. } => {
+            let all = aggregates.iter_mut().filter_map(|(_, a)| match a {
+                AggregateExpression::FunctionCall { expr, .. } => Some(expr),
+                AggregateExpression::CountSolutions { .. } => None,
+            });
+            all.collect()
+        }
+        _ => vec![],
+    }
+}
+
 /// Lets `HAVING` use the names that `SELECT` gives, as in `SELECT (COUNT(?x) AS ?n) … HAVING (?n > 1)`. In the standard
 /// they have no value yet there, so that nothing would be found; but others allow it, and ENTSO-E's shapes use it.
 pub(crate) fn names_of_groups(g: &mut GraphPattern) {

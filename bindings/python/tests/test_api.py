@@ -3,6 +3,8 @@
 
 """The whole API on a small model."""
 
+import copy
+import pickle
 import gc
 import os
 import sys
@@ -110,6 +112,8 @@ def test_objects(ds, profiles):
     assert line.is_resolved and [i.name for i in line.instances] == ["input-1", "input-2"]
     assert {"r", "Pins", "iri", "to_dict"} <= set(dir(line)) and repr(line) == "<Line _1>"
     assert [(i.name, v) for i, v in line.get_all("name")] == [("input-1", "één"), ("input-2", "other")]
+    assert sorted((i.name, p.iri) for i, p in line.get_all("Pins")) == [("input-1", "_p"), ("input-2", "_r")]
+    assert ds["_p"].get_all("Line") == [(ds.instances[0], line)]
     assert set(line.referrers()) == {("Pin.Line", ds["_p"]), ("Pin.Line", ds["_r"])}
     with pytest.raises(AttributeError, match="Line has no \"R\"; similar: r"):
         line.R
@@ -1057,6 +1061,23 @@ def test_query(ds: cimhare.Dataset) -> None:
     assert not ds.query("ASK { ?l ex:Line.r ?r FILTER(?r > 2) }")
     assert not ds.query("SELECT ?l { ?l ex:Line.r ?r FILTER(?r > 2) }")
 
+    # text, values of enumerations and IRIs are different
+    kinds = ds.query("SELECT ?c (STR(?c) AS ?t) ?class { ?l ext:Thing.color ?c ; a ?class }")[0]
+    assert type(kinds["c"]) is cimhare.EnumValue and type(kinds["t"]) is str
+    assert kinds["c"].iri == kinds["t"] and kinds["c"].iri.endswith("Color.red")
+    assert type(kinds["class"]) is cimhare.Iri and kinds["class"] == NS + "Line"
+    color = ds["_1"].color
+    assert color == "Color.red" and color.iri == kinds["c"].iri
+    for same in (pickle.loads(pickle.dumps(color)), copy.deepcopy(color)):
+        assert same == color and same.iri == color.iri
+
+    # graphs
+    graph = "SELECT DISTINCT ?g { GRAPH ?g { ?l ex:Line.r ?r } }"
+    file = ds.instances[0]
+    assert file.graph_name("files") == "file:input-1"
+    assert file.graph_name("files") in [row["g"] for row in ds.query(graph, graphs="files")]
+    assert file.graph_name() in [row["g"] for row in ds.query(graph)]
+
     # one file, text, a limit, warnings
     pins = "SELECT ?p { ?p a ex:Pin }"
     assert len(ds.query(pins)) == 4 and len(ds.query(pins, instances=[ds.instances[0]], timeout=60)) == 1
@@ -1071,6 +1092,8 @@ def test_query(ds: cimhare.Dataset) -> None:
     for bad in ("SELECT", "DESCRIBE <#_1>", "SELECT * { SERVICE <http://x> { ?s ?p ?o } }"):
         with pytest.raises(cimhare.QueryError):
             ds.query(bad)
+    with pytest.raises(ValueError):
+        ds.query(pins, graphs="other")  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         ds.query(pins, values="other")  # type: ignore[arg-type]
     with pytest.raises(ValueError):

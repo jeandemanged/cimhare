@@ -16,8 +16,9 @@ import static java.lang.foreign.ValueLayout.*;
  * @param files only what these files say; null for all
  * @param timeout longest time; null for no limit
  * @param values how the query sees values
+ * @param graphs what the named graphs are
  */
-public record QueryOptions(List<Instance> files, Duration timeout, Values values) {
+public record QueryOptions(List<Instance> files, Duration timeout, Values values, Graphs graphs) {
     /** How a query sees values. */
     public enum Values {
         /** With the types of the profiles: {@code ?r = 1} works, and {@code ?r = "1"} is never true. */
@@ -25,27 +26,40 @@ public record QueryOptions(List<Instance> files, Duration timeout, Values values
         /** All as text, for queries written for stores that do not know the profiles. */
         TEXT
     }
+    /** What {@code GRAPH} takes. */
+    public enum Graphs {
+        /** One model, by its IRI. A file without a header has the name that {@link #FILES} gives. */
+        MODELS,
+        /** One file, by its name as an IRI, such as {@code file:EQ.xml}. */
+        FILES
+    }
     /** Copies the files. */
     public QueryOptions {
         if (files != null) files = List.copyOf(files);
         if (timeout != null && !timeout.isPositive()) throw new IllegalArgumentException("the timeout is not positive");
         java.util.Objects.requireNonNull(values);
+        java.util.Objects.requireNonNull(graphs);
     }
-    /** All files, no limit, typed values. */
+    /** All files, no limit, typed values, graphs of models. */
     public static QueryOptions defaults() {
-        return new QueryOptions(null, null, Values.TYPED);
+        return new QueryOptions(null, null, Values.TYPED, Graphs.MODELS);
     }
     /** Only what these files say. */
     public QueryOptions withFiles(Instance... files) {
-        return new QueryOptions(Arrays.asList(files), timeout, values);
+        return new QueryOptions(Arrays.asList(files), timeout, values, graphs);
     }
     /** The query fails with a {@link QueryTimeoutException} after this time. */
     public QueryOptions withTimeout(Duration timeout) {
-        return new QueryOptions(files, timeout, values);
+        return new QueryOptions(files, timeout, values, graphs);
     }
     /** How the query sees values. */
     public QueryOptions withValues(Values values) {
-        return new QueryOptions(files, timeout, values);
+        return new QueryOptions(files, timeout, values, graphs);
+    }
+
+    /** What the named graphs are: see {@link Instance#graphName(Graphs)}. */
+    public QueryOptions withGraphs(Graphs graphs) {
+        return new QueryOptions(files, timeout, values, graphs);
     }
 
     MemorySegment segment(Arena arena, Dataset ds) {
@@ -57,6 +71,7 @@ public record QueryOptions(List<Instance> files, Duration timeout, Values values
         }
         if (timeout != null) s.set(JAVA_DOUBLE, 16, timeout.toNanos() / 1e9);
         s.set(JAVA_BOOLEAN, 24, values == Values.TEXT);
+        s.set(JAVA_BOOLEAN, 25, graphs == Graphs.FILES);
         return s;
     }
 }

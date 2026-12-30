@@ -263,7 +263,7 @@ impl ValidationResult {
     /// The value that does not conform.
     #[getter]
     fn value(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        value(&self.0.data, self.get().value()).into_python(py, &self.0.data)
+        value(self.get().value()).into_python(py, &self.0.data)
     }
     /// How serious it is.
     #[getter]

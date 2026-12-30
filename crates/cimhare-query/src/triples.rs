@@ -75,7 +75,7 @@ impl<'d> Triples<'d> {
     /// All of a dataset, with the types of the profiles.
     pub fn new(ds: &'d Dataset) -> Triples<'d> {
         Triples {
-            view: View::new(ds, None, Values::Typed),
+            view: View::new(ds, None, Values::Typed, crate::Graphs::Models),
             kind: Node(Term::Type),
             parts: Parts::default(),
         }
@@ -156,7 +156,7 @@ impl<'d> Triples<'d> {
             p: p.as_ref(),
             o: o.as_ref(),
         };
-        self.view.find(w, &part.0)
+        self.view.find(w, &part.0, true)
     }
     /// The values of a property of a node, each once.
     pub fn values(&self, s: &Node<'d>, p: &Node<'d>, part: &Part) -> Vec<Node<'d>> {
@@ -179,7 +179,7 @@ impl<'d> Triples<'d> {
             p: Some(&p.0),
             o: Some(&o.0),
         };
-        let all = self.view.find_around(w, &sees.around());
+        let all = self.view.find_around(w, &sees.around(), true);
         let mut all: Vec<_> = all.map(|t| Node(t.0)).collect();
         once(&mut all);
         all

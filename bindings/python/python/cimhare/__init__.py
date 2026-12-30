@@ -72,6 +72,32 @@ Sequence.register(Changes)
 Sequence.register(QueryResult)
 
 
+class Iri(str):
+    """The IRI of something that is not an object, such as a class, a property or a model. Otherwise a `str`."""
+
+    __slots__ = ()
+
+
+class EnumValue(str):
+    """A value of an enumeration: a `str` with its local name, such as `UnitSymbol.s`, that also has the `iri`."""
+
+    __slots__ = ("_iri",)
+    _iri: str
+
+    def __new__(cls, name: str, iri: str) -> "EnumValue":
+        self = super().__new__(cls, name)
+        self._iri = iri
+        return self
+
+    @property
+    def iri(self) -> str:
+        """Full IRI."""
+        return self._iri
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return type(self), (str.__str__(self), self._iri)
+
+
 class Table(Mapping[Any, Any]):
     """Columns under the paths they were asked for, as text. The arrays are copies. Made by
     `Objects.columns`."""

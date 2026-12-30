@@ -221,7 +221,7 @@ impl Blank {
 pub(crate) enum Term<'d> {
     // IRIs: each one is always the first of these that it can be
     Object(ObjectId),
-    /// A model, as its position among the named graphs.
+    /// A model, as its position among those of the view.
     Model(u32),
     Type,
     SubClassOf,

@@ -4,10 +4,11 @@
 
 use crate::errors;
 use cimhare::binding::{Change, Model, ModelError, Notice};
-use cimhare::meta::{AttrId, Class, ClassId, EndId, ProfileSet, PropertyId};
+use cimhare::meta::{AttrId, Class, ClassId, EndId, LiteralId, ProfileSet, PropertyId};
 use cimhare::names::{self, NameError};
 use cimhare::store::{Dataset, Deletion, ObjectId};
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::PyType;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -70,10 +71,14 @@ pub(crate) struct Meta {
     members: Vec<OnceLock<HashMap<Box<str>, Option<Member>>>>,
     /// Classes by local name, without names that several have.
     classes: HashMap<Box<str>, ClassId>,
+    /// Python values of the literals, made when needed: they are the same in all objects.
+    enum_values: Vec<PyOnceLock<Py<PyAny>>>,
 }
 impl Meta {
     pub fn new(set: Arc<ProfileSet>) -> Self {
         let members = set.classes().map(|_| OnceLock::new()).collect();
+        let enum_values = set.enumerations().flat_map(|e| e.literals());
+        let enum_values = enum_values.map(|_| PyOnceLock::new()).collect();
         let mut classes: HashMap<Box<str>, Option<ClassId>> = HashMap::new();
         for c in set.classes() {
             let entry = classes.entry(c.local_name().into());
@@ -85,7 +90,19 @@ impl Meta {
             set,
             members,
             classes,
+            enum_values,
         }
+    }
+    /// The `EnumValue` for a literal.
+    pub fn enum_value(&self, py: Python<'_>, l: LiteralId) -> PyResult<Py<PyAny>> {
+        static CLASS: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+        let new = || {
+            let l = self.set.literal(l);
+            let class = crate::value::python_class(py, &CLASS, "EnumValue")?;
+            Ok::<_, PyErr>(class.call1((l.local_name(), l.iri()))?.unbind())
+        };
+        let value = self.enum_values[l.index() as usize].get_or_try_init(py, new)?;
+        Ok(value.clone_ref(py))
     }
     pub fn class(&self, id: ClassId) -> Class<'_> {
         self.set.class(id)

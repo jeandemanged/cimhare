@@ -543,7 +543,8 @@ int main(int argc, char **argv) {
   CHECK(from.len == 1 && from.ptr[0] == ssh);
   OK(cimhare_get_all(ds, far, name_id, &from, &values));
   CHECK(from.len == 1 && from.ptr[0] == ssh && is(values[0].text, "far"));
-  FAILS(cimhare_get_all(ds, far, pins, &from, &values), ARGUMENT);
+    OK(cimhare_get_all(ds, far, pins, &from, &values)); /* also the targets of an association */
+    for (size_t i = 0; i < from.len; i++) CHECK(values[i].value_type == CIMHARE_TYPE_OBJECT);
   OK(cimhare_undefined(ds, &from));
   found = 0;
   for (size_t i = 0; i < from.len; i++) found += from.ptr[i] == far;
@@ -820,6 +821,29 @@ int main(int argc, char **argv) {
     OK(cimhare_result_describe(found, &info));
     CHECK(info.is_answer && !info.answer);
     cimhare_result_free(found);
+    memset(&options, 0, sizeof options);
+
+    /* graphs, and values of enumerations */
+    cimhare_str graph;
+    OK(cimhare_instance_graph_name(ds, 0, true, &graph));
+    CHECK(has(graph, "file:"));
+    options.graphs_of_files = true;
+    OK(cimhare_query(ds, str("SELECT DISTINCT ?g ?c { GRAPH ?g { ?l ext:Thing.color ?c } } ORDER BY ?g"), &options,
+                     &found));
+    OK(cimhare_result_describe(found, &info));
+    CHECK(info.row_count > 0);
+    OK(cimhare_result_column(found, 0, &column));
+    CHECK(column.kinds[0] == CIMHARE_TYPE_IRI && strncmp(column.text, "file:", 5) == 0);
+    OK(cimhare_result_column(found, 1, &column));
+    CHECK(column.kinds[0] == CIMHARE_TYPE_ENUMERATION);
+    cimhare_literal_info literal;
+    cimhare_profiles *of_dataset = NULL;
+    OK(cimhare_dataset_profiles(ds, &of_dataset));
+    OK(cimhare_literal_describe(of_dataset, (uint32_t)column.values[0], &literal));
+    CHECK(has(literal.iri, "Color."));
+    cimhare_profiles_free(of_dataset);
+    cimhare_result_free(found);
+    FAILS(cimhare_instance_graph_name(ds, NONE, true, &graph), ARGUMENT);
     options.timeout = -1;
     FAILS(cimhare_query(ds, text, &options, &found), ARGUMENT);
     options.timeout = 0.02;

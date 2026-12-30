@@ -537,7 +537,8 @@ public class Dataset implements AutoCloseable {
      *
      * <p>The prefixes of the profiles ({@code cim}, {@code eu}, …) are declared, and {@code rdf}, {@code rdfs},
      * {@code xsd}, {@code md}, {@code dcat} and {@code dct}. The query sees what all files say together;
-     * <code>GRAPH ?file { … }</code> takes one file, by the IRI of its model.
+     * <code>GRAPH ?file { … }</code> takes one file, by the IRI of its model, or by its name with
+     * {@link QueryOptions#withGraphs}.
      * <p>In an open edit it sees the dataset as it was before.
      *
      * @throws QueryException if it is not valid, or not supported ({@code CONSTRUCT}, {@code DESCRIBE}, {@code SERVICE},

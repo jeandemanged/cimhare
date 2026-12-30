@@ -12,10 +12,11 @@ use crate::term::{SUB_CLASS_OF, TYPE, Term};
 use crate::triples::{Node, NodeKind, Sees, Triples};
 use crate::view::{About, BASE, Wanted, is_header};
 use crate::walk::{
-    binds, inside, inside_mut, is, is_name, mentions, names_of_groups, uses, within, within_mut,
+    binds, expressions_mut, inside, inside_mut, is, is_name, mentions, names_of_groups, uses,
+    within, within_mut,
 };
 use crate::wide::widen;
-use crate::{QueryError, failed, limit, stack, unsupported};
+use crate::{QueryError, failed, hierarchy, limit, stack, unsupported};
 use hashbrown::{HashMap, HashSet};
 use oxrdf::{NamedNode, Variable};
 use spareval::{CancellationToken, QueryEvaluationError, QueryEvaluator, QueryResults};
@@ -63,6 +64,8 @@ pub struct Select {
     /// Whether a path from the node can have no steps, so that it leads to the node itself even if the data does not
     /// have it.
     stays: bool,
+    /// Whether it follows `rdfs:subClassOf`, once it is ready. See [`hierarchy::name`].
+    hierarchy: bool,
     /// Of the rows of each node, those to leave out and to take.
     slice: (usize, Option<usize>),
     /// It has to run for each node by itself.
@@ -175,6 +178,7 @@ impl Select {
         Ok(Select {
             query,
             stays,
+            hierarchy: false,
             slice,
             single,
             is_target,
@@ -354,12 +358,7 @@ fn paths(g: &mut GraphPattern, f: &mut dyn FnMut(&mut GraphPattern)) {
         }
         return;
     }
-    let mut open: Vec<&mut Expression> = match g {
-        GraphPattern::Filter { expr, .. } => vec![expr],
-        GraphPattern::LeftJoin { expression, .. } => expression.iter_mut().collect(),
-        GraphPattern::Extend { expression, .. } => vec![expression],
-        _ => vec![],
-    };
+    let mut open = expressions_mut(g);
     while let Some(e) = open.pop() {
         let (patterns, expressions) = within_mut(e);
         patterns.into_iter().for_each(|g| paths(g, f));
@@ -589,6 +588,7 @@ impl<'d> Triples<'d> {
             if !out.is_target {
                 widen(pattern);
             }
+            out.hierarchy = hierarchy::name(pattern);
         }
         Ok(out)
     }
@@ -630,7 +630,8 @@ impl<'d> Triples<'d> {
     fn is_absent(&self, n: &Node<'d>, sees: Sees<'_>) -> bool {
         let around = sees.around();
         let none = |s, o| {
-            let mut all = self.view.find_around(Wanted { s, p: None, o }, &around);
+            let w = Wanted { s, p: None, o };
+            let mut all = self.view.find_around(w, &around, false);
             all.next().is_none()
         };
         match n.kind() {
@@ -668,6 +669,7 @@ impl<'d> Triples<'d> {
             around: sees.around(),
             nodes: focus.clone(),
         });
+        let view = view.with_hierarchy(select.hierarchy);
         let evaluator = QueryEvaluator::new().with_cancellation_token(token.clone());
         let QueryResults::Solutions(solutions) = evaluator.prepare(&select.query).execute(view)?
         else {

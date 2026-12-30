@@ -75,9 +75,47 @@ can be queried too:
     --8<-- "QueryTest.java:files"
     ```
 
-The subclasses of the profiles are in every graph, so that `a/rdfs:subClassOf*` also works there. A query for
-everything, `?s ?p ?o`, therefore also finds the `rdfs:subClassOf` of the profiles, which no file says, with `GRAPH` and
-without. To count what the files say, leave them out with `FILTER(?p != rdfs:subClassOf)`.
+Files that have the same model id are one graph, and a file without a header has its name as the IRI. To have one graph
+for each file, ask for graphs of files. Their IRIs are the names of the files, such as `file:EQ.xml`:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_query.py:graphs"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "QueryTest.java:graphs"
+    ```
+
+If two files have the same name, the second one is `file:EQ.xml#2`.
+
+## Text, IRIs and enumeration values
+
+A result tells objects, enumeration values, other IRIs and text apart:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_query.py:types"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "QueryTest.java:types"
+    ```
+
+## Subclasses
+
+The class hierarchy comes from the profiles, not from a file, so only queries that name `rdfs:subClassOf` find it:
+
+- `?x a/rdfs:subClassOf* cim:Switch` finds all switches, also inside `GRAPH`.
+- `?c rdfs:subClassOf cim:Switch` gives the direct subclasses, and `?c rdfs:subClassOf+ cim:Switch` all of them.
+- `?s ?p ?o` gives what the files say, without the hierarchy. To get both, add it:
+  `{ ?s ?p ?o } UNION { ?s rdfs:subClassOf ?o . BIND(rdfs:subClassOf AS ?p) }`.
 
 ## If rows are missing
 
