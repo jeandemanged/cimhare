@@ -7,6 +7,8 @@
 //! so queries run on a thread with a large one, and those that could still be too much are refused.
 
 use crate::QueryError;
+use rayon_core::{ThreadPool, ThreadPoolBuilder};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Only the part that is used takes memory.
 const STACK: usize = 1 << 30;
@@ -26,17 +28,49 @@ pub(crate) fn too_large() -> QueryError {
     )
 }
 
+/// Threads that wait for the next query. Starting one takes longer than a small query, much longer if the machine is
+/// busy. Each is a pool of its own, so that a query never waits for another one.
+static IDLE: Mutex<Idle> = Mutex::new(Idle {
+    process: 0,
+    threads: vec![],
+});
+struct Idle {
+    /// A process that was forked has none of the threads.
+    process: u32,
+    threads: Vec<ThreadPool>,
+}
+/// More end after their query.
+const MOST_IDLE: usize = 16;
+
+fn idle() -> MutexGuard<'static, Idle> {
+    let mut idle = IDLE.lock().unwrap_or_else(PoisonError::into_inner);
+    let process = std::process::id();
+    if idle.process != process {
+        idle.process = process;
+        // to end them would be to wait for them
+        std::mem::forget(std::mem::take(&mut idle.threads));
+    }
+    idle
+}
 /// Runs `f` on a thread with a large stack.
 pub(crate) fn with<R: Send>(f: impl FnOnce() -> R + Send) -> Result<R, QueryError> {
-    std::thread::scope(|s| {
-        let thread = std::thread::Builder::new()
+    let waiting = idle().threads.pop();
+    let thread = match waiting {
+        Some(t) => t,
+        None => ThreadPoolBuilder::new()
+            .num_threads(1)
             .stack_size(STACK)
-            .spawn_scoped(s, f)
-            .map_err(crate::failed)?;
-        Ok(thread
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
-    })
+            .thread_name(|_| "cimhare-query".into())
+            .build()
+            .map_err(crate::failed)?,
+    };
+    // after a panic, the thread ends
+    let result = thread.install(f);
+    let mut idle = idle();
+    if idle.threads.len() < MOST_IDLE {
+        idle.threads.push(thread);
+    }
+    Ok(result)
 }
 
 /// What the parser can take. Counts all brackets, also those in texts and IRIs, and as if they were inside one
@@ -65,4 +99,29 @@ fn negated(text: &str) -> usize {
         last = c;
     }
     most
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::with;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::Barrier;
+
+    #[test]
+    fn threads() {
+        // more at once than are kept, and none waits for another
+        let all = Barrier::new(40);
+        let own = std::thread::scope(|s| {
+            let one = || with(|| all.wait().is_leader()).unwrap();
+            let runs: Vec<_> = (0..40).map(|_| s.spawn(one)).collect();
+            let leaders = runs.into_iter().filter_map(|r| r.join().ok());
+            leaders.filter(|l| *l).count()
+        });
+        assert_eq!(own, 1);
+        // a panic reaches the caller, and the next one runs
+        let panic = catch_unwind(AssertUnwindSafe(|| with(|| panic!("boom"))));
+        assert_eq!(panic.unwrap_err().downcast_ref(), Some(&"boom"));
+        assert_eq!(with(|| 1).unwrap(), 1);
+    }
 }

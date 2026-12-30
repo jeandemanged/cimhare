@@ -494,6 +494,7 @@ impl<'v, 'd> Check<'v, 'd> {
             G::Service { .. } => {
                 return unsupported("SERVICE: queries see only the dataset");
             }
+            G::Lateral { .. } => return unsupported("LATERAL, which is not SPARQL 1.1"),
         }
         Ok(())
     }

@@ -4,10 +4,10 @@ use crate::core::{Cell, Core, Stmt, Tab, Values};
 use crate::{
     Conflict, DeleteMode, Deletion, Fragment, Journal, Object, Statement, Table, Transaction,
 };
-use cimhare_meta::{ClassId, EndId, Profile, ProfileId, ProfileSet, PropertyId};
+use cimhare_meta::{ClassId, EndId, LiteralId, Profile, ProfileId, ProfileSet, PropertyId};
 use hashbrown::{HashMap, HashSet};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// An object of a dataset. Valid only in that dataset; use the IRI to store or exchange it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -62,6 +62,20 @@ pub struct Dataset {
     /// Objects that were deleted, or whose creation was undone. They stay in `core.ids`.
     pub(crate) forgotten: HashSet<ObjectId>,
     pub(crate) journal: Journal,
+    /// See [`Dataset::objects_of_profiles`], for this number of objects.
+    of_profiles: Mutex<Option<(usize, OfProfiles)>>,
+}
+
+type OfProfiles = Arc<[(Described, ObjectId)]>;
+/// What a profile set describes, see [`Dataset::objects_of_profiles`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Described {
+    /// A class.
+    Class(ClassId),
+    /// An attribute or an association.
+    Property(PropertyId),
+    /// A value of an enumeration.
+    Literal(LiteralId),
 }
 
 pub(crate) struct InstanceData {
@@ -145,6 +159,7 @@ impl Dataset {
             new_referrers: HashMap::new(),
             forgotten,
             journal,
+            of_profiles: Mutex::new(None),
         };
         ds.core.ids.shrink();
         ds.core.strings.shrink();
@@ -332,6 +347,39 @@ impl Dataset {
     pub fn object(&self, iri: &str) -> Option<Object<'_>> {
         let id = self.core.ids.find(iri).filter(|id| !self.is_gone(*id))?;
         Some(Object { ds: self, id })
+    }
+    /// What the profile set describes and the dataset has as an object, too: the Network Codes refer to properties.
+    pub fn objects_of_profiles(&self) -> Vec<(Described, ObjectId)> {
+        let mut known = self
+            .of_profiles
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // objects are never taken out of the list, so it is the same as long as it has as many
+        let count = self.object_count();
+        let all = match &*known {
+            Some((n, all)) if *n == count => all.clone(),
+            _ => {
+                let all = self.find_objects_of_profiles();
+                known.insert((count, all)).1.clone()
+            }
+        };
+        drop(known);
+        let there = all.iter().filter(|(_, o)| !self.is_gone(*o));
+        there.copied().collect()
+    }
+    fn find_objects_of_profiles(&self) -> OfProfiles {
+        use Described as D;
+        let set = &*self.profiles;
+        let classes = set.classes().map(|c| (D::Class(c.id()), c.iri()));
+        let attributes = set.attributes();
+        let attributes = attributes.map(|a| (PropertyId::Attribute(a.id()), a.iri()));
+        let ends = set.ends().map(|e| (PropertyId::End(e.id()), e.iri()));
+        let properties = attributes.chain(ends).map(|(p, i)| (D::Property(p), i));
+        let literals = set.enumerations().flat_map(|e| e.literals());
+        let literals = literals.map(|l| (D::Literal(l.id()), l.iri()));
+        let all = classes.chain(properties).chain(literals);
+        all.filter_map(|(d, iri)| Some((d, self.core.ids.find(iri)?)))
+            .collect()
     }
     /// The object with this id.
     ///
