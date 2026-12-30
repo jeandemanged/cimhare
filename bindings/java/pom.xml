@@ -10,7 +10,7 @@
   <version>0.3.0-SNAPSHOT</version>
   <packaging>pom</packaging>
   <name>cimhare parent</name>
-  <description>Read, edit and write IEC CIM models (CGMES, NC and other profiles)</description>
+  <description>Read, query, validate, edit and write IEC CIM models (CGMES, NC and other profiles)</description>
   <url>https://github.com/jeandemanged/cimhare</url>
   <licenses>
     <license>

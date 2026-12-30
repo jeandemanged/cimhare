@@ -83,6 +83,32 @@ def test_mistakes(folder: Path) -> None:
     # --8<-- [end:strict]
 
 
+def test_repeated(folder: Path) -> None:
+    good = (folder / "MicroGrid-BE-MAS/20210325T1530Z_1D_BE_EQ_001.xml").read_text(encoding="utf-8")
+    r = "<cim:ACLineSegment.r>{}</cim:ACLineSegment.r>"
+    terminal = '<cim:TieFlow.Terminal rdf:resource="#_{}" />'
+    first, second = "57ae9251-c022-4c67-a8eb-611ad54c963c", "02a244ca-8bcb-4e25-8613-e948b8ba1f22"
+    for old, new in [
+        (r.format("5.203"), r.format("5.203") + r.format("5.3")),
+        (terminal.format(first), terminal.format(first) + terminal.format(second)),
+    ]:
+        assert good.count(old) == 1
+        good = good.replace(old, new)
+    file = good.encode()
+    # --8<-- [start:repeated]
+    ds = cgmes3.read(file)  # an EQ file with two values of r in a line, and two terminals in a tie flow
+
+    line = next(line for line in ds.ac_line_segments() if line.r == 5.203)
+    assert [value for _, value in line.get_all("r")] == [5.203, 5.3]
+
+    # to_dict() has everything that the files say, also several targets of a link
+    flow = ds.tie_flow("90c53a07-7065-4faa-b12a-f80185d56fa5")
+    terminals = flow.to_dict()["Terminal"]
+    assert len(terminals) == 2 and flow.terminal == terminals[0]
+    # --8<-- [end:repeated]
+    assert not ds.warnings
+
+
 def test_core(folder: Path, rdfs: Path) -> None:
     # --8<-- [start:core]
     profiles = cimhare.load_profiles(rdfs)

@@ -135,6 +135,26 @@ To refuse such files instead, read in strict mode. The first mistake is then an 
     --8<-- "ReadTest.java:strict"
     ```
 
+## Values that a file repeats
+
+A file can give two values where the profiles allow one, for example a line with two resistances, or a tie flow with
+two terminals. cimhare keeps them all and writes them all back. The method of the property gives the first one:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_read.py:repeated"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "ReadTest.java:repeated"
+    ```
+
+Reading gives no warning about this. [Validation](validate.md) reports each of them. If several files give a value, see
+[chapter 8](files.md#when-several-files-give-a-value).
+
 ## Read with other profiles
 
 The package `cimhare-entsoe` comes with the profiles of CGMES and the Network Codes. For other profiles, or without

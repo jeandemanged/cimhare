@@ -2,8 +2,8 @@
 
 # cimhare for Python
 
-Read, edit and write IEC CIM power grid models: CGMES, the ENTSO-E Network Codes (NC), and any other profile published
-as RDFS. The engine is written in Rust.
+Read, query, validate, edit and write IEC CIM power grid models: CGMES, the ENTSO-E Network Codes (NC), and any
+other profile published as RDFS. The engine is written in Rust.
 
 **For ENTSO-E data, install [cimhare-entsoe](https://pypi.org/project/cimhare-entsoe/)**, which adds typed classes for
 CGMES 2.4.15, CGMES 3.0 and NC 2.5, with their profiles:
@@ -19,31 +19,15 @@ pip install cimhare
 pip install "cimhare[arrow]"    # to keep Arrow tables in memory, with pyarrow
 ```
 
-## Example
-
-Load the profiles from their RDFS files, then name classes and properties as text:
-
-```python
-import cimhare
-
-cgmes = cimhare.load_profiles("CGMES/RDFS")          # a folder with the RDFS files
-ds = cimhare.read("MicroGrid.zip", profiles=cgmes)   # files, zips and folders
-
-for line in ds.objects("ACLineSegment"):
-    print(line["name"], line["r"], line["BaseVoltage"]["nominalVoltage"])
-
-lines = ds.objects("ACLineSegment")
-table = lines.columns("name", "r", "x")              # NumPy arrays
-with ds.edit("Resistance + 10 %"):
-    lines.set("r", table["r"] * 1.1)
-
-ds.write("out/")
-```
+The [tutorial](https://cimhare.readthedocs.io/en/stable/tutorial/) shows how to use both, with
+[other profiles](https://cimhare.readthedocs.io/en/stable/tutorial/read/#read-with-other-profiles) too.
 
 ## What it does
 
 - **Any profile:** classes and properties come from the profiles, and every value and link is checked against them.
 - **Large models:** files load in parallel, and columns go to NumPy, pandas or Arrow without a loop in Python.
+- **SPARQL queries** on the model itself, which give objects and numbers back, not text.
+- **Validation with SHACL,** also with rules written in SPARQL. The rules of ENTSO-E come with `cimhare-entsoe`.
 - **Links in both directions,** although files write only one of them.
 - **Safe editing:** changes are transactions, with undo, redo, a history and listeners.
 - **Formats:** CIM/XML and its difference models, Turtle, TriG, and a fast binary format for caching.

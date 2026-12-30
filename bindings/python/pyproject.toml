@@ -7,7 +7,7 @@ build-backend = "maturin"
 
 [project]
 name = "cimhare"
-description = "Read, edit and write IEC CIM models (CGMES, NC and other profiles)"
+description = "Read, query, validate, edit and write IEC CIM models (CGMES, NC and other profiles)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"

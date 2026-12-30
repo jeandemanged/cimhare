@@ -107,6 +107,30 @@ class ReadTest extends MicroGrid {
     }
 
     @Test
+    void repeated() throws IOException {
+        String r = "<cim:ACLineSegment.r>5.203</cim:ACLineSegment.r>";
+        String terminal = "<cim:TieFlow.Terminal rdf:resource=\"#_57ae9251-c022-4c67-a8eb-611ad54c963c\" />";
+        String text = Files.readString(folder.resolve("MicroGrid-BE-MAS/20210325T1530Z_1D_BE_EQ_001.xml"))
+                .replace(r, r + r.replace("5.203", "5.3"))
+                .replace(terminal, terminal + terminal.replace("57ae9251-c022-4c67-a8eb-611ad54c963c",
+                        "02a244ca-8bcb-4e25-8613-e948b8ba1f22"));
+        var file = Input.of("EQ.xml", text.getBytes(StandardCharsets.UTF_8));
+        // --8<-- [start:repeated]
+        // an EQ file with two values of r in a line, and two terminals in a tie flow
+        try (var ds = Cgmes3Dataset.read(ReadOptions.defaults(), List.of(file))) {
+            ACLineSegment line = ds.acLineSegments().stream()
+                    .filter(l -> l.r() == 5.203).findFirst().orElseThrow();
+            assertEquals(List.of(5.203, 5.3), line.getAll("r").stream().map(CimObject.Given::value).toList());
+
+            // targets() gives all targets of a link
+            TieFlow flow = ds.tieFlow("90c53a07-7065-4faa-b12a-f80185d56fa5");
+            assertEquals(2, flow.targets("Terminal").size());
+            assertEquals(flow.terminal(), flow.targets("Terminal").get(0));
+        }
+        // --8<-- [end:repeated]
+    }
+
+    @Test
     void core() {
         var rdfs = ENTSOE.resolve("profiles/cgmes-3.0/CGMES/RDFS");
         // --8<-- [start:core]

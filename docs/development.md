@@ -181,10 +181,13 @@ development version.
 
 A release:
 
-1. `scripts/set-version.py X.Y.Z`.
-2. Move the changelog's entries under the new version.
-3. Commit, tag `vX.Y.Z` and push the tag. The workflow checks that the tag is the version in the files.
-4. `scripts/set-version.py X.Y.(Z+1)-dev` and commit.
+1. Run the Pre-release workflow on `main`, and try its packages from TestPyPI and the Maven Central snapshots. This has
+   to come first, as the workflow needs a development version.
+2. On a branch, run `scripts/set-version.py X.Y.Z`, move the changelog's entries under the new version with its date, and
+   build once to update the lock files. Merge it into `main` with a pull request.
+3. Tag this commit of `main` as `vX.Y.Z` and push the tag. The workflow checks that the tag is the version in the files,
+   and publishes.
+4. On another branch, run `scripts/set-version.py X.(Y+1).0-dev`, and merge it in the same way.
 
 The release workflow then builds:
 
