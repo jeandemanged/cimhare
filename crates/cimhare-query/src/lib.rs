@@ -30,8 +30,8 @@
 //! - Associations are there in the direction that files write.
 //! - Headers are there: `?file a md:FullModel ; md:Model.scenarioTime ?t`.
 //! - `GROUP_CONCAT` joins the `STR` of its values, so also IRIs and numbers, which are errors in the standard.
-//! - There is no inference. `rdfs:subClassOf` of the profile set is there, so that
-//!   `?x a/rdfs:subClassOf* cim:Switch` also gives breakers, also in `GRAPH`.
+//! - There is no inference. `rdfs:subClassOf` of the profile set is there for queries that name it as a property, so that
+//!   `?x a/rdfs:subClassOf* cim:Switch` also gives breakers, also in `GRAPH`. `?s ?p ?o` only gives what files say.
 //!
 //! The prefixes of the profile set are declared, and `rdf`, `rdfs`, `xsd`, `md`, `dcat` and `dct`. If profiles use
 //! one for several namespaces, it is the first of them, with a warning where that matters.
@@ -43,6 +43,7 @@
 mod cache;
 mod check;
 mod focus;
+mod hierarchy;
 mod limit;
 mod plan;
 mod stack;
@@ -267,7 +268,8 @@ fn run(ds: &Dataset, text: &str, options: &QueryOptions) -> Result<Outcome, Quer
     }
     let set = ds.profile_set().clone();
     let warnings = check::Check::run(&view, &set, options.values, &parsed.ambiguous, pattern)?;
-    plan::improve(pattern);
+    plan::improve(pattern, view.has_empty_graph());
+    let view = view.with_hierarchy(hierarchy::name(pattern));
     let answer = limit::within(options.timeout, |token| evaluate(&query, &view, token))?;
     Ok(Outcome { answer, warnings })
 }

@@ -828,3 +828,66 @@ fn timeout() {
     assert_eq!(run(&ds, "SELECT ?p { ?p a ex:Pin }", &options).0.len(), 3);
     assert!(start.elapsed() < Duration::from_secs(60));
 }
+
+/// `rdfs:subClassOf` of the profiles, which no file says.
+#[test]
+fn hierarchy() {
+    let ds = dataset();
+    let count = |q: &str| rows(&ds, q).len();
+    let named = count("SELECT * { ?c rdfs:subClassOf ?d }");
+    assert!(named > 0);
+    assert_eq!(
+        count("SELECT * { GRAPH <urn:uuid:a> { ?c rdfs:subClassOf ?d } }"),
+        named
+    );
+    // only what files say
+    let sub = "FILTER(?p = rdfs:subClassOf)";
+    for q in [
+        &format!("SELECT * {{ ?s ?p ?o {sub} }}"),
+        &format!("SELECT * {{ GRAPH ?g {{ ?s ?p ?o {sub} }} }}"),
+        "SELECT * { ex:Line ?p ?o }",
+        "SELECT * { ex:Line !rdf:type ?o }",
+        // however the variable gets the value
+        "SELECT * { VALUES ?p { rdfs:subClassOf } ?s ?p ?o }",
+        "SELECT * { ?s ?p ?o VALUES ?p { rdfs:subClassOf } }",
+        "SELECT * { BIND(rdfs:subClassOf AS ?p) OPTIONAL { ?s ?p ?o } FILTER(BOUND(?s)) }",
+    ] {
+        assert_eq!(rows(&ds, q), NONE, "{q}");
+    }
+    // also together with a path along the classes, which has to find them
+    let all = "SELECT ?g ?s ?p ?o { GRAPH ?g { ?s ?p ?o } }";
+    let path = "GRAPH ?g { ?x a/rdfs:subClassOf* ex:Thing }";
+    let things = count(&format!("SELECT DISTINCT ?g ?x {{ {path} }}"));
+    assert!(things > 2);
+    for q in [
+        format!("SELECT ?g ?s ?p ?o {{ GRAPH ?g {{ ?s ?p ?o }} FILTER EXISTS {{ {path} }} }}"),
+        format!(
+            "SELECT ?g ?s ?p ?o {{ GRAPH ?g {{ ?s ?p ?o }} FILTER(!EXISTS {{ {path} FILTER(?x = 1) }}) }}"
+        ),
+    ] {
+        assert_eq!(rows(&ds, &q), rows(&ds, all), "{q}");
+    }
+    let q = format!(
+        "SELECT DISTINCT ?g ?x {{ {path} FILTER NOT EXISTS {{ GRAPH ?g {{ ?x (!rdf:type|^rdf:type)/rdfs:subClassOf ?d }} }} }}"
+    );
+    assert_eq!(rows(&ds, &q).len(), things);
+    let q = format!("SELECT * {{ {path} . ex:Line !rdf:type ?o }}");
+    assert_eq!(rows(&ds, &q), NONE);
+    // the way to the old result
+    let q = "SELECT ?s ?p ?o { { ?s ?p ?o } UNION { ?s rdfs:subClassOf ?o . BIND(rdfs:subClassOf AS ?p) } }";
+    let alone = count("SELECT * { ?s ?p ?o }");
+    assert_eq!(count(q), alone + named);
+}
+
+/// `rdfs:subClassOf` that a file says itself.
+#[test]
+fn hierarchy_of_a_file() {
+    let body = r##"<x:New rdf:ID="_c"><s:subClassOf xmlns:s="http://www.w3.org/2000/01/rdf-schema#" rdf:resource="http://example.org/cim#Line"/></x:New>"##;
+    let ds = files(&[("a", body)]);
+    let own = "SELECT ?s ?o { ?s ?p ?o FILTER(?p = rdfs:subClassOf) }";
+    assert_eq!(rows(&ds, own).len(), 1);
+    let q = "SELECT ?c { ?c rdfs:subClassOf ex:Line }";
+    assert_eq!(rows(&ds, q), ["_c"]);
+    let q = "SELECT ?c { <#_c> rdfs:subClassOf+ ex:Thing }";
+    assert_eq!(rows(&ds, q).len(), 1);
+}

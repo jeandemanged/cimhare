@@ -75,9 +75,12 @@ can be queried too:
     --8<-- "QueryTest.java:files"
     ```
 
-The subclasses of the profiles are in every graph, so that `a/rdfs:subClassOf*` also works there. A query for
-everything, `?s ?p ?o`, therefore also finds the `rdfs:subClassOf` of the profiles, which no file says, with `GRAPH` and
-without. To count what the files say, leave them out with `FILTER(?p != rdfs:subClassOf)`.
+The class hierarchy comes from the profiles, not from a file, so only queries that name `rdfs:subClassOf` find it:
+
+- `?x a/rdfs:subClassOf* cim:Switch` finds all switches, also inside `GRAPH`.
+- `?c rdfs:subClassOf cim:Switch` gives the direct subclasses, and `?c rdfs:subClassOf+ cim:Switch` all of them.
+- `?s ?p ?o` gives what the files say, without the hierarchy. To get both, add it:
+  `{ ?s ?p ?o } UNION { ?s rdfs:subClassOf ?o . BIND(rdfs:subClassOf AS ?p) }`.
 
 ## If rows are missing
 
