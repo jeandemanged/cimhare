@@ -40,9 +40,11 @@
 //!
 //! `SELECT` and `ASK` of SPARQL 1.1; `HAVING` can also use the names that `SELECT` gives. Not `CONSTRUCT`, `DESCRIBE`, `SERVICE` or updates.
 
+mod cache;
 mod check;
 mod focus;
 mod limit;
+mod plan;
 mod stack;
 mod term;
 mod triples;
@@ -50,7 +52,7 @@ mod view;
 mod walk;
 mod wide;
 
-use check::Ambiguous;
+use cache::Parsed;
 use cimhare_meta::LiteralId;
 use cimhare_store::{Dataset, InstanceId, ObjectId};
 use oxrdf::Variable;
@@ -245,7 +247,8 @@ pub fn query(ds: &Dataset, text: &str, options: &QueryOptions) -> Result<Outcome
     stack::with(|| run(ds, text, options))?
 }
 fn run(ds: &Dataset, text: &str, options: &QueryOptions) -> Result<Outcome, QueryError> {
-    let (mut query, ambiguous) = parse(ds, text)?;
+    let parsed = cache::parsed(ds.profile_set(), text, || parse(ds, text))?;
+    let mut query = parsed.query.clone();
     let mut view = View::new(ds, options.instances.as_deref(), options.values);
     let (dataset, pattern) = match &mut query {
         Query::Select {
@@ -262,9 +265,9 @@ fn run(ds: &Dataset, text: &str, options: &QueryOptions) -> Result<Outcome, Quer
         view.restrict(&default, &named)
             .map_err(QueryError::UnknownModel)?;
     }
-    walk::names_of_groups(pattern);
     let set = ds.profile_set().clone();
-    let warnings = check::Check::run(&view, &set, options.values, &ambiguous, pattern)?;
+    let warnings = check::Check::run(&view, &set, options.values, &parsed.ambiguous, pattern)?;
+    plan::improve(pattern);
     let answer = limit::within(options.timeout, |token| evaluate(&query, &view, token))?;
     Ok(Outcome { answer, warnings })
 }
@@ -273,7 +276,7 @@ fn unsupported<T>(what: &str) -> Result<T, QueryError> {
 }
 
 /// Also gives the prefixes that the query uses although they could mean something else.
-fn parse(ds: &Dataset, text: &str) -> Result<(Query, Vec<Ambiguous>), QueryError> {
+fn parse(ds: &Dataset, text: &str) -> Result<Parsed, QueryError> {
     let (prefixes, mut ambiguous) = check::prefixes(ds.profile_set());
     let parser = |without: Option<&str>| {
         let mut p = SparqlParser::new().with_base_iri(BASE).map_err(failed)?;
@@ -287,7 +290,7 @@ fn parse(ds: &Dataset, text: &str) -> Result<(Query, Vec<Ambiguous>), QueryError
         Ok(p)
     };
     let error = match parser(None)?.parse_query(text) {
-        Ok(q) => {
+        Ok(mut query) => {
             // without the prefix, only a query that declares it is valid
             let mut used = vec![];
             for a in ambiguous.drain(..) {
@@ -295,7 +298,13 @@ fn parse(ds: &Dataset, text: &str) -> Result<(Query, Vec<Ambiguous>), QueryError
                     used.push(a);
                 }
             }
-            return Ok((q, used));
+            if let Query::Select { pattern, .. } | Query::Ask { pattern, .. } = &mut query {
+                walk::names_of_groups(pattern);
+            }
+            return Ok(Parsed {
+                query,
+                ambiguous: used,
+            });
         }
         Err(e) => e,
     };

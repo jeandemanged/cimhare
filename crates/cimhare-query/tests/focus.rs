@@ -168,6 +168,10 @@ fn refused() {
         ("SELECT $this { VALUES ?this { c:x } }", "VALUES"),
         ("SELECT $this { BIND(c:x AS ?this) }", "BIND"),
         (
+            "SELECT $this { $this a c:Line LATERAL { $this c:Line.r ?r } }",
+            "LATERAL",
+        ),
+        (
             "SELECT $this { SERVICE <http://a> { $this a c:Line } }",
             "SERVICE",
         ),

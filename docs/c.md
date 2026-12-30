@@ -9,4 +9,5 @@ archives of the GitHub releases. [`tour.c`](../crates/cimhare-capi/examples/tour
 - A result that the library returns (a string, a list, a struct) is valid until the next call on the same
   thread: copy what you keep.
 - Objects you get from `…_new`, `…_load` or `…_read` are freed with the matching `…_free`.
+- Queries leave up to 16 idle threads, which wait for the next ones. Do not unload the library while the program runs.
 - The ABI version, `cimhare_abi_version()`, is 0 during the beta: it may change without notice.

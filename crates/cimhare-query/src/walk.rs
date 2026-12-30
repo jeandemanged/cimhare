@@ -11,9 +11,10 @@ pub(crate) fn inside(g: &GraphPattern) -> (Vec<&GraphPattern>, Vec<&Expression>)
     use GraphPattern as G;
     match g {
         G::Bgp { .. } | G::Path { .. } | G::Values { .. } => (vec![], vec![]),
-        G::Join { left, right } | G::Union { left, right } | G::Minus { left, right } => {
-            (vec![left, right], vec![])
-        }
+        G::Join { left, right }
+        | G::Lateral { left, right }
+        | G::Union { left, right }
+        | G::Minus { left, right } => (vec![left, right], vec![]),
         G::LeftJoin {
             left,
             right,
@@ -102,6 +103,7 @@ pub(crate) fn inside_mut(g: &mut GraphPattern) -> Vec<&mut GraphPattern> {
     match g {
         G::Bgp { .. } | G::Path { .. } | G::Values { .. } => vec![],
         G::Join { left, right }
+        | G::Lateral { left, right }
         | G::Union { left, right }
         | G::Minus { left, right }
         | G::LeftJoin { left, right, .. } => vec![left, right],
@@ -209,5 +211,27 @@ pub(crate) fn uses(g: &GraphPattern, v: &Variable) -> bool {
             patterns.into_iter().any(|g| uses(g, v))
                 || expressions.into_iter().any(|e| mentions(e, v))
         }
+    }
+}
+/// Whether all solutions of a pattern have a value for a variable.
+pub(crate) fn binds(g: &GraphPattern, v: &Variable) -> bool {
+    use GraphPattern as G;
+    match g {
+        G::Bgp { .. } | G::Path { .. } => uses(g, v),
+        G::Join { left, right } | G::Lateral { left, right } => binds(left, v) || binds(right, v),
+        G::Union { left, right } => binds(left, v) && binds(right, v),
+        G::LeftJoin { left, .. } | G::Minus { left, .. } => binds(left, v),
+        G::Graph { name, inner } => is_name(name, v) || binds(inner, v),
+        G::Filter { inner, .. }
+        | G::Extend { inner, .. }
+        | G::OrderBy { inner, .. }
+        | G::Distinct { inner }
+        | G::Reduced { inner }
+        | G::Slice { inner, .. } => binds(inner, v),
+        G::Project { inner, variables }
+        | G::Group {
+            inner, variables, ..
+        } => variables.contains(v) && binds(inner, v),
+        G::Values { .. } | G::Service { .. } => false,
     }
 }

@@ -112,6 +112,15 @@ pip install bindings/python/packages/cimhare-entsoe
 pytest bindings/python/packages/test_packages.py
 ```
 
+## Speed of queries
+
+The benchmark runs queries like those of programs that convert models, most of them small, and shows whether their rows
+changed:
+
+```sh
+cargo run --release -p cimhare-query --example bench -- PROFILES_FOLDER MODEL_FILE...
+```
+
 ## Documentation
 
 The site is <https://cimhare.readthedocs.io>. Its pages are in `docs/pages`, and

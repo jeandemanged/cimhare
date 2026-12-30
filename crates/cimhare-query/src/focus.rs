@@ -12,7 +12,7 @@ use crate::term::{SUB_CLASS_OF, TYPE, Term};
 use crate::triples::{Node, NodeKind, Sees, Triples};
 use crate::view::{About, BASE, Wanted, is_header};
 use crate::walk::{
-    inside, inside_mut, is, is_name, mentions, names_of_groups, uses, within, within_mut,
+    binds, inside, inside_mut, is, is_name, mentions, names_of_groups, uses, within, within_mut,
 };
 use crate::wide::widen;
 use crate::{QueryError, failed, limit, stack, unsupported};
@@ -367,29 +367,6 @@ fn paths(g: &mut GraphPattern, f: &mut dyn FnMut(&mut GraphPattern)) {
     }
     inside_mut(g).into_iter().for_each(|g| paths(g, f));
 }
-/// Whether all solutions of a pattern have a value for a variable.
-fn binds(g: &GraphPattern, v: &Variable) -> bool {
-    use GraphPattern as G;
-    match g {
-        G::Bgp { .. } | G::Path { .. } => uses(g, v),
-        G::Join { left, right } => binds(left, v) || binds(right, v),
-        G::Union { left, right } => binds(left, v) && binds(right, v),
-        G::LeftJoin { left, .. } | G::Minus { left, .. } => binds(left, v),
-        G::Graph { name, inner } => is_name(name, v) || binds(inner, v),
-        G::Filter { inner, .. }
-        | G::Extend { inner, .. }
-        | G::OrderBy { inner, .. }
-        | G::Distinct { inner }
-        | G::Reduced { inner }
-        | G::Slice { inner, .. } => binds(inner, v),
-        G::Project { inner, variables }
-        | G::Group {
-            inner, variables, ..
-        } => variables.contains(v) && binds(inner, v),
-        G::Values { .. } | G::Service { .. } => false,
-    }
-}
-
 /// The triple that only the nodes have.
 fn focus() -> TriplePattern {
     let node = NamedNode::new_unchecked(FOCUS);
@@ -488,6 +465,7 @@ impl Prepare<'_> {
             }
             G::Minus { .. } => return unsupported("MINUS, which SHACL does not allow in shapes"),
             G::Service { .. } => return unsupported("SERVICE: queries see only the dataset"),
+            G::Lateral { .. } => return unsupported("LATERAL, which is not SPARQL 1.1"),
             G::Join { left, right } => {
                 self.pattern(left, false)?;
                 self.pattern(right, false)?;

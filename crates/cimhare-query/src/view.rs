@@ -13,8 +13,8 @@ use crate::wide::WIDE;
 use crate::{Cell, Values};
 use cimhare_meta::{AttrId, Class, ClassId, Datatype, Primitive, PropertyId};
 use cimhare_store::{
-    Compound, Dataset, Fragment, Group, Instance, InstanceId, Object, ObjectId, Statement,
-    StatementValue, Value,
+    Compound, Dataset, Described, Fragment, Group, Instance, InstanceId, Object, ObjectId,
+    Statement, StatementValue, Value,
 };
 use hashbrown::{HashMap, HashSet};
 use spareval::{ExpressionTerm, InternalQuad, QueryableDataset};
@@ -149,6 +149,8 @@ struct Inner<'d> {
     text: bool,
     default: Scope,
     graphs: Vec<Graph<'d>>,
+    /// The place of the graph that an instance is in, if it is in one.
+    graph_of: HashMap<InstanceId, usize>,
     /// Models by the key of their id.
     models: HashMap<String, u32>,
     /// Their ids; empty for an instance without one.
@@ -169,7 +171,7 @@ struct Inner<'d> {
     has_undeclared_inside: bool,
     headers: Extra<'d>,
     loose: OnceCell<Extra<'d>>,
-    /// Values of enumerations that are objects instead.
+    /// Values of enumerations that are objects or classes instead.
     strays: OnceCell<Extra<'d>>,
     /// What named graphs have of other scopes, by the key of these and the place of the graph. Kept, as these scopes
     /// have keys too.
@@ -226,6 +228,7 @@ impl<'d> View<'d> {
             text: values == Values::Text,
             default,
             graphs: vec![],
+            graph_of: HashMap::new(),
             models: HashMap::new(),
             model_ids: vec![],
             objects_too: HashMap::new(),
@@ -243,29 +246,20 @@ impl<'d> View<'d> {
             reaches: RefCell::default(),
             searches: RefCell::default(),
         };
-        let set = ds.profile_set();
-        let iris = set
-            .classes()
-            .map(|c| (Term::Class(c.id()), c.iri()))
-            .chain(
-                set.attributes()
-                    .map(|a| (Term::Property(PropertyId::Attribute(a.id())), a.iri())),
-            )
-            .chain(
-                set.ends()
-                    .map(|e| (Term::Property(PropertyId::End(e.id())), e.iri())),
-            )
-            .chain(
-                set.enumerations()
-                    .flat_map(|e| e.literals())
-                    .map(|l| (Term::Literal(l.id()), l.iri())),
-            )
-            .chain([(Term::Type, TYPE), (Term::SubClassOf, SUB_CLASS_OF)]);
-        for (t, iri) in iris {
-            if let Some(o) = ds.object(iri) {
-                inner.roles.insert(o.id(), t.clone());
-                inner.objects_too.insert(t, o.id());
-            }
+        let of_profiles = ds.objects_of_profiles().into_iter().map(|(d, o)| {
+            let t = match d {
+                Described::Class(c) => Term::Class(c),
+                Described::Property(p) => Term::Property(p),
+                Described::Literal(l) => Term::Literal(l),
+            };
+            (t, o)
+        });
+        let others = [(Term::Type, TYPE), (Term::SubClassOf, SUB_CLASS_OF)];
+        let others = others.into_iter();
+        let others = others.filter_map(|(t, iri)| Some((t, ds.object(iri)?.id())));
+        for (t, o) in of_profiles.chain(others) {
+            inner.roles.insert(o, t.clone());
+            inner.objects_too.insert(t, o);
         }
         let mut scopes: Vec<(Term<'d>, Vec<InstanceId>)> = vec![];
         let chosen = ds.instances().filter(|i| inner.default.has(i.id()));
@@ -298,6 +292,7 @@ impl<'d> View<'d> {
             let scope = Scope::of(ids);
             inner.graphs.push(Graph { name, scope });
         }
+        inner.number_graphs();
         for g in ds.groups() {
             let i = g.instance().id();
             inner.has_undeclared |= g.has_undeclared();
@@ -342,11 +337,47 @@ impl<'d> View<'d> {
     }
     /// The named graphs, with what they have of the scope.
     fn graphs(&self, name: Option<&Term<'d>>) -> Vec<(Term<'d>, Scope)> {
-        let mut out = vec![];
-        for (n, g) in self.0.graphs.iter().enumerate() {
-            if name.is_some_and(|x| *x != g.name) {
-                continue;
+        let all = self.0.graphs.iter().enumerate();
+        self.within(all.filter(|(_, g)| name.is_none_or(|x| *x == g.name)))
+    }
+    /// Those that can have what a query looks for. A dataset can have a hundred files, and few of them say something of
+    /// an object.
+    fn graphs_with(&self, w: &Wanted<'_, 'd>) -> Vec<(Term<'d>, Scope)> {
+        let inner = &*self.0;
+        let of = |x: Object<'d>, all: &mut Vec<usize>| {
+            let instances = x.fragments().map(|f| f.instance().id());
+            all.extend(instances.filter_map(|i| inner.graph_of.get(&i)));
+        };
+        // without what is said elsewhere than in the object
+        let is_plain = |t: &Term<'d>, o: ObjectId, headers: &HashMap<Term<'d>, Vec<u32>>| {
+            !inner.roles.contains_key(&o) && !headers.contains_key(t)
+        };
+        let mut only = vec![];
+        match (w.s, w.p.map(|p| inner.role(p)), w.o) {
+            (Some(s @ Term::Object(o)), ..) if is_plain(s, *o, &inner.headers.by_subject) => {
+                of(inner.ds.object_by_id(*o), &mut only);
             }
+            (None, Some(Term::Property(PropertyId::End(e))), Some(t @ Term::Object(o)))
+                if !inner.has_loose() && is_plain(t, *o, &inner.headers.by_object) =>
+            {
+                let from = inner.ds.object_by_id(*o).referrers();
+                from.filter(|r| r.0 == e).for_each(|r| of(r.1, &mut only));
+            }
+            _ => return self.graphs(None),
+        }
+        only.sort_unstable();
+        only.dedup();
+        self.within(only.into_iter().map(|n| (n, &inner.graphs[n])))
+    }
+    fn within<'g>(
+        &self,
+        graphs: impl Iterator<Item = (usize, &'g Graph<'d>)>,
+    ) -> Vec<(Term<'d>, Scope)>
+    where
+        'd: 'g,
+    {
+        let mut out = vec![];
+        for (n, g) in graphs {
             let scope = match &self.1 {
                 Some(a) if !a.around.scope.meets(&g.scope) => continue,
                 Some(a) => self.cut(&a.around.scope, n, &g.scope),
@@ -518,6 +549,7 @@ impl<'d> View<'d> {
             inner
                 .graphs
                 .retain(|_| at.next().is_some_and(|n| keep.contains(&n)));
+            inner.number_graphs();
         }
         Ok(())
     }
@@ -754,6 +786,18 @@ impl<'d> View<'d> {
                 }
                 once(&mut out);
             }
+            // of a path such as `a/rdfs:subClassOf*`, for each graph
+            (None, None, Some(Term::Class(_))) => {
+                let declared = |t: &Triple<'d>| inner.is_declared(t, scope);
+                let loose = self.loose().find(&w, scope).into_iter();
+                out.extend(loose.filter(|t| !declared(t)));
+                out.extend(self.strays().find(&w, scope));
+                let p = inner.canonical(Term::Type);
+                // with the headers
+                out.extend(inner.headers.find(&w, scope));
+                let w = Wanted { p: Some(&p), ..w };
+                return Box::new(self.of_property(&p, w, scope, out));
+            }
             (None, None, o) => {
                 let all: Triples<'d> = match o {
                     Some(o) => Box::new(self.objects(Some(o.clone()), scope)),
@@ -939,6 +983,16 @@ fn nameless<'d>(i: Instance<'d>) -> Term<'d> {
 }
 
 impl<'d> Inner<'d> {
+    fn number_graphs(&mut self) {
+        let all = self.graphs.iter().enumerate();
+        let all = all.flat_map(|(n, g)| {
+            g.scope
+                .0
+                .iter()
+                .flat_map(move |s| s.iter().map(move |i| (*i, n)))
+        });
+        self.graph_of = all.collect();
+    }
     /// The object with the IRI of this term if there is one, otherwise the term.
     fn canonical(&self, t: Term<'d>) -> Term<'d> {
         if self.objects_too.is_empty() {
@@ -1328,7 +1382,7 @@ impl<'d> Inner<'d> {
                         Value::Invalid(s) => Some(self.intern_text(s)),
                         _ => None,
                     });
-                    for v in texts.filter(|v| matches!(v, Term::Object(_))) {
+                    for v in texts.filter(|v| matches!(v, Term::Object(_) | Term::Class(_))) {
                         let p = self.property(PropertyId::Attribute(a));
                         let s = Term::Object(f.object().id());
                         out.add((s, p, v), g.instance().id());
@@ -1410,7 +1464,11 @@ impl<'d> QueryableDataset<'d> for View<'d> {
                 _ => Box::new(find(default).map(quad(Some(g.clone())))),
             },
             _ => {
-                let graphs = self.graphs(graph.flatten()).into_iter();
+                let graphs = match graph.flatten() {
+                    None => self.graphs_with(&w),
+                    name => self.graphs(name),
+                };
+                let graphs = graphs.into_iter();
                 let parts: Vec<_> = graphs
                     .map(|(name, scope)| find(&scope).map(quad(Some(name))))
                     .collect();
@@ -1555,6 +1613,11 @@ mod tests {
                         p: part(2, &t.1),
                         o: part(4, &t.2),
                     };
+                    // no graph is left out that has some
+                    let known = v.graphs_with(&w);
+                    let named = scope.key() != v.0.default.key();
+                    let found = known.iter().any(|(_, s)| s.key() == scope.key());
+                    assert!(!named || found, "{shape} {t:?}");
                     // more than once: later searches use an index
                     for _ in 0..if shape == 6 { 7 } else { 1 } {
                         let found: Vec<_> = v.find(w, scope).collect();

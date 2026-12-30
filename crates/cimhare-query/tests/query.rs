@@ -710,6 +710,75 @@ fn group_concat() {
     }
 }
 
+/// Joins that took a time that grows with the square of the size. With these sizes, minutes.
+#[test]
+fn joins_are_look_ups() {
+    let n = 20_000;
+    let line = |i: usize| {
+        format!(
+            "<c:Line rdf:ID=\"_{i}\"><c:Line.r>{i}</c:Line.r><c:Thing.name>n{i}</c:Thing.name></c:Line>"
+        )
+    };
+    let pin = |i: usize, p: &str| {
+        format!("<c:Pin rdf:ID=\"_{p}{i}\"><c:Pin.Line rdf:resource=\"#_{i}\"/></c:Pin>")
+    };
+    let body: String = (0..n)
+        .map(|i| line(i) + &pin(i, "a") + &pin(i, "b"))
+        .collect();
+    let ds = files(&[("a", &body)]);
+    let options = QueryOptions {
+        timeout: Some(Duration::from_secs(10)),
+        ..Default::default()
+    };
+    let two = "?l a ex:Line . ?p a ex:Pin ; ex:Pin.Line ?l . ?q a ex:Pin ; ex:Pin.Line ?l";
+    let min = "{ SELECT ?p (MIN(?x) AS ?l) { ?p ex:Pin.Line ?x } GROUP BY ?p }";
+    let maybe = "?p a ex:Pin OPTIONAL { ?p ex:Pin.Line ?l } OPTIONAL { ?l ex:Thing.name ?n }";
+    for (pattern, rows) in [
+        (format!("GRAPH ?g {{ {two} }}"), 4 * n),
+        (two.to_owned(), 4 * n),
+        (format!("{min} ?l ex:Thing.name ?n"), 2 * n),
+        (format!("GRAPH ?g {{ {min} ?l ex:Thing.name ?n }}"), 2 * n),
+        (maybe.to_owned(), 2 * n),
+    ] {
+        let q = format!("SELECT (COUNT(*) AS ?n) {{ {pattern} }}");
+        assert_eq!(run(&ds, &q, &options).0, [rows.to_string()], "{q}");
+    }
+}
+
+/// Look-ups give the same as the definition of a join, also for variables without a value.
+#[test]
+fn joins_without_values() {
+    let ds = dataset();
+    // the second row has no ?l, so it fits all
+    let q = "SELECT ?n ?l ?r { { SELECT ?n (SAMPLE(?x) AS ?l) { VALUES (?n ?x) { (1 <#_1>) (2 UNDEF) } } GROUP BY ?n } \
+             ?l ex:Line.r ?r } ORDER BY ?n ?l";
+    let all = ["1 _1 1.5", "2 _1 1.5", "2 _2 'abc'", "2 _3 0.1234567890123"];
+    assert_eq!(rows(&ds, q), all);
+    let q = "SELECT ?n ?l ?r { VALUES ?n { 1 2 } OPTIONAL { VALUES (?n ?l) { (1 <#_1>) } } OPTIONAL { ?l ex:Line.r ?r } } \
+             ORDER BY ?n ?l";
+    assert_eq!(rows(&ds, q), all);
+    let q = "SELECT DISTINCT ?g { GRAPH ?g { ?s ?p ?o } } ORDER BY ?g";
+    assert_eq!(rows(&ds, q).len(), 2);
+    assert_eq!(rows(&ds, &q.replace(" ORDER BY ?g", "")).len(), 2);
+}
+
+/// OPTIONAL inside one another, with what cannot be a look-up.
+#[test]
+fn nested_optional() {
+    let ds = dataset();
+    let options = QueryOptions {
+        timeout: Some(Duration::from_secs(20)),
+        ..Default::default()
+    };
+    let mut pattern = "?l ex:Line.r ?r".to_owned();
+    for n in 0..25 {
+        pattern = format!("?l a ?c{n} MINUS {{ ?l ex:Thing.name 'x' }} OPTIONAL {{ {pattern} }}");
+    }
+    let before = std::time::Instant::now();
+    run(&ds, &format!("SELECT * {{ {pattern} }}"), &options);
+    assert!(before.elapsed() < Duration::from_secs(20));
+}
+
 #[test]
 fn refused() {
     let ds = dataset();
@@ -719,6 +788,7 @@ fn refused() {
         ("DESCRIBE <#_1>", "DESCRIBE"),
         ("INSERT DATA { <#_1> ex:Line.r 1 }", "updates"),
         ("SELECT * { SERVICE <http://x> { ?s ?p ?o } }", "SERVICE"),
+        ("SELECT * { ?s ?p ?o LATERAL { ?o ?q ?r } }", "LATERAL"),
         (
             "SELECT * { SERVICE SILENT <http://x> { ?s ?p ?o } }",
             "SERVICE",

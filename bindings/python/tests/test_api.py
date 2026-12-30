@@ -4,8 +4,10 @@
 """The whole API on a small model."""
 
 import gc
+import os
 import sys
 import threading
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -1078,6 +1080,24 @@ def test_query(ds: cimhare.Dataset) -> None:
     found = ds.query("SELECT ?l ?r { ?l ex:Line.r ?r } ORDER BY ?l")
     ds["_1"].r = 7
     assert found[0]["r"] == 1.5 and ds.query("ASK { <#_1> ex:Line.r ?r FILTER(?r = 7) }")
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="there is no fork")
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_query_after_fork(ds: cimhare.Dataset) -> None:
+    q = "SELECT ?l { ?l a ex:Line }"
+    assert len(ds.query(q)) == 2
+    # the threads of the first query are not in the new process
+    child = os.fork()
+    if child == 0:
+        os._exit(0 if len(ds.query(q)) == 2 else 1)
+    end = time.monotonic() + 20
+    while (done := os.waitpid(child, os.WNOHANG)) == (0, 0) and time.monotonic() < end:
+        time.sleep(0.01)
+    if done == (0, 0):
+        os.kill(child, 9)
+        os.waitpid(child, 0)
+    assert done == (child, 0)
 
 
 def test_query_arrow(ds: cimhare.Dataset) -> None:
