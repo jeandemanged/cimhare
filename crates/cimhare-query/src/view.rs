@@ -3,12 +3,13 @@
 //! A dataset as RDF triples, made while a query reads them.
 //!
 //! - The default graph has the triples of all instances in scope, each once. Each named graph has those of one
-//!   model, and its IRI is that of the model. For a query that names it, all of them have `rdfs:subClassOf` of
+//!   model or file, see [`Graphs`]. For a query that names it, all of them have `rdfs:subClassOf` of
 //!   the profile set: see [`hierarchy`](crate::hierarchy).
 //! - Only what the profile set declares is found through the columns and referrers of the store. The rest is
 //!   listed once, when a query first needs it: see [`Extra`].
 
 use crate::focus::{FOCUS, Focus};
+use crate::graphs::{Graphs, model, names};
 use crate::hierarchy::HIERARCHY;
 use crate::term::*;
 use crate::wide::WIDE;
@@ -155,7 +156,7 @@ struct Inner<'d> {
     graph_of: HashMap<InstanceId, usize>,
     /// Models by the key of their id.
     models: HashMap<String, u32>,
-    /// Their ids; empty for an instance without one.
+    /// Their ids.
     model_ids: Vec<&'d str>,
     /// Classes, properties, literals and models that are also objects: the Network Codes refer to properties.
     /// Their term is that of the object.
@@ -215,7 +216,7 @@ pub(crate) fn is_header(iri: &str) -> bool {
     [MD, DCAT, DCT].iter().any(|n| iri.starts_with(n))
 }
 /// The same for all spellings of a model id.
-fn key(id: &str) -> &str {
+pub(crate) fn key(id: &str) -> &str {
     let id = id.strip_prefix("urn:uuid:").unwrap_or(id);
     let id = id.strip_prefix('#').unwrap_or(id);
     id.strip_prefix('_').unwrap_or(id)
@@ -225,7 +226,12 @@ fn iri(s: &str) -> oxrdf::Term {
 }
 
 impl<'d> View<'d> {
-    pub fn new(ds: &'d Dataset, instances: Option<&[InstanceId]>, values: Values) -> View<'d> {
+    pub fn new(
+        ds: &'d Dataset,
+        instances: Option<&[InstanceId]>,
+        values: Values,
+        graphs: Graphs,
+    ) -> View<'d> {
         let default = match instances {
             Some(i) => Scope::of(i.iter().copied()),
             None => Scope(None),
@@ -271,16 +277,26 @@ impl<'d> View<'d> {
         let mut scopes: Vec<(Term<'d>, Vec<InstanceId>)> = vec![];
         let chosen = ds.instances().filter(|i| inner.default.has(i.id()));
         let chosen: Vec<Instance<'d>> = chosen.collect();
+        // most models have ids
+        let needs_files = graphs == Graphs::Files || chosen.iter().any(|i| model(*i).is_none());
+        let files = if needs_files { names(ds) } else { vec![] };
+        let file = |i: InstanceId| Term::Iri(files[i.index()].clone().into());
+        // the graph of each model
+        let mut of_models: Vec<usize> = vec![];
         for i in &chosen {
-            let n = scopes.len() as u32;
-            let Some(id) = i.info().model.as_deref().filter(|m| !m.is_empty()) else {
-                scopes.push((nameless(*i), vec![i.id()]));
-                inner.model_ids.push("");
+            let Some(id) = model(*i) else {
+                scopes.push((file(i.id()), vec![i.id()]));
                 continue;
             };
+            if graphs == Graphs::Files {
+                scopes.push((file(i.id()), vec![i.id()]));
+            }
+            let n = inner.model_ids.len() as u32;
             let known = *inner.models.entry(key(id).to_owned()).or_insert(n);
             if known < n {
-                scopes[known as usize].1.push(i.id());
+                if graphs == Graphs::Models {
+                    scopes[of_models[known as usize]].1.push(i.id());
+                }
                 continue;
             }
             let name = Term::Model(n);
@@ -291,11 +307,18 @@ impl<'d> View<'d> {
                     inner.models_too.insert(o.id(), n);
                 }
             }
-            scopes.push((name, vec![i.id()]));
+            if graphs == Graphs::Models {
+                scopes.push((name, vec![i.id()]));
+            }
+            of_models.push(scopes.len() - 1);
             inner.model_ids.push(id);
         }
         for (name, ids) in scopes {
-            let name = inner.canonical(name);
+            let name = match name {
+                // files can refer to it
+                Term::Iri(name) => inner.intern_iri(&name),
+                name => inner.canonical(name),
+            };
             let scope = Scope::of(ids);
             inner.graphs.push(Graph { name, scope });
         }
@@ -1772,18 +1795,21 @@ mod tests {
         let files = small_files();
         let ds = load(&r, &files);
         for values in [Values::Typed, Values::Text] {
-            let v = View::new(&ds, None, values);
+            let v = View::new(&ds, None, values, Graphs::Models);
             consistent(&v, usize::MAX);
             let one = ds.instances().last().unwrap().id();
-            consistent(&View::new(&ds, Some(&[one]), values), usize::MAX);
+            consistent(
+                &View::new(&ds, Some(&[one]), values, Graphs::Models),
+                usize::MAX,
+            );
         }
         as_parsed(
             ds.profile_set(),
-            &View::new(&ds, None, Values::Typed),
+            &View::new(&ds, None, Values::Typed, Graphs::Models),
             &files,
         );
         // terms survive the way out and back
-        let v = View::new(&ds, None, Values::Typed);
+        let v = View::new(&ds, None, Values::Typed, Graphs::Models);
         for (s, p, o) in all(&v, &v.inner.default) {
             for t in [s, p, o] {
                 assert_eq!(v.intern(v.term(&t)), t);
@@ -1852,10 +1878,10 @@ mod tests {
             }
             assert!(!files.is_empty(), "{dir}");
             let ds = load(&r, &files);
-            let v = View::new(&ds, None, Values::Typed);
+            let v = View::new(&ds, None, Values::Typed, Graphs::Models);
             as_parsed(ds.profile_set(), &v, &files);
             consistent(&v, 40);
-            consistent(&View::new(&ds, None, Values::Text), 20);
+            consistent(&View::new(&ds, None, Values::Text, Graphs::Models), 20);
         };
         std::thread::scope(|s| {
             for m in &models {

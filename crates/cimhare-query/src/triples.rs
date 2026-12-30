@@ -75,7 +75,7 @@ impl<'d> Triples<'d> {
     /// All of a dataset, with the types of the profiles.
     pub fn new(ds: &'d Dataset) -> Triples<'d> {
         Triples {
-            view: View::new(ds, None, Values::Typed),
+            view: View::new(ds, None, Values::Typed, crate::Graphs::Models),
             kind: Node(Term::Type),
             parts: Parts::default(),
         }

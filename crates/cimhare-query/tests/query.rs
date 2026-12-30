@@ -28,16 +28,7 @@ fn files(all: &[(&str, &str)]) -> Dataset {
 }
 /// With more profiles.
 fn files_with(profiles: &[&str], all: &[(&str, &str)]) -> Dataset {
-    let source = |name: &str, data: &str| Source::Bytes {
-        name: name.into(),
-        data: data.into(),
-    };
-    let mut r = Registry::new();
-    let eq = include_str!("../../../tests/data/rdfs/new-eq.rdf");
-    let ssh = include_str!("../../../tests/data/rdfs/old-ssh.rdf");
-    let mut sources = vec![source("eq", eq), source("ssh", ssh)];
-    sources.extend(profiles.iter().map(|p| source("more", p)));
-    r.load("test", &sources).unwrap();
+    let r = registry_with(profiles);
     let input = |name: &str, body: &str| {
         let data = format!(
             r##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="http://example.org/cim#" xmlns:x="http://example.org/ext#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#">
@@ -50,6 +41,22 @@ fn files_with(profiles: &[&str], all: &[(&str, &str)]) -> Dataset {
     };
     let all: Vec<_> = all.iter().map(|(name, body)| input(name, body)).collect();
     read(&r, &all, &ReadOptions::default()).unwrap().dataset
+}
+fn registry() -> Registry {
+    registry_with(&[])
+}
+fn registry_with(profiles: &[&str]) -> Registry {
+    let source = |name: &str, data: &str| Source::Bytes {
+        name: name.into(),
+        data: data.into(),
+    };
+    let mut r = Registry::new();
+    let eq = include_str!("../../../tests/data/rdfs/new-eq.rdf");
+    let ssh = include_str!("../../../tests/data/rdfs/old-ssh.rdf");
+    let mut sources = vec![source("eq", eq), source("ssh", ssh)];
+    sources.extend(profiles.iter().map(|p| source("more", p)));
+    r.load("test", &sources).unwrap();
+    r
 }
 fn text(ds: &Dataset, c: &Option<Cell>) -> String {
     match c {
@@ -189,7 +196,7 @@ fn by_file() {
         "SELECT ?p FROM <urn:uuid:c> { ?p a ex:Pin }",
         &QueryOptions::default(),
     );
-    assert!(matches!(e, Err(QueryError::UnknownModel(m)) if m == "urn:uuid:c"));
+    assert!(matches!(e, Err(QueryError::UnknownGraph(m)) if m == "urn:uuid:c"));
 
     let options = QueryOptions {
         instances: Some(vec![ds.instances().last().unwrap().id()]),
@@ -890,4 +897,71 @@ fn hierarchy_of_a_file() {
     assert_eq!(rows(&ds, q), ["_c"]);
     let q = "SELECT ?c { <#_c> rdfs:subClassOf+ ex:Thing }";
     assert_eq!(rows(&ds, q).len(), 1);
+}
+
+/// Graphs with the names of files.
+#[test]
+fn graphs_of_files() {
+    let ds = dataset();
+    let ids: Vec<_> = ds.instances().map(|i| i.id()).collect();
+    let by_file = QueryOptions {
+        graphs: Graphs::Files,
+        ..QueryOptions::default()
+    };
+    let q = "SELECT DISTINCT ?g { GRAPH ?g { ?s ?p ?o } }";
+    assert_eq!(rows(&ds, q), ["<urn:uuid:a>", "<urn:uuid:b>"]);
+    assert_eq!(run(&ds, q, &by_file).0, ["<file:a>", "<file:b>"]);
+    assert_eq!(graph_name(&ds, ids[0], Graphs::Models), "urn:uuid:a");
+    assert_eq!(graph_name(&ds, ids[1], Graphs::Files), "file:b");
+    // the header still is about the model
+    let q = "SELECT ?m ?l { GRAPH <file:a> { ?m a md:FullModel . ?l ex:Line.r 1.5e0 } }";
+    assert_eq!(run(&ds, q, &by_file).0, ["<urn:uuid:a> _1"]);
+    let q = "SELECT ?l FROM <file:b> { ?l ex:Thing.name ?n }";
+    assert_eq!(run(&ds, q, &by_file).0, ["_1"]);
+    let e = query(
+        &ds,
+        "SELECT ?l FROM <urn:uuid:b> { ?l ex:Thing.name ?n }",
+        &by_file,
+    );
+    assert!(matches!(e, Err(QueryError::UnknownGraph(m)) if m == "urn:uuid:b"));
+
+    // the same model id: one graph, or one for each file
+    let ds = {
+        let same = |name: &str, body: &str| {
+            let text = format!(
+                r##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="http://example.org/cim#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#"><md:FullModel rdf:about="urn:uuid:m"/>{body}</rdf:RDF>"##
+            );
+            Input::Bytes {
+                name: name.into(),
+                data: text.into_bytes(),
+            }
+        };
+        let line = r##"<c:Line rdf:ID="_1"><c:Line.r>1</c:Line.r></c:Line>"##;
+        let pin = r##"<c:Pin rdf:ID="_p"><c:Pin.Line rdf:resource="#_1"/></c:Pin>"##;
+        // the last one has no header, and nothing else
+        let none = Input::Bytes {
+            name: "x/n o.xml".into(),
+            data: br##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>"##
+                .to_vec(),
+        };
+        let other = Input::Bytes {
+            name: "x/n o.xml".into(),
+            data: format!(r##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="http://example.org/cim#">{line}</rdf:RDF>"##).into_bytes(),
+        };
+        let r = registry();
+        let all = [same("eq", line), same("ssh", pin), none, other];
+        read(&r, &all, &ReadOptions::default()).unwrap().dataset
+    };
+    let both = "SELECT ?g { GRAPH ?g { ?p ex:Pin.Line ?l . ?l ex:Line.r ?r } }";
+    assert_eq!(rows(&ds, both), ["<urn:uuid:m>"]);
+    assert_eq!(run(&ds, both, &by_file).0, NONE);
+    let names = "SELECT DISTINCT ?g { GRAPH ?g { ?s ?p ?o } }";
+    assert_eq!(rows(&ds, names), ["<file:x/n%20o.xml#2>", "<urn:uuid:m>"]);
+    let all = ["<file:eq>", "<file:ssh>", "<file:x/n%20o.xml#2>"];
+    assert_eq!(run(&ds, names, &by_file).0, all);
+    // a file without a header can be named
+    let q = "SELECT ?r { GRAPH <file:x/n%20o.xml#2> { ?l ex:Line.r ?r } }";
+    assert_eq!(rows(&ds, q), ["1.0"]);
+    let last = ds.instances().last().unwrap().id();
+    assert_eq!(graph_name(&ds, last, Graphs::Models), "file:x/n%20o.xml#2");
 }
