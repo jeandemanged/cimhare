@@ -10,7 +10,7 @@ use cimhare_meta::{Datatype, Primitive, ProfileSet, PropertyId};
 use oxrdf::{Literal, NamedNode, Variable};
 use regex::{Regex, RegexBuilder};
 use spargebra::algebra::{
-    AggregateExpression, Expression, Function, GraphPattern, OrderExpression,
+    AggregateExpression, AggregateFunction, Expression, Function, GraphPattern, OrderExpression,
     PropertyPathExpression,
 };
 use spargebra::term::{GroundTerm, NamedNodePattern, TermPattern};
@@ -27,6 +27,8 @@ pub(crate) struct Check<'v, 'd> {
     typed: bool,
     /// Properties whose value a variable is.
     variables: BTreeMap<String, BTreeSet<PropertyId>>,
+    /// Variables that are the subject of a triple, so never text.
+    subjects: BTreeSet<String>,
     /// Variables that are used as text.
     compared: Vec<(String, Use)>,
     /// Variables that are the result of `LANG`.
@@ -98,6 +100,7 @@ impl<'v, 'd> Check<'v, 'd> {
             set,
             typed: values == Values::Typed,
             variables: BTreeMap::new(),
+            subjects: BTreeSet::new(),
             compared: vec![],
             tags: BTreeSet::new(),
             prefixes,
@@ -129,8 +132,37 @@ impl<'v, 'd> Check<'v, 'd> {
             PropertyId::End(e) => self.set.end(e).local_name(),
         }
     }
+    /// What a variable is if it can only be an IRI.
+    fn iri_of(&self, variable: &str) -> Option<String> {
+        let Some(all) = self.variables.get(variable) else {
+            let object = || format!("?{variable} is an object");
+            return self.subjects.contains(variable).then(object);
+        };
+        let kind = |p: &PropertyId| match p {
+            PropertyId::End(_) => Some("an association"),
+            PropertyId::Attribute(a) => match self.set.attribute(*a).datatype() {
+                Datatype::Enumeration(_) => Some("an enumeration"),
+                _ => None,
+            },
+        };
+        // a variable that can also be text is left alone
+        if !all.iter().all(|p| kind(p).is_some()) {
+            return None;
+        }
+        let first = all.first()?;
+        Some(format!("{} is {}", self.name(*first), kind(first)?))
+    }
     /// A value that is not text is never equal to text, and no argument for text functions.
     fn used_as_text(&mut self, variable: &str, how: &Use) {
+        if let Use::Function(f) = how
+            && let Some(what) = self.iri_of(variable)
+        {
+            self.warnings.push(format!(
+                "{what}, so {f}(?{variable}) is an error for each value, not text: \
+                 write {f}(STR(?{variable}))"
+            ));
+            return;
+        }
         let Some(all) = self.variables.get(variable) else {
             return;
         };
@@ -354,6 +386,9 @@ impl<'v, 'd> Check<'v, 'd> {
                     if let NamedNodePattern::NamedNode(p) = &t.predicate {
                         self.triple(p, &mut t.object);
                     }
+                    if let TermPattern::Variable(v) = &t.subject {
+                        self.subjects.insert(v.as_str().to_owned());
+                    }
                     self.term(&mut t.subject);
                     self.term(&mut t.object);
                 }
@@ -444,10 +479,15 @@ impl<'v, 'd> Check<'v, 'd> {
                 self.pattern(inner)?;
                 for (_, a) in aggregates {
                     if let AggregateExpression::FunctionCall { name, expr, .. } = a {
-                        if let spargebra::algebra::AggregateFunction::Custom(n) = name {
+                        if let AggregateFunction::Custom(n) = name {
                             return unsupported(format!("the function {n}"));
                         }
                         self.expression(expr)?;
+                        // an error for all but text in the standard, but others join IRIs and numbers too
+                        if matches!(name, AggregateFunction::GroupConcat { .. }) {
+                            let of = vec![std::mem::replace(expr, Expression::Coalesce(vec![]))];
+                            *expr = Expression::FunctionCall(Function::Str, of);
+                        }
                     }
                 }
             }
@@ -582,12 +622,15 @@ impl<'v, 'd> Check<'v, 'd> {
                     | Function::StrAfter => self.tag_texts(all.iter_mut()),
                     _ => {}
                 }
-                if self.typed
-                    && takes_text(f)
-                    && let Some(E::Variable(v)) = all.first()
-                {
-                    let how = Use::Function(f.to_string());
-                    self.compared.push((v.as_str().to_owned(), how));
+                let texts = match f {
+                    Function::Concat => all.len(),
+                    _ => usize::from(takes_text(f)),
+                };
+                for x in all.iter().take(texts) {
+                    if let E::Variable(v) = x {
+                        let how = Use::Function(f.to_string());
+                        self.compared.push((v.as_str().to_owned(), how));
+                    }
                 }
                 let before = self.datatypes;
                 for x in all.iter_mut() {

@@ -22,6 +22,8 @@ the C ABI and the binary format.
   `cimhare codegen --shapes` puts shapes into your own packages.
 - An object whose UUID has capital letters has the IRI `urn:uuid:…`, as others have. Before it was `_…`, which is not an
   absolute IRI, and shapes on the syntax of identifiers rejected it. The letters stay as in the file.
+- Written files have names that all systems allow: `:`, `?` and others become `_`, and `NUL.xml` becomes `_NUL.xml`. Before,
+  a dataset read under a name with `:` was written as an empty file on Windows.
 - Python on Windows: a file in a folder that does not exist raises `FileNotFoundError`, and one without access
   `PermissionError`. Before, they were other kinds of `OSError`.
 

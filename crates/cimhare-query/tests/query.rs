@@ -638,6 +638,18 @@ fn warnings() {
             "write REGEX(STR(?r))",
         ),
         (
+            "SELECT ?l { ?l ext:Thing.color ?c FILTER(CONTAINS(?c, 'red')) }",
+            "Thing.color is an enumeration, so CONTAINS(?c) is an error for each value, not text: write CONTAINS(STR(?c))",
+        ),
+        (
+            "SELECT ?l { ?p ex:Pin.Line ?l FILTER(REGEX(?l, '1')) }",
+            "Pin.Line is an association",
+        ),
+        (
+            "SELECT ?l { ?l a ex:Line FILTER(STRLEN(CONCAT('x', ?l)) > 1) }",
+            "?l is an object, so CONCAT(?l)",
+        ),
+        (
             "SELECT ?l { ?l ext:Line.r ?r }",
             "there is <http://example.org/cim#Line.r>",
         ),
@@ -663,6 +675,39 @@ fn warnings() {
     // text, on one side at least
     let q = "SELECT ?l { { ?l ex:Line.r ?x } UNION { ?l ex:Thing.name ?x } FILTER(?x = 'one') }";
     assert_eq!(rows(&ds, q), ["_1"]);
+}
+
+#[test]
+fn group_concat() {
+    let ds = dataset();
+    // the standard has no value for these, but RDF4J joins them
+    for values in [Values::Typed, Values::Text] {
+        let options = QueryOptions {
+            values,
+            ..Default::default()
+        };
+        let one = |what: &str, pattern: &str| {
+            let q = format!("SELECT (GROUP_CONCAT({what}; separator='|') AS ?x) {{ {pattern} }}");
+            let (mut found, warnings) = run(&ds, &q, &options);
+            assert_eq!((found.len(), warnings.len()), (1, 0), "{q}: {warnings:?}");
+            found.remove(0)
+        };
+        assert_eq!(
+            one("?l", "?p a ex:Pin ; ex:Pin.Line ?l FILTER(?l = <#_1>)"),
+            "'_1|_1'"
+        );
+        assert_eq!(
+            one("DISTINCT ?l", "?p ex:Pin.Line ?l FILTER(?l = <#_1>)"),
+            "'_1'"
+        );
+        assert_eq!(
+            one("?c", "?l ext:Thing.color ?c"),
+            "'http://example.org/cim#Color.red'"
+        );
+        assert_eq!(one("?r", "?l ex:Line.r ?r FILTER(?l = <#_1>)"), "'1.5'");
+        assert_eq!(one("?n", "?l ex:Thing.name ?n"), "'one'");
+        assert_eq!(one("?n", "?l ex:Thing.name ?n FILTER(false)"), "''");
+    }
 }
 
 #[test]

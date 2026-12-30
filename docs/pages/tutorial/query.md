@@ -99,6 +99,9 @@ Values have the types of the profiles, so numbers are compared with numbers. Mos
 and see the values of CIM/XML as text. Queries written for them can run with text values, as above. Numbers then appear in their
 shortest form, `1.5` for `1.50`, as cimhare does not keep how a file writes them.
 
+Text functions such as `CONTAINS` and `REGEX` have no result for an object or an enumeration value, as the standard asks.
+This gives a warning too: write `CONTAINS(STR(?x), "…")`.
+
 ## What is supported
 
 | | |
@@ -110,6 +113,8 @@ shortest form, `1.5` for `1.50`, as cimhare does not keep how a file writes them
 - **Numbers** are compared by value: `1.50` in a file equals `1.5`, and `STR` gives `1.5`. Calculations keep all the
   digits of the model, also for `xsd:float`.
 - **Times** are compared by value too. `STR` writes them without zeros at the end: `15:30:00Z` for `15:30:00.000Z`.
+- **`GROUP_CONCAT`** joins values of all kinds, as if you had written `STR(?x)`. In the standard, it has no result for objects,
+  enumeration values and numbers.
 - **Language tags** match in any case, and `LANG` gives them in lower case.
 - **A prefix with two meanings** gives a warning. If you load profiles of CGMES and the Network Codes together, both use
   `cim`, for different namespaces. Declare it in the query to choose: `PREFIX cim: <http://iec.ch/TC57/CIM100#>`.

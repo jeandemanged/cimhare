@@ -29,6 +29,7 @@
 //! - Identifiers that are not IRIs, such as `_1`, stay so, also in `STR`. In a query, write `<#_1>`.
 //! - Associations are there in the direction that files write.
 //! - Headers are there: `?file a md:FullModel ; md:Model.scenarioTime ?t`.
+//! - `GROUP_CONCAT` joins the `STR` of its values, so also IRIs and numbers, which are errors in the standard.
 //! - There is no inference. `rdfs:subClassOf` of the profile set is there, so that
 //!   `?x a/rdfs:subClassOf* cim:Switch` also gives breakers, also in `GRAPH`.
 //!
