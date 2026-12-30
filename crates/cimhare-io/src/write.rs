@@ -323,9 +323,27 @@ fn file_name(source: &str, index: usize, format: Format) -> String {
     let stem = if stem.trim_matches('.').is_empty() {
         format!("instance-{}", index + 1)
     } else {
-        stem.to_owned()
+        portable(stem)
     };
     format!("{stem}.{}", format.extensions()[0])
+}
+
+/// A name that all systems can have, so that files can go from one to another. Windows is the strictest: there,
+/// `a:b` is a hidden part of the file `a`, and `NUL` is no file, also with an extension.
+fn portable(name: &str) -> String {
+    let bad = |c: char| c.is_control() || r#"<>:"|?*"#.contains(c);
+    let name = name.replace(bad, "_");
+    let first = name.split('.').next().unwrap_or("").trim_end();
+    let first = first.to_ascii_uppercase();
+    let numbered = |p: &str| {
+        let n = first.strip_prefix(p).map(|n| n.chars().collect::<Vec<_>>());
+        matches!(n.as_deref(), Some(['0'..='9' | '¹' | '²' | '³']))
+    };
+    let device = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&first.as_str());
+    match device || numbered("COM") || numbered("LPT") {
+        true => format!("_{name}"),
+        false => name,
+    }
 }
 
 /// What a write would do, without writing: which files, their headers, and the reference check. The new

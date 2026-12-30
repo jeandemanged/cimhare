@@ -2,7 +2,8 @@
 
 ## Write the files
 
-cimhare writes one file for each file of the dataset, with the same name:
+cimhare writes one file for each file of the dataset, with the same name. Characters that Windows does not allow in
+names, such as `:`, become `_` on all systems:
 
 === "Python"
 

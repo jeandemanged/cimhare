@@ -394,6 +394,47 @@ fn list(dir: &std::path::Path) -> Vec<String> {
 }
 
 #[test]
+fn names_for_all_systems() {
+    let f = |n: u32| file(&format!("  <c:Line rdf:ID=\"_{n}\"/>\n"));
+    let names = [
+        "contexts:network-id_EQ.xml",
+        r#"C:\in\a<b>"|?*.xml"#,
+        "NUL.xml",
+        "com1.EQ.xml",
+        "COM10.xml",
+        "Console été.xml",
+        "tab\there.xml",
+    ];
+    let texts: Vec<_> = (0..names.len() as u32).map(f).collect();
+    let all: Vec<_> = names
+        .iter()
+        .zip(&texts)
+        .map(|(n, t)| (*n, &t[..]))
+        .collect();
+    let dir = temp("names");
+    write_dir(&mut load(&all), &dir, &WriteOptions::default()).unwrap();
+    let mut want = [
+        "contexts_network-id_EQ.xml",
+        "a_b_____.xml",
+        "_NUL.xml",
+        "_com1.EQ.xml",
+        "COM10.xml",
+        "Console été.xml",
+        "tab_here.xml",
+    ];
+    want.sort_unstable();
+    assert_eq!(list(&dir), want);
+    std::fs::remove_dir_all(&dir).unwrap();
+    // not one over the other
+    let e = write_dir(
+        &mut load(&[("a:b", &texts[0]), ("a?b", &texts[1])]),
+        &dir,
+        &WriteOptions::default(),
+    );
+    assert!(matches!(e, Err(WriteError::SameName(n)) if n == "a_b.xml"));
+}
+
+#[test]
 fn directories_and_zips() {
     let f = |n: u32| file(&format!("  <c:Line rdf:ID=\"_{n}\"/>\n"));
     let (a, b, c) = (f(1), f(2), f(3));
