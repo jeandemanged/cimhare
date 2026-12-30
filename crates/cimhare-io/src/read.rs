@@ -4,7 +4,10 @@ use crate::fill::{Fill, Head, Id};
 use crate::input::{self, Source};
 use crate::{DifferenceConflict, DifferenceOptions, Format, cimxml, difference, ttl};
 use cimhare_meta::{ProfileSet, Registry, SourceLocation};
-use cimhare_store::{BinaryError, Dataset, InstanceBuilder, InstanceId, Loader, Misfit, Problem};
+use cimhare_store::{
+    BinaryError, Dataset, InstanceBuilder, InstanceId, InstanceInfo, Loader, Misfit, Problem,
+};
+use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -134,7 +137,9 @@ pub fn read(
     let first = InstanceId::from_index(0);
     let steps = plan(vec![], first, &sources, &heads, &differences, set, options)?;
     let differences = difference::read(&sources, differences, set, options)?;
-    let (parts, warnings) = fill_all(&sources, heads, set, options)?;
+    let same = same_models(&[], &sources, &heads, options)?;
+    let (parts, mut warnings) = fill_all(&sources, heads, set, options)?;
+    warnings.extend(same);
     let mut loaded = finish(Loader::new(Arc::clone(set)), parts, warnings);
     apply_differences(&mut loaded, differences, steps, options)?;
     Ok(loaded)
@@ -215,7 +220,10 @@ fn more(
             options,
         )?;
         let differences = difference::read(sources, differences, set, options)?;
-        let (parts, warnings) = fill_all(sources, heads, set, options)?;
+        let known: Vec<_> = dataset.instances().map(|i| i.info()).collect();
+        let same = same_models(&known, sources, &heads, options)?;
+        let (parts, mut warnings) = fill_all(sources, heads, set, options)?;
+        warnings.extend(same);
         Ok((parts, warnings, differences, steps))
     };
     let ids = dataset.id_count();
@@ -329,6 +337,45 @@ pub(crate) fn read_head(
         Format::Turtle | Format::TriG => s.open(|r| ttl::head(&s.name, r)),
         Format::Binary => Err(ReadError::WholeDataset(s.name.clone())),
     }
+}
+
+/// Files that have the model id of an earlier one. They are read, but are the same model for all that refers to it.
+fn same_models(
+    loaded: &[&InstanceInfo],
+    sources: &[Source<'_>],
+    heads: &[(usize, Head)],
+    options: &ReadOptions,
+) -> Result<Vec<Warning>, ReadError> {
+    let mut known: HashMap<&str, &str> = HashMap::new();
+    for i in loaded {
+        if let Some(id) = i.model.as_deref().filter(|m| !m.is_empty()) {
+            known.entry(difference::key(id)).or_insert(&i.name);
+        }
+    }
+    let mut out = vec![];
+    for (i, h) in heads {
+        let name = h.name.as_deref().unwrap_or(&sources[*i].name);
+        let Some(header) = &h.header else { continue };
+        let Id::Iri(id, _) = &header.id else { continue };
+        let Some(other) = known.get(difference::key(id)) else {
+            known.insert(difference::key(id), name);
+            continue;
+        };
+        let w = Warning {
+            kind: WarningKind::SameModel,
+            location: SourceLocation {
+                source: name.into(),
+                line: header.line,
+            },
+            message: format!("{other} has the same model id, {id}"),
+            count: 1,
+        };
+        if options.mode == Mode::Strict {
+            return Err(ReadError::Strict(w));
+        }
+        out.push(w);
+    }
+    Ok(out)
 }
 
 fn fill_all(
@@ -539,6 +586,10 @@ pub enum WarningKind {
     NoIdentifier,
     /// The file writes the end of an association that should not be exchanged.
     WrongEnd,
+    /// A property has more values than the profiles of the file allow. All are kept.
+    TooManyValues,
+    /// The dataset has another file with the same model id.
+    SameModel,
 }
 
 fn first(all: &[Misfit]) -> String {

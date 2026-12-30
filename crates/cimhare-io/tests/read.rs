@@ -259,6 +259,94 @@ fn repairs() {
     assert_eq!(sevens(ds).len(), 2);
 }
 
+/// More values than the profiles allow.
+#[test]
+fn too_many_values() {
+    let line = |body: &str| format!(r##"<c:Line rdf:ID="_a">{body}</c:Line>"##);
+    let pin = |body: &str| format!(r##"<c:Pin rdf:ID="_p">{body}</c:Pin>"##);
+    let to = |id: &str| format!(r##"<c:Pin.Line rdf:resource="#{id}"/>"##);
+    let color = r##"<c:Thing.color rdf:resource="http://example.org/cim#Color.red"/>"##;
+    let blue = color.replace("red", "blue");
+    let many = |body: &str| -> Vec<(u32, usize, String)> {
+        let l = load(&file(body));
+        let all = l.warnings.iter().filter(|w| w.kind == TooManyValues);
+        all.map(|w| (w.location.line, w.count, w.message.clone()))
+            .collect()
+    };
+    let r = |x: &str| format!("<c:Line.r>{x}</c:Line.r>");
+    let two = many(&pin(&(to("_a") + "\n" + &to("_b"))));
+    assert_eq!(two.len(), 1);
+    assert_eq!((two[0].0, two[0].1), (5, 1), "{two:?}");
+    assert_eq!(
+        two[0].2,
+        format!("_p has more values of {NS}Pin.Line than the profiles allow, which is 1")
+    );
+    // three are two too many, also in another element of the same object
+    let three =
+        pin(&(to("_a") + &to("_b"))) + &pin(&to("_c")).replace("rdf:ID=\"", "rdf:about=\"#");
+    assert_eq!(many(&three)[0].1, 2);
+    // attributes, also if one of the values is not valid
+    for (a, b) in [("1", "2"), ("abc", "2"), ("1", "abc")] {
+        assert_eq!(many(&line(&(r(a) + &r(b)))).len(), 1, "{a} {b}");
+    }
+    let compound = "<c:Line.address><c:Address/></c:Line.address>".repeat(2);
+    assert_eq!(many(&line(&compound)).len(), 1);
+    // the same value again is no other value, and some have many
+    for body in [
+        line(&(r("1") + &r("1.0"))),
+        pin(&(to("_a") + &to("_a"))),
+        pin(&to("_a")) + &pin(&to("_b")).replace("_p", "_q"),
+        line(&(color.to_owned() + &blue)),
+    ] {
+        assert!(many(&body).is_empty(), "{body} {:?}", many(&body));
+    }
+    // all are kept
+    let l = load(&file(&pin(&(to("_a") + &to("_b")))));
+    let p = l.dataset.object("_p").unwrap();
+    assert_eq!(p.referrers().count(), 0);
+    let end = p
+        .class()
+        .unwrap()
+        .all_ends()
+        .find(|e| e.local_name() == "Pin.Line");
+    assert_eq!(p.targets(end.unwrap().id()).count(), 2);
+}
+
+/// Files with one model id, which is a mistake.
+#[test]
+fn same_model() {
+    let text = file("");
+    let read = |names: &[&str]| {
+        let all: Vec<_> = names.iter().map(|n| bytes(n, text.clone())).collect();
+        cimhare_io::read(&registry(), &all, &ReadOptions::default()).unwrap()
+    };
+    let l = read(&["a.xml", "b.xml", "c.xml"]);
+    let found = |l: &Loaded| -> Vec<String> {
+        let all = l.warnings.iter().filter(|w| w.kind == SameModel);
+        all.map(ToString::to_string).collect()
+    };
+    let all = found(&l);
+    assert_eq!(all.len(), 2, "{all:?}");
+    let want = "a.xml has the same model id, urn:uuid:aaaaaaaa-56ba-4979-b8de-064025a6b4da";
+    assert!(all[0].contains("b.xml") && all[0].contains(want), "{all:?}");
+    // with one that is there already
+    let l = read_more(
+        read(&["a.xml"]).dataset,
+        &[bytes("b.xml", text.clone())],
+        &ReadOptions::default(),
+    );
+    let l = l.unwrap();
+    assert_eq!(found(&l).len(), 1);
+    // but not with one that was removed
+    let mut ds = read(&["a.xml"]).dataset;
+    let a = ds.instances().next().unwrap().id();
+    let mut e = ds.edit();
+    e.remove_instance(a).unwrap();
+    e.commit().unwrap();
+    let l = read_more(ds, &[bytes("b.xml", text.clone())], &ReadOptions::default()).unwrap();
+    assert!(found(&l).is_empty());
+}
+
 #[test]
 fn strict_mode_stops_at_the_first_repair() {
     let o = ReadOptions {
@@ -596,7 +684,8 @@ fn more_files_and_threads() {
             l.warnings.len(),
             l.dataset.objects().count()
         ),
-        (7, 2, 7)
+        // the property and the model id, which all these files have
+        (7, 4, 7)
     );
     assert_eq!(l.dataset.object_by_id(id).iri(), "_3");
 }

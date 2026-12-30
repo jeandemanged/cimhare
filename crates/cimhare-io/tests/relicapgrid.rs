@@ -577,6 +577,8 @@ fn nc_files() {
         "NoHeader",
         "NoIdentifier",
         "WrongEnd",
+        // a trigger with two stages
+        "TooManyValues",
     ];
     for k in kinds.keys() {
         assert!(expected.contains(&k.as_str()), "{k}");
