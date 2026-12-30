@@ -562,7 +562,7 @@ impl Dataset {
         Subscription::new(&self.data, callback)
     }
     /// Runs a SPARQL query, `SELECT` or `ASK`.
-    #[pyo3(signature = (text, *, instances=None, timeout=None, values="typed"))]
+    #[pyo3(signature = (text, *, instances=None, timeout=None, values="typed", graphs="models"))]
     fn query(
         &self,
         py: Python<'_>,
@@ -570,8 +570,10 @@ impl Dataset {
         instances: Option<Vec<Py<Instance>>>,
         timeout: Option<f64>,
         values: &str,
+        graphs: &str,
     ) -> PyResult<crate::query::QueryResult> {
-        crate::query::run(py, &self.data, text, instances, timeout, values)
+        let graphs = crate::query::graphs(graphs)?;
+        crate::query::run(py, &self.data, text, instances, timeout, values, graphs)
     }
     /// Checks the dataset with SHACL shapes.
     #[allow(clippy::too_many_arguments)]
@@ -829,6 +831,16 @@ impl Instance {
     #[getter]
     fn name(&self, py: Python<'_>) -> PyResult<String> {
         self.with(py, |i| i.info().name.clone())
+    }
+    /// Name of the named graph that the file is in.
+    #[pyo3(signature = (graphs="models"))]
+    fn graph_name(&self, py: Python<'_>, graphs: &str) -> PyResult<Py<PyAny>> {
+        let graphs = crate::query::graphs(graphs)?;
+        let id = self.id;
+        let name = self
+            .data
+            .with(py, |ds, _| cimhare::query::graph_name(ds, id, graphs))?;
+        crate::value::Out::Iri(name).into_python(py, &self.data)
     }
     /// Whether it is no longer in the dataset.
     #[getter]

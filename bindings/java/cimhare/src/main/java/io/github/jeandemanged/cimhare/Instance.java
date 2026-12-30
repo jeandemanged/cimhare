@@ -31,6 +31,18 @@ public final class Instance {
     public String name() {
         return name;
     }
+    /** Name of the named graph that the file is in, for {@link Dataset#query}: see {@link QueryOptions.Graphs}. */
+    public Iri graphName(QueryOptions.Graphs graphs) {
+        try (var arena = Arena.ofConfined()) {
+            var out = arena.allocate(Native.STR);
+            Native.invoke(Native.instance_graph_name, dataset.pointer(), id, graphs == QueryOptions.Graphs.FILES, out);
+            return new Iri(Native.text(out));
+        }
+    }
+    /** The same by default: the IRI of its model, or the name of the file as an IRI if it has none. */
+    public Iri graphName() {
+        return graphName(QueryOptions.Graphs.MODELS);
+    }
     /**
      * Whether the file is no longer in the dataset, after {@link Dataset#remove}. It keeps its name and header, but
      * changing or writing it is an error.

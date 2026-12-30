@@ -98,7 +98,7 @@ typedef enum cimhare_type {
    */
   CIMHARE_TYPE_BOOLEAN = 3,
   /**
-   * Text. Also dates, durations and IRIs.
+   * Text. Also dates, durations and `xsd:anyURI`.
    */
   CIMHARE_TYPE_TEXT = 4,
   /**
@@ -118,8 +118,8 @@ typedef enum cimhare_type {
    */
   CIMHARE_TYPE_INVALID = 8,
   /**
-   * IRI of something that is not an object, or `_:` and a label for something without one. Only in results
-   * of queries.
+   * IRI of something that is not an object, or `_:` and a label for something without one. In results
+   * of queries, and what the profiles do not declare.
    */
   CIMHARE_TYPE_IRI = 9,
 } cimhare_type;
@@ -865,7 +865,8 @@ typedef struct cimhare_value {
    */
   bool boolean;
   /**
-   * For `OBJECT`.
+   * For `OBJECT`: its id. For `ENUMERATION`: the id of the literal, for `cimhare_literal_describe`; it is not
+   * read when a value is set.
    */
   uint32_t object;
   /**
@@ -881,7 +882,7 @@ typedef struct cimhare_value {
    */
   int64_t integer;
   /**
-   * For `TEXT`, `ENUMERATION` and `INVALID`.
+   * For `TEXT`, `ENUMERATION`, `IRI` and `INVALID`.
    */
   struct cimhare_str text;
   /**
@@ -1481,6 +1482,11 @@ typedef struct cimhare_query_options {
    * All values are `xsd:string`, for queries written for stores that do not know the profiles.
    */
   bool text_values;
+  /**
+   * Named graphs are the files, with names such as `file:EQ.xml`, and not the models, see
+   * `cimhare_instance_graph_name`.
+   */
+  bool graphs_of_files;
 } cimhare_query_options;
 
 /**
@@ -1521,7 +1527,7 @@ typedef struct cimhare_result_values {
   const uint8_t *kinds;
   /**
    * Per row: the integer, 0 or 1 for a Boolean, the bits of the `double` for a Float, the id of an
-   * object. For `TEXT`, the number of bytes of the text; the language follows it, if there is one.
+   * object, or of a literal for `ENUMERATION`. For `TEXT`, the number of bytes of the text; the language follows it, if there is one.
    */
   const int64_t *values;
   /**
@@ -2144,6 +2150,15 @@ enum cimhare_status cimhare_instances(const struct cimhare_dataset *dataset,
 enum cimhare_status cimhare_instance_is_removed(const struct cimhare_dataset *dataset,
                                                 uint32_t instance,
                                                 bool *out);
+
+/**
+ * Name of the named graph that a file is in, for queries: the id of its model, or its name as an IRI, such as
+ * `file:EQ.xml`, if it has none or if `graphs_of_files`. See `cimhare_query_options`.
+ */
+enum cimhare_status cimhare_instance_graph_name(const struct cimhare_dataset *dataset,
+                                                uint32_t instance,
+                                                bool graphs_of_files,
+                                                struct cimhare_str *out);
 
 /**
  * The files that have a profile, given by URI or keyword (`EQ`), in load order.

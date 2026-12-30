@@ -75,6 +75,41 @@ can be queried too:
     --8<-- "QueryTest.java:files"
     ```
 
+Files that have the same model id are one graph, and a file without a header has its name as the IRI. To have one graph
+for each file, ask for graphs of files. Their IRIs are the names of the files, such as `file:EQ.xml`:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_query.py:graphs"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "QueryTest.java:graphs"
+    ```
+
+If two files have the same name, the second one is `file:EQ.xml#2`.
+
+## Text, IRIs and enumeration values
+
+A result tells objects, enumeration values, other IRIs and text apart:
+
+=== "Python"
+
+    ```python
+    --8<-- "test_query.py:types"
+    ```
+
+=== "Java"
+
+    ```java
+    --8<-- "QueryTest.java:types"
+    ```
+
+## Subclasses
+
 The class hierarchy comes from the profiles, not from a file, so only queries that name `rdfs:subClassOf` find it:
 
 - `?x a/rdfs:subClassOf* cim:Switch` finds all switches, also inside `GRAPH`.

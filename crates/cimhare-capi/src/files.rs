@@ -7,6 +7,7 @@ use crate::*;
 use cimhare::binding::SaidValue;
 use cimhare::io::DifferenceConflict;
 use cimhare::meta::ProfileId;
+use cimhare::query::{Graphs, graph_name};
 use cimhare::store::{InstanceId, Object};
 
 /// A file, with its model header. Text of the header is as in the file.
@@ -122,6 +123,29 @@ pub unsafe extern "C" fn cimhare_instance_is_removed(
         d.with(|ds| {
             // one whose addition was undone has no id any more
             out.write(ds.is_removed(InstanceId::from_index(instance)));
+            Ok(())
+        })
+    })
+}
+/// Name of the named graph that a file is in, for queries: the id of its model, or its name as an IRI, such as
+/// `file:EQ.xml`, if it has none or if `graphs_of_files`. See `cimhare_query_options`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cimhare_instance_graph_name(
+    dataset: *const cimhare_dataset,
+    instance: u32,
+    graphs_of_files: bool,
+    out: *mut cimhare_str,
+) -> cimhare_status {
+    call(|keep| {
+        // SAFETY: the caller follows the rules at the top of the header
+        let (d, out) = unsafe { (get(dataset)?, result(out)?) };
+        d.with(|ds| {
+            let graphs = match graphs_of_files {
+                true => Graphs::Files,
+                false => Graphs::Models,
+            };
+            let name = graph_name(ds, instance_id(ds, instance)?, graphs);
+            out.write(keep.text(&name));
             Ok(())
         })
     })

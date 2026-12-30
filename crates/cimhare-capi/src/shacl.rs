@@ -205,7 +205,10 @@ fn cell(keep: &mut Keep, ds: &Dataset, c: &Cell) -> cimhare_value {
             v.language = keep.text(language);
             cimhare_type::Text
         }
-        Cell::Literal(_) => cimhare_type::Enumeration,
+        Cell::Literal(l) => {
+            v.object = l.index();
+            cimhare_type::Enumeration
+        }
         Cell::Iri(_) | Cell::Blank(_) => cimhare_type::Iri,
         _ => cimhare_type::Text,
     };

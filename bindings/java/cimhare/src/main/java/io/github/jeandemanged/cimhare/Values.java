@@ -34,7 +34,8 @@ final class Values {
             case Native.T_INTEGER -> v.integer();
             case Native.T_BOOLEAN -> v.bool();
             case Native.T_TEXT -> v.language() == null ? v.text() : new LangString(v.text(), v.language());
-            case Native.T_ENUMERATION -> new Literal(v.text());
+            case Native.T_ENUMERATION -> new Literal(v.text(), ds.profiles().literalInfo(v.object()).iri());
+            case Native.T_IRI -> Iri.of(v.text());
             case Native.T_OBJECT -> ds.object(v.object());
             case Native.T_COMPOUND -> {
                 var parts = new LinkedHashMap<String, Object>();
@@ -82,6 +83,10 @@ final class Values {
                 v.set(JAVA_INT, 0, Native.T_TEXT);
                 v.asSlice(32, 16).copyFrom(Native.str(arena, s.text()));
                 v.asSlice(48, 16).copyFrom(Native.str(arena, s.language()));
+            }
+            case Iri i -> {
+                v.set(JAVA_INT, 0, Native.T_TEXT);
+                v.asSlice(32, 16).copyFrom(Native.str(arena, i.value()));
             }
             case CharSequence s -> {
                 v.set(JAVA_INT, 0, Native.T_TEXT);

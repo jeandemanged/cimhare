@@ -10,6 +10,7 @@ the C ABI and the binary format.
   and the crate `cimhare-query`. `SELECT` and `ASK` of SPARQL 1.1 run on the dataset itself, with the types of the
   profiles, and give objects and numbers. A result warns about parts of the query that cannot match, and goes to Arrow
   in Python. With text values, queries written for stores that do not know the profiles run as they are.
+  Named graphs are the models, or the files by name.
 - SHACL validation: `ds.validate(shapes)` in Python and Java, with `load_shapes` and `Shapes.load`; `cimhare validate` on
   the command line; `cimhare_shapes_load` and `cimhare_validate` in C; and the crate `cimhare-shacl`. Shapes run on what
   they are for: one file, the model of an operator, or the merged model. Rules and targets in
@@ -22,6 +23,12 @@ the C ABI and the binary format.
   `cimhare codegen --shapes` puts shapes into your own packages.
 - An object whose UUID has capital letters has the IRI `urn:uuid:…`, as others have. Before it was `_…`, which is not an
   absolute IRI, and shapes on the syntax of identifiers rejected it. The letters stay as in the file.
+- Reading warns if a file gives more values than the profiles allow (`TooManyValues`), such as two `TieFlow.Terminal`, and
+  if two files have the same model id (`SameModel`). With `strict`, both are errors.
+- `get_all` (Java: `getAll`, C: `cimhare_get_all`) also gives the targets of an association, from both sides, each with the
+  file that says it.
+- Values of enumerations have their full IRI: in Python they are an `EnumValue`, a `str` with `iri`; in Java `Literal` has
+  `iri()`; in C `object` is the id of the literal. An IRI that is not of an object is an `Iri`, in Python also a `str`.
 - Written files have names that all systems allow: `:`, `?` and others become `_`, and `NUL.xml` becomes `_NUL.xml`. Before,
   a dataset read under a name with `:` was written as an empty file on Windows.
 - Python on Windows: a file in a folder that does not exist raises `FileNotFoundError`, and one without access

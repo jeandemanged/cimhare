@@ -78,6 +78,7 @@ for both.
 | `--expression SPARQL` | The query itself. |
 | `--csv` | Print rows as CSV, with the names in the first line. |
 | `--text` | See all values as text, for queries written for stores that do not know the profiles. |
+| `--graphs-of-files` | `GRAPH ?g { … }` takes one file, by its name as an IRI (`file:EQ.xml`), not one model by its id. |
 | `--timeout SECONDS` | Give up after this time, with exit code 2. |
 
 ## `cimhare validate`

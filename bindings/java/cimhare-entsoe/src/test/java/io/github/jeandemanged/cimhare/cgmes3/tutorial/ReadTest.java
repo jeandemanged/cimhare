@@ -122,10 +122,14 @@ class ReadTest extends MicroGrid {
                     .filter(l -> l.r() == 5.203).findFirst().orElseThrow();
             assertEquals(List.of(5.203, 5.3), line.getAll("r").stream().map(CimObject.Given::value).toList());
 
-            // targets() gives all targets of a link
+            // the same for links
             TieFlow flow = ds.tieFlow("90c53a07-7065-4faa-b12a-f80185d56fa5");
-            assertEquals(2, flow.targets("Terminal").size());
-            assertEquals(flow.terminal(), flow.targets("Terminal").get(0));
+            assertEquals(2, flow.getAll("Terminal").size());
+            assertEquals(flow.terminal(), flow.getAll("Terminal").get(0).value());
+
+            // a warning for each
+            assertEquals(List.of("TooManyValues", "TooManyValues"),
+                    ds.warnings().stream().map(Warning::kind).toList());
         }
         // --8<-- [end:repeated]
     }

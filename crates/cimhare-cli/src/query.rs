@@ -4,7 +4,7 @@
 
 use crate::show::{self, count, csv};
 use crate::{Common, Failure, Outcome};
-use cimhare::query::{Answer, Cell, QueryOptions, Rows, Values, query};
+use cimhare::query::{Answer, Cell, Graphs, QueryOptions, Rows, Values, query};
 use cimhare::store::Dataset;
 use clap::Args;
 use serde_json::{Value as Json, json};
@@ -31,6 +31,9 @@ pub(crate) struct Options {
     /// See all values as text, for queries written for stores that do not know the profiles
     #[arg(long)]
     text: bool,
+    /// `GRAPH ?g { … }` takes files by name (`file:EQ.xml`), not models by id
+    #[arg(long)]
+    graphs_of_files: bool,
     /// Give up after this time
     #[arg(long, value_name = "SECONDS")]
     timeout: Option<f64>,
@@ -62,6 +65,10 @@ pub(crate) fn run(o: &Options, common: &Common, out: &mut dyn Write) -> Result<O
         values: match o.text {
             true => Values::Text,
             false => Values::Typed,
+        },
+        graphs: match o.graphs_of_files {
+            true => Graphs::Files,
+            false => Graphs::Models,
         },
         ..QueryOptions::default()
     };

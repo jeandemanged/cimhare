@@ -102,7 +102,8 @@ public final class QueryResult extends AbstractList<Row> implements RandomAccess
                 int end = from + (int) v;
                 yield end == to ? c.text(from, to) : new LangString(c.text(from, end), c.text(end, to));
             }
-            default -> c.text(from, to);
+            case Native.T_ENUMERATION -> new Literal(c.text(from, to), dataset.profiles().literalInfo((int) v).iri());
+            default -> Iri.of(c.text(from, to));
         };
     }
     /** Whether the answers are the same, or the rows. */

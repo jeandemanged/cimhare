@@ -138,7 +138,8 @@ To refuse such files instead, read in strict mode. The first mistake is then an 
 ## Values that a file repeats
 
 A file can give two values where the profiles allow one, for example a line with two resistances, or a tie flow with
-two terminals. cimhare keeps them all and writes them all back. The method of the property gives the first one:
+two terminals. cimhare keeps them all, writes them all back, and gives a warning. The method of the property gives the
+first one:
 
 === "Python"
 
@@ -152,8 +153,11 @@ two terminals. cimhare keeps them all and writes them all back. The method of th
     --8<-- "ReadTest.java:repeated"
     ```
 
-Reading gives no warning about this. [Validation](validate.md) reports each of them. If several files give a value, see
+The limit is the one of the profiles of the file. If several files give a value, that is no mistake of one of them: see
 [chapter 8](files.md#when-several-files-give-a-value).
+
+Two files with the same model id give a `SameModel` warning. Often one of them was read twice, or a new version kept
+the id of the old one.
 
 ## Read with other profiles
 

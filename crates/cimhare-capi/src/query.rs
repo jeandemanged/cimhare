@@ -4,7 +4,7 @@
 
 use crate::support::*;
 use crate::*;
-use cimhare::query::{self, Answer, Cell, QueryError, QueryOptions, Rows, Values};
+use cimhare::query::{self, Answer, Cell, Graphs, QueryError, QueryOptions, Rows, Values};
 use cimhare::store::Dataset;
 use std::time::Duration;
 
@@ -20,6 +20,9 @@ pub struct cimhare_query_options {
     pub timeout: f64,
     /// All values are `xsd:string`, for queries written for stores that do not know the profiles.
     pub text_values: bool,
+    /// Named graphs are the files, with names such as `file:EQ.xml`, and not the models, see
+    /// `cimhare_instance_graph_name`.
+    pub graphs_of_files: bool,
 }
 /// 0 means no limit.
 pub(crate) fn time_limit(seconds: f64) -> Result<Option<Duration>, crate::support::Failure> {
@@ -69,7 +72,7 @@ pub struct cimhare_result_values {
     /// `IRI`.
     pub kinds: *const u8,
     /// Per row: the integer, 0 or 1 for a Boolean, the bits of the `double` for a Float, the id of an
-    /// object. For `TEXT`, the number of bytes of the text; the language follows it, if there is one.
+    /// object, or of a literal for `ENUMERATION`. For `TEXT`, the number of bytes of the text; the language follows it, if there is one.
     pub values: *const i64,
     /// Text of row `i`: `text[offsets[i]]` up to `text[offsets[i + 1]]`.
     pub offsets: *const i64,
@@ -110,7 +113,10 @@ impl Cells {
                 Some(Cell::Integer(x)) => (cimhare_type::Integer, *x),
                 Some(Cell::Boolean(x)) => (cimhare_type::Boolean, i64::from(*x)),
                 Some(Cell::Object(o)) => (cimhare_type::Object, o.index() as i64),
-                Some(l @ Cell::Literal(_)) => (cimhare_type::Enumeration, write(&l.text(ds))),
+                Some(cell @ Cell::Literal(l)) => {
+                    write(&cell.text(ds));
+                    (cimhare_type::Enumeration, i64::from(l.index()))
+                }
                 Some(i @ (Cell::Iri(_) | Cell::Blank(_))) => {
                     (cimhare_type::Iri, write(&i.text(ds)))
                 }
@@ -154,6 +160,9 @@ pub unsafe extern "C" fn cimhare_query(
                 options.timeout = time_limit(o.timeout)?;
                 if o.text_values {
                     options.values = Values::Text;
+                }
+                if o.graphs_of_files {
+                    options.graphs = Graphs::Files;
                 }
             }
             let found = query::query(ds, query, &options)?;

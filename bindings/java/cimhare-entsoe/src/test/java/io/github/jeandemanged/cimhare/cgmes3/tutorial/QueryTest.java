@@ -101,6 +101,45 @@ class QueryTest extends MicroGrid {
     }
 
     @Test
+    void graphs() {
+        try (var ds = belgium()) {
+            // --8<-- [start:graphs]
+            String query = "SELECT DISTINCT ?file { GRAPH ?file { ?machine cim:RotatingMachine.p ?p } }";
+            var files = QueryOptions.Graphs.FILES;
+            QueryResult rows = ds.query(query, QueryOptions.defaults().withGraphs(files));
+
+            // the graph of a file, to find it in the result or to use it in a query
+            Instance ssh = ds.instance("SSH");
+            assertTrue(ssh.graphName(files).value().endsWith("20210325T1530Z_1D_BE_SSH_001.xml"));
+            assertEquals(1, rows.size());
+            assertEquals(ssh.graphName(files), rows.get(0).get("file"));
+            // --8<-- [end:graphs]
+        }
+    }
+
+    @Test
+    void types() {
+        try (var ds = belgium()) {
+            // --8<-- [start:types]
+            Row row = ds.query("""
+                    SELECT ?name ?kind ?class {
+                        ?machine cim:SynchronousMachine.operatingMode ?kind ; cim:IdentifiedObject.name ?name ; a ?class
+                    }
+                    """).get(0);
+
+            assertInstanceOf(String.class, row.get("name"));
+            Literal kind = assertInstanceOf(Literal.class, row.get("kind"));
+            assertEquals("SynchronousMachineOperatingMode.generator", kind.literal());
+            assertEquals("http://iec.ch/TC57/CIM100#SynchronousMachineOperatingMode.generator", kind.iri());
+            assertEquals(new Iri("http://iec.ch/TC57/CIM100#SynchronousMachine"), row.get("class"));
+
+            // or each of them as text
+            assertEquals("SynchronousMachineOperatingMode.generator", row.getString("kind"));
+            // --8<-- [end:types]
+        }
+    }
+
+    @Test
     void warnings() {
         try (var ds = belgium()) {
             // --8<-- [start:warnings]
