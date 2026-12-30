@@ -1003,8 +1003,9 @@ class Object:
 
     def is_a(self, class_name: ClassName) -> bool:
         """Whether the class is this one or a subclass of it."""
-    def get_all(self, name: PropertyName) -> list[tuple[Instance, Scalar]]:
-        """Every value of an attribute, with the file that gives it."""
+    def get_all(self, name: PropertyName) -> list[tuple[Instance, Any]]:
+        """Every value of an attribute, or target of an association in either direction, with the file that gives
+        it. Also those that a file has too many of, such as a second `TieFlow.Terminal`."""
     def set_in(self, instance: Instance, name: PropertyName, value: Scalar) -> None:
         """Sets a property in a given file, if `obj.name = value` cannot choose one. The file does not have
         to describe the object yet. For associations with several targets, use `add`."""

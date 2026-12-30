@@ -110,6 +110,8 @@ def test_objects(ds, profiles):
     assert line.is_resolved and [i.name for i in line.instances] == ["input-1", "input-2"]
     assert {"r", "Pins", "iri", "to_dict"} <= set(dir(line)) and repr(line) == "<Line _1>"
     assert [(i.name, v) for i, v in line.get_all("name")] == [("input-1", "één"), ("input-2", "other")]
+    assert sorted((i.name, p.iri) for i, p in line.get_all("Pins")) == [("input-1", "_p"), ("input-2", "_r")]
+    assert ds["_p"].get_all("Line") == [(ds.instances[0], line)]
     assert set(line.referrers()) == {("Pin.Line", ds["_p"]), ("Pin.Line", ds["_r"])}
     with pytest.raises(AttributeError, match="Line has no \"R\"; similar: r"):
         line.R

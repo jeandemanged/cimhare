@@ -165,7 +165,8 @@ pub unsafe extern "C" fn cimhare_object_instances(
         })
     })
 }
-/// Every value of an attribute, with the file that gives it: `values[i]` is from `instances.ptr[i]`.
+/// Every value of an attribute, or target of an association in either direction, with the file that gives it:
+/// `values[i]` is from `instances.ptr[i]`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cimhare_get_all(
     dataset: *const cimhare_dataset,
@@ -180,13 +181,24 @@ pub unsafe extern "C" fn cimhare_get_all(
         d.with(|ds| {
             let set = ds.profile_set();
             let o = ds.object_by_id(object_id(ds, object)?);
-            let PropertyId::Attribute(a) = property_id(set, property)? else {
-                return Err(argument("the property is not an attribute"));
-            };
             let (mut from, mut all) = (vec![], vec![]);
-            for (i, v) in o.get_all(a) {
-                from.push(i.index() as u32);
-                all.push(keep.value(set, v)?);
+            match property_id(set, property)? {
+                PropertyId::Attribute(a) => {
+                    for (i, v) in o.get_all(a) {
+                        from.push(i.index() as u32);
+                        all.push(keep.value(set, v)?);
+                    }
+                }
+                PropertyId::End(e) => {
+                    for (i, t) in o.targets_all(e) {
+                        from.push(i.index() as u32);
+                        all.push(cimhare_value {
+                            value_type: cimhare_type::Object as u32,
+                            object: t.id().index() as u32,
+                            ..cimhare_value::NONE
+                        });
+                    }
+                }
             }
             files.write(keep.ids(from));
             values.write(keep.list(all));

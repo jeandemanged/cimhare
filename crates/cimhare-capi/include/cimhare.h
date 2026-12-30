@@ -2160,7 +2160,8 @@ enum cimhare_status cimhare_object_instances(const struct cimhare_dataset *datas
                                              struct cimhare_ids *out);
 
 /**
- * Every value of an attribute, with the file that gives it: `values[i]` is from `instances.ptr[i]`.
+ * Every value of an attribute, or target of an association in either direction, with the file that gives it:
+ * `values[i]` is from `instances.ptr[i]`.
  */
 enum cimhare_status cimhare_get_all(const struct cimhare_dataset *dataset,
                                     uint32_t object,

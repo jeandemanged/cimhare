@@ -9,7 +9,7 @@ use crate::shared::{Data, Member, Shared};
 use crate::value::{Out, dict, gather, new_value};
 use cimhare::binding::{self, Change, ModelError, NewValue, SaidValue};
 use cimhare::columns::{self, Column, Values};
-use cimhare::meta::{AttrId, ClassId, EndId, PropertyId};
+use cimhare::meta::{ClassId, EndId, PropertyId};
 use cimhare::names::{self, NameError};
 use cimhare::store::{self, Dataset, InstanceId, ObjectId};
 use numpy::PyArray1;
@@ -285,13 +285,6 @@ impl Object {
         let changes = changes_for(&self.data, (self.id, class), name, value, instance, or)?;
         apply(&self.data, py, changes).map(|_| ())
     }
-    fn attribute(&self, py: Python<'_>, name: &str) -> PyResult<AttrId> {
-        let found = self.with(py, |_, o| member(&self.data, o, name))?;
-        match found.map_err(|m| m.error(errors::key))? {
-            Member::Attribute(a) => Ok(a),
-            _ => Err(PyValueError::new_err(format!("{name} is not an attribute"))),
-        }
-    }
 }
 #[pymethods]
 impl Object {
@@ -390,14 +383,21 @@ impl Object {
             o.class().is_some_and(|c| c.is_a(id))
         })
     }
-    /// Every value of an attribute, with the file that gives it.
+    /// Every value of an attribute or target of an association, with the file that gives it.
     fn get_all(&self, name: &Bound<'_, PyAny>) -> PyResult<Vec<(Instance, Py<PyAny>)>> {
         let py = name.py();
         let name = Property::single(name)?;
-        let a = self.attribute(py, &name)?;
-        let all: Vec<_> = self.with(py, |ds, o| {
-            let set = ds.profile_set();
-            o.get_all(a).map(|(i, v)| (i, Out::of(set, v))).collect()
+        let found = self.with(py, |_, o| member(&self.data, o, &name))?;
+        let property = found.map_err(|m| m.error(errors::key))?;
+        let all: Vec<_> = self.with(py, |ds, o| match property {
+            Member::Attribute(a) => {
+                let set = ds.profile_set();
+                o.get_all(a).map(|(i, v)| (i, Out::of(set, v))).collect()
+            }
+            Member::One(e) | Member::Many(e, _) => {
+                let all = o.targets_all(e);
+                all.map(|(i, t)| (i, Out::Object(t.id()))).collect()
+            }
         })?;
         all.into_iter()
             .map(|(i, v)| Ok((Instance::new(&self.data, i), v.into_python(py, &self.data)?)))

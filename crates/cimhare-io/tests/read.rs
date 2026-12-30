@@ -309,7 +309,14 @@ fn too_many_values() {
         .unwrap()
         .all_ends()
         .find(|e| e.local_name() == "Pin.Line");
-    assert_eq!(p.targets(end.unwrap().id()).count(), 2);
+    let end = end.unwrap().id();
+    assert_eq!(p.targets(end).count(), 2);
+    let iris = |all: Vec<(InstanceId, Object<'_>)>| -> Vec<String> {
+        all.into_iter().map(|t| t.1.iri()).collect()
+    };
+    assert_eq!(iris(p.targets_all(end).collect()), ["_a", "_b"]);
+    let a = l.dataset.object("_b").unwrap();
+    assert_eq!(iris(a.targets_all(end.opposite()).collect()), ["_p"]);
 }
 
 /// Files with one model id, which is a mistake.

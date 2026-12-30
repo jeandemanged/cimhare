@@ -136,6 +136,10 @@ class SmallTest {
             var pins = line5.targets("Pins");
             assertEquals(1, pins.size());
             assertEquals(line5, pins.get(0).target("Line"));
+            // with the file that says it, from both sides
+            var given = line5.getAll("Pins");
+            assertEquals(pins.size(), given.size());
+            assertEquals(pins.get(0).getAll("Line"), List.of(new CimObject.Given(given.getFirst().file(), line5)));
             assertTrue(line5.has("Pins"));
             assertFalse(line.has("Pins"));
             assertEquals(List.of(pins.get(0)), lines.follow("Pins").stream().filter(p -> p.equals(pins.get(0))).toList());
@@ -644,7 +648,6 @@ class SmallTest {
             line.set("name", "theirs", ssh);
             assertEquals(List.of(new CimObject.Given(eq, "ours"), new CimObject.Given(ssh, "theirs")), line.getAll("name"));
             assertEquals(List.of(new Conflict(line, line.property("name"), List.of(eq, ssh))), ds.conflicts());
-            assertThrows(IllegalArgumentException.class, () -> line.getAll("Pins"));
         }
     }
 

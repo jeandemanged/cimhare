@@ -179,6 +179,25 @@ impl<'d> Object<'d> {
             .chain(others)
             .map(move |id| Object { ds: self.ds, id })
     }
+    /// All targets of an association with the instance that says each. A file that says one twice gives it twice.
+    /// First those that this object refers to, in load order, then those that refer to it.
+    pub fn targets_all(self, end: EndId) -> impl Iterator<Item = (InstanceId, Object<'d>)> {
+        let ds = self.ds;
+        let own = self.fragments().flat_map(move |f| {
+            let targets = ds.references((f.table, f.row), end);
+            targets.map(move |id| (f.instance().id(), Object { ds, id }))
+        });
+        let others = self.written_by_others(end).iter();
+        let others = others.flat_map(move |(end, id)| {
+            let from = Object { ds, id: *id };
+            from.fragments().flat_map(move |f| {
+                let own = ds.references((f.table, f.row), *end);
+                own.filter(move |o| *o == self.id)
+                    .map(move |_| (f.instance().id(), from))
+            })
+        });
+        own.chain(others)
+    }
     /// The target of an end that allows one. If instances disagree, the first in load order.
     pub fn target(self, end: EndId) -> Option<Object<'d>> {
         let other = || self.written_by_others(end).first().map(|r| r.1);
