@@ -16,6 +16,7 @@ published as RDFS. One engine written in Rust, with the same API in Python and J
   Arrow without walking objects.
 - **Faithful.** What cimhare does not know is kept, and a file read and written again has the same content.
 - **Safe editing.** Changes are transactions with undo, redo and a history.
+- **Difference models.** Read, apply and write them, from your edits or from two versions of a model.
 - **SPARQL queries.** Ask for patterns across the model, and get objects and numbers back.
 - **Validation.** The SHACL rules of ENTSO-E come with the packages, and you can add your own.
 

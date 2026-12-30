@@ -3,7 +3,7 @@
 
 [package]
 name = "cimhare-cli"
-description = "Command line of cimhare: inspect and check IEC CIM models"
+description = "Command line of cimhare: inspect, query and validate IEC CIM models, and generate typed classes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

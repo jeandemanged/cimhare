@@ -23,7 +23,7 @@ Results go to standard output, warnings and errors to standard error.
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Success. Warnings do not change it. |
-| 1 | The command worked and found a difference. |
+| 1 | The command worked and found a difference (`roundtrip`), or a result worse than a warning (`validate`). |
 | 2 | It could not run: wrong arguments, or a file that cannot be read or written. |
 
 ## `cimhare inspect`
