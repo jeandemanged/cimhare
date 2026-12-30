@@ -61,7 +61,7 @@ An `ASK` query has an answer instead of rows:
 ## Which file says it
 
 A query sees what all files say together. `GRAPH` tells the files apart. A file has the IRI of its model, and its header
-can be queried too. The subclasses of the profiles are in every graph, so `a/rdfs:subClassOf*` also works there:
+can be queried too:
 
 === "Python"
 
@@ -74,6 +74,10 @@ can be queried too. The subclasses of the profiles are in every graph, so `a/rdf
     ```java
     --8<-- "QueryTest.java:files"
     ```
+
+The subclasses of the profiles are in every graph, so that `a/rdfs:subClassOf*` also works there. A query for
+everything, `?s ?p ?o`, therefore also finds the `rdfs:subClassOf` of the profiles, which no file says, with `GRAPH` and
+without. To count what the files say, leave them out with `FILTER(?p != rdfs:subClassOf)`.
 
 ## If rows are missing
 

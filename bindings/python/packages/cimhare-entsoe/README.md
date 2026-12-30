@@ -2,8 +2,8 @@
 
 # cimhare-entsoe
 
-Read, edit and write ENTSO-E grid models in Python, with a typed class for each CIM class. The profiles come with the
-package:
+Read, query, validate, edit and write ENTSO-E grid models in Python, with a typed class for each CIM class. The
+profiles come with the package:
 
 | Data | Module |
 | --- | --- |
@@ -15,32 +15,19 @@ package:
 pip install cimhare-entsoe
 ```
 
-## Example
-
-```python
-from cimhare_entsoe import cgmes3
-
-ds = cgmes3.read("MicroGrid.zip")                    # files, zips and folders
-
-for line in ds.ac_line_segments():
-    print(line.name, line.r, [t.connectivity_node for t in line.terminals])
-
-line = ds.ac_line_segment("17086487-56ba-4979-b8de-064025a6b4da")
-with ds.edit("New impedance"):
-    line.set_r(2.5)
-    line.set_x(70)
-
-for result in ds.validate().results:                 # with the SHACL shapes of ENTSO-E
-    print(result.object, result.message)
-
-ds.write("out/", profiles=[cgmes3.Profiles.EQ])      # the edited EQ file, with a new header
-```
-
 The names of classes, attributes and links are those of CIM, in Python style. Your editor completes them, and shows
-their documentation from the profiles.
+their documentation from the profiles. The [tutorial](https://cimhare.readthedocs.io/en/stable/tutorial/) shows them step
+by step.
 
-The engine is [cimhare](https://pypi.org/project/cimhare/), which is installed with this package. It also gives columns
-as NumPy arrays, undo and redo, difference models and several file formats.
+## What it does
+
+- **Validation:** check a model with the SHACL rules that ENTSO-E publishes. They come with the package.
+- **SPARQL queries,** which give typed objects and numbers back.
+- **Columns** of a whole class as NumPy arrays, and tables for Arrow and pandas.
+- **Safe editing:** values and links are checked against the profiles, with undo, redo and a history.
+- **Files:** CIM/XML and its difference models, Turtle, TriG, and a fast binary format. Headers are kept up to date.
+
+The engine is [cimhare](https://pypi.org/project/cimhare/), which is installed with this package.
 
 This is a beta: the API can still change between 0.x versions.
 

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Damien Jeandemange <damien.jeandemange@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read, edit and write IEC CIM models (CGMES, NC and any other profile with RDFS files)."""
+"""Read, query, validate, edit and write IEC CIM models (CGMES, NC and any other profile with RDFS files)."""
 
 from collections.abc import Iterator, Mapping, Sequence
 from os import PathLike

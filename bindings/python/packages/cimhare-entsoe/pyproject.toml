@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cimhare-entsoe"
 version = "0.3.0.dev0"
-description = "Read, edit and write ENTSO-E grid models with typed classes: CGMES 2.4.15, CGMES 3.0 and NC 2.5, profiles included"
+description = "Read, query, validate, edit and write ENTSO-E grid models with typed classes: CGMES 2.4.15, CGMES 3.0 and NC 2.5, profiles included"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"

@@ -3,7 +3,7 @@
 
 [package]
 name = "cimhare"
-description = "Read, edit and write IEC CIM models"
+description = "Read, query, validate, edit and write IEC CIM models"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
