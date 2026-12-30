@@ -828,8 +828,10 @@ int main(int argc, char **argv) {
     OK(cimhare_instance_graph_name(ds, 0, true, &graph));
     CHECK(has(graph, "file:"));
     options.graphs_of_files = true;
-    OK(cimhare_query(ds, str("SELECT DISTINCT ?g ?c { GRAPH ?g { ?l ex:Thing.color ?c } } ORDER BY ?g"), &options,
+    OK(cimhare_query(ds, str("SELECT DISTINCT ?g ?c { GRAPH ?g { ?l ext:Thing.color ?c } } ORDER BY ?g"), &options,
                      &found));
+    OK(cimhare_result_describe(found, &info));
+    CHECK(info.row_count > 0);
     OK(cimhare_result_column(found, 0, &column));
     CHECK(column.kinds[0] == CIMHARE_TYPE_IRI && strncmp(column.text, "file:", 5) == 0);
     OK(cimhare_result_column(found, 1, &column));
