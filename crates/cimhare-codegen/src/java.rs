@@ -611,14 +611,23 @@ fn is_block(tag: &str) -> bool {
     name.is_some_and(cimhare::meta::is_block)
 }
 fn doc(w: &mut String, indent: &str, d: Option<&str>, unit: Option<&str>) {
-    let mut lines: Vec<String> = d
-        .map(|d| d.lines().map(|l| text(l.trim())).collect())
-        .unwrap_or_default();
+    let mut lines: Vec<String> = vec![];
+    // whether a line starts in `<pre>`, where lines are kept as they are
+    let mut is_kept = vec![];
+    let mut in_pre = false;
+    for l in d.unwrap_or_default().lines() {
+        is_kept.push(in_pre);
+        lines.push(text(if in_pre { l.trim_end() } else { l.trim() }));
+        in_pre = match (l.rfind("<pre"), l.rfind("</pre")) {
+            (None, None) => in_pre,
+            (start, end) => start > end,
+        };
+    }
     while lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();
     }
     // lines and paragraphs are lost otherwise
-    for n in 1..lines.len() {
+    for n in (1..lines.len()).filter(|&n| !is_kept[n]) {
         match (lines[n - 1].is_empty(), lines[n].is_empty()) {
             (true, false) if !are_apart("", &lines[n]) => lines[n].insert_str(0, "<p>"),
             (false, false) if !are_apart(&lines[n - 1], &lines[n]) => {
@@ -654,6 +663,10 @@ mod tests {
             (
                 "a\n<ul>\n<li>b\nc</li>\n</ul>",
                 " * a\n * <ul>\n * <li>b\n * c</li>\n * </ul>\n",
+            ),
+            (
+                "a\n<pre>b\n  c\n\nd</pre>\ne\nf",
+                " * a\n * <pre>b\n *   c\n * \n * d</pre>\n * e<br>\n * f\n",
             ),
             (
                 "a <b>b</b>\n<i>c</i> */ \\",

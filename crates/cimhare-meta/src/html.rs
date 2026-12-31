@@ -4,14 +4,20 @@
 
 use std::fmt::Write;
 
-/// Other names in angle brackets are text: `<md:Model.created>`.
-const INLINE: [&str; 28] = [
-    "a", "abbr", "b", "big", "cite", "code", "del", "dfn", "em", "font", "i", "img", "ins", "kbd",
-    "mark", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "tt", "u", "var",
-    "wbr",
+/// Other names in angle brackets are text: `<md:Model.created>`. Also those of HTML that are ordinary words, such
+/// as `<time>` or `<address>`: they are more likely to stand for a value.
+const INLINE: [&str; 35] = [
+    "a", "abbr", "acronym", "b", "bdi", "bdo", "big", "nobr", "rp", "rt", "ruby", "cite", "code",
+    "del", "dfn", "em", "font", "i", "img", "ins", "kbd", "mark", "q", "s", "samp", "small",
+    "span", "strike", "strong", "sub", "sup", "tt", "u", "var", "wbr",
 ];
 /// These have lines of their own.
-const BLOCKS: [&str; 30] = [
+const BLOCKS: [&str; 35] = [
+    "article",
+    "aside",
+    "figcaption",
+    "figure",
+    "hgroup",
     "blockquote",
     "br",
     "caption",
@@ -43,6 +49,10 @@ const BLOCKS: [&str; 30] = [
     "tr",
     "ul",
 ];
+/// Attributes that need no value.
+const FLAGS: [&str; 6] = [
+    "border", "compact", "hidden", "noshade", "nowrap", "reversed",
+];
 
 /// Whether an element of HTML has lines of its own.
 #[doc(hidden)]
@@ -54,14 +64,14 @@ struct Tag<'s> {
     /// In lower case.
     name: String,
     is_end: bool,
-    /// As they are, with their quotes.
+    /// As they are, with their quotes; empty if without value.
     attributes: Vec<(&'s str, &'s str)>,
     /// Whether it ends with `/>`.
     is_closed: bool,
     len: usize,
 }
 impl<'s> Tag<'s> {
-    /// The tag at the start of a text. `<b and c>` is none: attributes need values.
+    /// The tag at the start of a text. `<b and c>` is none: attributes need values, except [`FLAGS`].
     fn at(s: &'s str) -> Option<Tag<'s>> {
         let inner = s.strip_prefix('<')?;
         let (is_end, inner) = match inner.strip_prefix('/') {
@@ -88,12 +98,19 @@ impl<'s> Tag<'s> {
             if is_end || next.len() == rest.len() {
                 return None;
             }
-            let (name, value) = next.split_once('=')?;
-            let name = name.trim_end();
             let is_name = |c: char| c.is_ascii_alphanumeric() || "-_.:".contains(c);
-            if name.is_empty() || !name.chars().all(is_name) {
+            let (name, after) = next.split_at(next.find(|c| !is_name(c))?);
+            if name.is_empty() {
                 return None;
             }
+            let Some(value) = after.trim_start().strip_prefix('=') else {
+                if !FLAGS.contains(&name.to_ascii_lowercase().as_str()) {
+                    return None;
+                }
+                attributes.push((name, ""));
+                rest = after;
+                continue;
+            };
             let value = value.trim_start();
             let len = match value.chars().next()? {
                 q @ ('"' | '\'') => value[1..].find(q)? + 2,
@@ -137,7 +154,10 @@ pub(crate) fn clean(s: &str) -> String {
             let all = tag.attributes.iter();
             for (name, value) in all.filter(|a| !a.0.starts_with("xmlns")) {
                 let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
-                let _ = write!(out, " {name}={}", escape_and(&value));
+                let _ = write!(out, " {name}");
+                if !value.is_empty() {
+                    let _ = write!(out, "={}", escape_and(&value));
+                }
             }
             out.push_str(if tag.is_closed { "/>" } else { ">" });
             tag.len
@@ -171,7 +191,7 @@ fn escape_and(s: &str) -> String {
 }
 
 /// HTML as plain text, for places that do not show HTML. `E<sub>SC</sub>` becomes `E_SC`, `m<sup>2</sup>` becomes
-/// `m^2`, lists have a dash or a number, and links have their address behind them.
+/// `m^2`, `2<sup>n+1</sup>` becomes `2^(n+1)`, lists have a dash or a number, and links have their address behind them.
 pub fn plain_text(s: &str) -> String {
     if !s.contains(['<', '&']) {
         return s.to_owned();
@@ -192,7 +212,8 @@ pub fn plain_text(s: &str) -> String {
             rest = &rest[c.len_utf8()..];
         }
     }
-    let mut lines: Vec<&str> = out.text.lines().map(str::trim).collect();
+    let text = out.with_marks();
+    let mut lines: Vec<&str> = text.lines().map(str::trim).collect();
     lines.dedup_by(|a, b| a.is_empty() && b.is_empty());
     lines.join("\n").trim().to_owned()
 }
@@ -201,10 +222,10 @@ struct Text {
     text: String,
     /// The lists around, with the number of the last item if they have numbers.
     lists: Vec<Option<u32>>,
-    /// Before the next character: `_` or `^`.
-    mark: Option<char>,
-    /// The last one of these, and where its text ended.
-    marked: Option<(char, usize)>,
+    /// The `sub` and `sup` around, as `_` and `^`, with where their text starts if it has.
+    open: Vec<(char, Option<usize>)>,
+    /// Those that have ended.
+    indexes: Vec<Index>,
     /// Whether a tag has ended the line, so that the end in the source is not another one.
     is_ended: bool,
     /// Where the text of an item starts.
@@ -212,21 +233,22 @@ struct Text {
     /// The address of a link, and where its text starts.
     link: Option<(String, usize)>,
 }
+/// An index or exponent in the text.
+struct Index {
+    mark: char,
+    start: usize,
+    end: usize,
+}
 impl Text {
     fn push(&mut self, c: char) {
         if std::mem::take(&mut self.is_ended) && c.is_whitespace() {
             self.is_ended = c != '\n';
             return;
         }
-        if !c.is_whitespace()
-            && let Some(m) = self.mark.take()
-        {
-            // one index can be in several parts
-            let is_same = self.marked == Some((m, self.text.len()));
-            if !is_same && self.text.ends_with(|c: char| !c.is_whitespace()) {
-                self.text.push(m);
+        if !c.is_whitespace() {
+            for (_, start) in &mut self.open {
+                start.get_or_insert(self.text.len());
             }
-            self.marked = Some((m, 0));
         }
         self.text.push(c);
     }
@@ -250,13 +272,9 @@ impl Text {
             }
         }
         match (name, tag.is_end) {
-            ("sub", false) => self.mark = Some('_'),
-            ("sup", false) => self.mark = Some('^'),
-            ("sub" | "sup", true) => {
-                if let (None, Some((_, end))) = (self.mark.take(), &mut self.marked) {
-                    *end = self.text.len();
-                }
-            }
+            ("sub", false) if !tag.is_closed => self.open.push(('_', None)),
+            ("sup", false) if !tag.is_closed => self.open.push(('^', None)),
+            ("sub" | "sup", true) => self.end_index(),
             ("ol", false) => self.lists.push(Some(0)),
             ("ul", false) => self.lists.push(None),
             ("ol" | "ul", true) => {
@@ -286,6 +304,59 @@ impl Text {
             }
             _ => {}
         }
+    }
+    fn end_index(&mut self) {
+        let Some((mark, Some(start))) = self.open.pop() else {
+            return;
+        };
+        let end = self.text.trim_end().len();
+        match self.indexes.last_mut() {
+            // one index can be in several parts
+            Some(last) if last.mark == mark && last.end == start => last.end = end,
+            _ => self.indexes.push(Index { mark, start, end }),
+        }
+    }
+    /// The text with `_` and `^`, and with parentheses where it is not clear otherwise what belongs to them.
+    fn with_marks(mut self) -> String {
+        while !self.open.is_empty() {
+            self.end_index();
+        }
+        let text = &self.text;
+        // where, ends first, outer ones first, what
+        let mut marks = vec![];
+        for i in &self.indexes {
+            let before = text[..i.start].chars().next_back();
+            if before.is_none_or(char::is_whitespace) || i.start >= i.end {
+                continue;
+            }
+            let inner = &text[i.start..i.end];
+            let is_part = |c: char| c.is_whitespace() || "+-−–*/·×=<>".contains(c);
+            let is_several = inner.chars().nth(1).is_some()
+                && (inner.contains(is_part)
+                    || (self.indexes.iter()).any(|x| i.start < x.start && x.end <= i.end));
+            // `10^3` before a `5`
+            let goes_on = i.mark == '^'
+                && inner.ends_with(char::is_alphanumeric)
+                && text[i.end..].starts_with(char::is_alphanumeric)
+                && !self.indexes.iter().any(|x| x.start == i.end);
+            let has_parentheses = inner.starts_with('(') && inner.ends_with(')');
+            let is_group = (is_several || goes_on) && !has_parentheses;
+            let mark = String::from(i.mark) + if is_group { "(" } else { "" };
+            marks.push((i.start, true, usize::MAX - i.end, mark));
+            if is_group {
+                marks.push((i.end, false, 0, ")".to_owned()));
+            }
+        }
+        marks.sort();
+        let mut out = String::with_capacity(text.len() + 2 * marks.len());
+        let mut done = 0;
+        for (at, _, _, mark) in marks {
+            out.push_str(&text[done..at]);
+            out.push_str(&mark);
+            done = at;
+        }
+        out.push_str(&text[done..]);
+        out
     }
     fn new_line(&mut self) {
         let line = self.text.trim_end_matches([' ', '\t']).len();
@@ -391,6 +462,19 @@ mod tests {
                 "x<sub>i</sub><sup>2</sup> m<sup>2</sup><sub>x</sub>",
                 "x_i^2 m^2_x",
             ),
+            (
+                "2<sup>n+1</sup> 10<sup>3</sup>5 10<sup>3</sup> x<sup>(a+b)</sup>c",
+                "2^(n+1) 10^(3)5 10^3 x^(a+b)c",
+            ),
+            (
+                "e<sup>-sT<sub>1</sub></sup>x<sub>i</sub>y A<sup>+</sup> <sup>a b</sup>",
+                "e^(-sT_1)x_iy A^+ a b",
+            ),
+            ("a<sup>b<sub>1</sub></sup> c<sup>2", "a^(b_1) c^2"),
+            (
+                "<ol compact><li>a</li></ol><time> <address>",
+                "1. a\n<time> <address>",
+            ),
             ("if i <b and c> d", "if i <b and c> d"),
             (
                 "20 &deg;C &le; &Omega;&#0;&#7;",
@@ -428,6 +512,14 @@ mod tests {
                 "a > b (&lt;0) &amp; c&amp;d &lt; &#215;&deg;",
             ),
             ("if i <b and c> d", "if i &lt;b and c> d"),
+            (
+                "<ol compact><li>a</li></ol><td NOWRAP width = 1 >x",
+                "<ol compact><li>a</li></ol><td NOWRAP width=1>x",
+            ),
+            (
+                "<acronym title=\"x\">CIM</acronym><figure>f</figure>",
+                "<acronym title=\"x\">CIM</acronym><figure>f</figure>",
+            ),
             (
                 "<a\n  href=\"http://x\"\n>E</a >",
                 "<a href=\"http://x\">E</a>",
