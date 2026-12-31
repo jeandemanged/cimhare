@@ -6,6 +6,9 @@
 //! `OPTIONAL`, may have no value, so it compares each solution of one side with each of the other. Here such a join
 //! becomes a look-up for each solution of one side.
 //!
+//! An `OPTIONAL` with several patterns is looked up in the same way, so its work depends on the solutions before it and
+//! not on the size of the dataset.
+//!
 //! What follows an `OPTIONAL` in its group is joined with the result of it, so all of that is made first, with values that
 //! are dropped later. Here it comes before the `OPTIONAL` where this gives the same solutions.
 
@@ -33,7 +36,7 @@ pub(crate) fn improve(g: &mut GraphPattern, empty: bool) {
     inside_mut(g).into_iter().for_each(|g| improve(g, empty));
     if let GraphPattern::LeftJoin { left, right, .. } = g
         && is_look_up(right)
-        && are_only_maybe_joined(&Names::of(left), &Names::of(right))
+        && is_better_looked_up(left, right)
         && let GraphPattern::LeftJoin {
             left,
             right,
@@ -71,6 +74,20 @@ impl Names {
     fn add(&mut self, other: Names) {
         self.all.extend(other.all);
         self.bound.extend(other.bound);
+    }
+}
+/// Whether the evaluator would read all that the `OPTIONAL` can have, although it could look up what it needs.
+fn is_better_looked_up(left: &GraphPattern, right: &GraphPattern) -> bool {
+    let (a, b) = (Names::of(left), Names::of(right));
+    // its estimate for several patterns is too high, above all with a class
+    are_only_maybe_joined(&a, &b) || is_long(right) && !a.all.is_disjoint(&b.bound)
+}
+/// Whether there is more than one pattern.
+fn is_long(g: &GraphPattern) -> bool {
+    match g {
+        GraphPattern::Bgp { patterns } => patterns.len() > 1,
+        GraphPattern::Graph { inner, .. } => is_long(inner),
+        _ => false,
     }
 }
 /// Whether they share variables, but none that both always have. `b` always has all of its own.
