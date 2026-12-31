@@ -505,7 +505,7 @@ typedef struct cimhare_class_info {
    */
   struct cimhare_str name;
   /**
-   * `ptr` is NULL if there is none.
+   * HTML. `ptr` is NULL if there is none.
    */
   struct cimhare_str documentation;
   /**
@@ -559,7 +559,7 @@ typedef struct cimhare_property_info {
    */
   struct cimhare_str name;
   /**
-   * `ptr` is NULL if there is none.
+   * HTML. `ptr` is NULL if there is none.
    */
   struct cimhare_str documentation;
   /**
@@ -1431,7 +1431,7 @@ typedef struct cimhare_enumeration_info {
    */
   struct cimhare_str name;
   /**
-   * `ptr` is NULL if there is none.
+   * HTML. `ptr` is NULL if there is none.
    */
   struct cimhare_str documentation;
   /**
@@ -1453,7 +1453,7 @@ typedef struct cimhare_literal_info {
    */
   struct cimhare_str name;
   /**
-   * `ptr` is NULL if there is none.
+   * HTML. `ptr` is NULL if there is none.
    */
   struct cimhare_str documentation;
   /**

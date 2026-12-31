@@ -37,6 +37,7 @@
 mod build;
 mod cache;
 mod diagnostic;
+mod html;
 mod ids;
 mod json;
 mod model;
@@ -45,6 +46,7 @@ mod rdfs;
 mod registry;
 
 pub use diagnostic::{Diagnostic, DiagnosticKind, Error, SourceLocation};
+pub use html::plain_text;
 pub use ids::{
     AssocId, AttrId, ClassId, EndId, EnumId, LiteralId, ProfileId, PropertyId, ResourceId,
 };

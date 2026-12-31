@@ -309,7 +309,7 @@ macro_rules! handle {
             pub fn iri(self) -> &'m str { &self.element().iri }
             /// Part of the IRI after the namespace.
             pub fn local_name(self) -> &'m str { local_name(self.iri()) }
-            /// `rdfs:comment`, if any.
+            /// `rdfs:comment`, if any. It is HTML: [`plain_text`](crate::plain_text) gives it without.
             pub fn documentation(self) -> Option<&'m str> { self.element().documentation.as_deref() }
             /// Where the element was first defined.
             pub fn source(self) -> &'m SourceLocation { &self.element().source }

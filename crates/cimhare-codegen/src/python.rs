@@ -413,7 +413,10 @@ fn text(s: &str) -> String {
 }
 fn doc(w: &mut String, indent: &str, d: Option<&str>, unit: Option<&str>) {
     let mut lines: Vec<String> = d
-        .map(|d| d.lines().map(|l| text(l.trim_end())).collect())
+        .map(|d| {
+            let d = cimhare::meta::plain_text(d);
+            d.lines().map(|l| text(l.trim_end())).collect()
+        })
         .unwrap_or_default();
     if let Some(u) = unit {
         if !lines.is_empty() {

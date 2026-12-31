@@ -446,7 +446,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
         "package {pkg};\n\n/** Keywords of the profiles, for example for {{@code ds.instance(Profiles.EQ)}}. */\npublic final class Profiles {{\n    private Profiles() {{}}\n"
     );
     for p in &model.profiles {
-        doc(&mut w, "    ", Some(&p.doc), None);
+        doc(&mut w, "    ", Some(&escape(&p.doc)), None);
         let _ = writeln!(
             w,
             "    public static final java.lang.String {} = {};",
@@ -582,11 +582,23 @@ fn quote(s: &str) -> String {
     out.push('"');
     out
 }
-/// Text for a comment: no end of comment, no backslash (javac reads `\u` escapes in comments too).
+/// Text that is not HTML.
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+/// HTML for a comment: no end of comment, no backslash (javac reads `\u` escapes in comments too).
 fn text(s: &str) -> String {
     s.replace("*/", "*&#47;")
         .replace('\\', "&#92;")
         .replace('@', "&#64;")
+}
+/// Whether a line belongs to a list, which has its own lines.
+fn is_block(line: &str) -> bool {
+    ["<ol", "<ul", "<li", "</ol", "</ul", "</li"]
+        .iter()
+        .any(|t| line.contains(t))
 }
 fn doc(w: &mut String, indent: &str, d: Option<&str>, unit: Option<&str>) {
     let mut lines: Vec<String> = d
@@ -595,8 +607,18 @@ fn doc(w: &mut String, indent: &str, d: Option<&str>, unit: Option<&str>) {
     while lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();
     }
+    // lines and paragraphs are lost otherwise
+    for n in 1..lines.len() {
+        match (lines[n - 1].is_empty(), lines[n].is_empty()) {
+            (true, false) if !is_block(&lines[n]) => lines[n].insert_str(0, "<p>"),
+            (false, false) if !is_block(&lines[n - 1]) && !is_block(&lines[n]) => {
+                lines[n - 1].push_str("<br>");
+            }
+            _ => {}
+        }
+    }
     if let Some(u) = unit {
-        lines.push(format!("<p>Unit: {}.", text(u)));
+        lines.push(format!("<p>Unit: {}.", text(&escape(u))));
     }
     if lines.is_empty() {
         return;

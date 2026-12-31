@@ -243,7 +243,7 @@ pub struct cimhare_class_info {
     pub iri: cimhare_str,
     /// Local name.
     pub name: cimhare_str,
-    /// `ptr` is NULL if there is none.
+    /// HTML. `ptr` is NULL if there is none.
     pub documentation: cimhare_str,
     /// All superclasses, nearest first.
     pub superclasses: cimhare_ids,
@@ -298,7 +298,7 @@ pub struct cimhare_property_info {
     pub iri: cimhare_str,
     /// Short name.
     pub name: cimhare_str,
-    /// `ptr` is NULL if there is none.
+    /// HTML. `ptr` is NULL if there is none.
     pub documentation: cimhare_str,
     /// Type of the values.
     pub value_type: cimhare_type,
