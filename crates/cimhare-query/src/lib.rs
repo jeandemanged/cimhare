@@ -279,7 +279,9 @@ fn run(ds: &Dataset, text: &str, options: &QueryOptions) -> Result<Outcome, Quer
     let warnings = check::Check::run(&view, &set, options.values, &parsed.ambiguous, pattern)?;
     plan::improve(pattern, view.has_empty_graph());
     let view = view.with_hierarchy(hierarchy::name(pattern));
-    let answer = limit::within(options.timeout, |token| evaluate(&query, &view, token))?;
+    let answer = limit::within(options.timeout, |token| {
+        evaluate(QueryEvaluator::new(), &query, &view, token)
+    })?;
     Ok(Outcome { answer, warnings })
 }
 fn unsupported<T>(what: &str) -> Result<T, QueryError> {
@@ -329,11 +331,12 @@ fn parse(ds: &Dataset, text: &str) -> Result<Parsed, QueryError> {
 }
 
 fn evaluate(
+    evaluator: QueryEvaluator,
     query: &Query,
     view: &View<'_>,
     token: CancellationToken,
 ) -> Result<Answer, QueryEvaluationError> {
-    let evaluator = QueryEvaluator::new().with_cancellation_token(token);
+    let evaluator = evaluator.with_cancellation_token(token);
     match evaluator.prepare(query).execute(view.clone())? {
         QueryResults::Boolean(b) => Ok(Answer::Boolean(b)),
         QueryResults::Solutions(solutions) => {

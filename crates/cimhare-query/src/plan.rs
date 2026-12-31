@@ -5,10 +5,13 @@
 //! The optimizer joins by the variables that all solutions of both sides have. The result of `MIN`, or a variable of
 //! `OPTIONAL`, may have no value, so it compares each solution of one side with each of the other. Here such a join
 //! becomes a look-up for each solution of one side.
+//!
+//! What follows an `OPTIONAL` in its group is joined with the result of it, so all of that is made first, with values that
+//! are dropped later. Here it comes before the `OPTIONAL` where this gives the same solutions.
 
-use crate::walk::{binds, inside_mut, is, is_name};
+use crate::walk::{binds, inside_mut, is, is_name, mentions};
 use oxrdf::Variable;
-use spargebra::algebra::GraphPattern;
+use spargebra::algebra::{Expression, GraphPattern};
 use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 use std::collections::BTreeSet;
 
@@ -21,6 +24,7 @@ pub(crate) fn improve(g: &mut GraphPattern, empty: bool) {
     if matches!(g, GraphPattern::Join { .. }) {
         let mut parts = vec![];
         flatten(std::mem::take(g), &mut parts);
+        before_optional(&mut parts);
         // not into the joins again, which are done here
         parts.iter_mut().for_each(|g| improve(g, empty));
         *g = join(parts);
@@ -98,6 +102,70 @@ fn flatten(g: GraphPattern, out: &mut Vec<GraphPattern>) {
         }
         g => out.push(g),
     }
+}
+/// Moves parts of a join into the left side of an `OPTIONAL` among them: `{ A OPTIONAL { B } C }` becomes
+/// `{ A C OPTIONAL { B } }`. That is the same if `A` always has a value for each variable of `C` that the `OPTIONAL`
+/// uses: otherwise `B` can give one that does not fit `C`, and the solution is lost instead of having no `B`.
+///
+/// Only one level: the left side is a join then, whose own `OPTIONAL` are next.
+fn before_optional(parts: &mut Vec<GraphPattern>) {
+    let is_optional = |g: &GraphPattern| matches!(g, GraphPattern::LeftJoin { .. });
+    if !parts.iter().any(is_optional) {
+        return;
+    }
+    // those that have what can be moved into them come last
+    let mut done: Vec<(Names, GraphPattern)> = vec![];
+    let all = std::mem::take(parts).into_iter();
+    let mut rest: Vec<_> = all.map(|g| (Names::of(&g), g)).collect();
+    while let Some(n) = rest.iter().position(|(_, g)| is_optional(g)) {
+        let (names, mut optional) = rest.remove(n);
+        let GraphPattern::LeftJoin {
+            left,
+            right,
+            expression,
+        } = &mut optional
+        else {
+            break;
+        };
+        let mut inside = Names::of(left);
+        let given = Names::of(right).all;
+        let is_used = |v: &String| {
+            let is_in = |e: &Expression| mentions(e, &Variable::new_unchecked(v));
+            given.contains(v) || expression.as_ref().is_some_and(is_in)
+        };
+        let mut can_move = |n: &Names| {
+            // all combinations are better made late
+            let is_connected = !n.all.is_disjoint(&inside.all);
+            let can = is_connected && !n.all.difference(&inside.bound).any(is_used);
+            if can {
+                inside.all.extend(n.all.iter().cloned());
+                inside.bound.extend(n.bound.iter().cloned());
+            }
+            can
+        };
+        let mut moved = vec![];
+        // one that is moved can connect others
+        loop {
+            let count = moved.len();
+            moved.extend(rest.extract_if(.., |(n, _)| can_move(n)));
+            moved.extend(done.extract_if(.., |(n, _)| can_move(n)));
+            if moved.len() == count {
+                break;
+            }
+        }
+        if moved.is_empty() {
+            done.push((names, optional));
+            continue;
+        }
+        for (_, g) in moved {
+            **left = GraphPattern::Join {
+                left: Box::new(std::mem::take(&mut **left)),
+                right: Box::new(g),
+            };
+        }
+        done.push((Names::of(&optional), optional));
+    }
+    parts.extend(rest.into_iter().chain(done).map(|(_, g)| g));
 }
 fn has_blank(t: &TriplePattern) -> bool {
     [&t.subject, &t.object]
@@ -224,6 +292,7 @@ fn names_of_graphs(g: &GraphPattern) -> Option<GraphPattern> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::improve;
+    use spargebra::algebra::GraphPattern;
     use spargebra::{Query, SparqlParser};
 
     fn plan(q: &str) -> String {
@@ -275,6 +344,56 @@ mod tests {
     }
 
     #[test]
+    fn optional_last() {
+        let same = |a: &str, b: &str| {
+            let plan = |q: &str| plan(&format!("SELECT * {{ {q} }}"));
+            assert_eq!(plan(a), plan(b), "{a}");
+        };
+        let stays = |q: &str| {
+            let mut parts = vec![];
+            let Query::Select { pattern, .. } = SparqlParser::new()
+                .with_prefix("", "http://x#")
+                .unwrap()
+                .parse_query(&format!("SELECT * {{ {q} }}"))
+                .unwrap()
+            else {
+                panic!()
+            };
+            let GraphPattern::Project { inner, .. } = pattern else {
+                panic!()
+            };
+            super::flatten(*inner, &mut parts);
+            let sorted = |parts: &[GraphPattern]| {
+                let mut all: Vec<_> = parts.iter().map(|g| format!("{g:?}")).collect();
+                all.sort();
+                all
+            };
+            let before = sorted(&parts);
+            super::before_optional(&mut parts);
+            assert_eq!(sorted(&parts), before, "{q}");
+        };
+        same(
+            "?s a ?c OPTIONAL { ?s :b ?y } VALUES ?c { :C }",
+            "?s a ?c VALUES ?c { :C } OPTIONAL { ?s :b ?y }",
+        );
+        same(
+            "?s :a ?x OPTIONAL { ?s :b ?y } OPTIONAL { ?s :c ?z } ?t :s ?s OPTIONAL { ?t :n ?n }",
+            "?s :a ?x . ?t :s ?s OPTIONAL { ?s :b ?y } OPTIONAL { ?s :c ?z } OPTIONAL { ?t :n ?n }",
+        );
+        // what follows uses the value of the OPTIONAL
+        stays("?s :a ?x OPTIONAL { ?s :b ?y } ?y :n ?n");
+        stays("?s :a ?x OPTIONAL { ?s :b ?y } ?s :n ?y");
+        stays("?s :a ?x OPTIONAL { ?s :b ?y } OPTIONAL { ?s :c ?z } ?s :d ?z");
+        // or the other way round
+        stays("?s :a ?x OPTIONAL { ?s :b ?y FILTER(?n > 1) } ?s :n ?n");
+        stays("?s :a ?x OPTIONAL { ?s :b ?y FILTER EXISTS { ?y :n ?n } } ?s :n ?n");
+        // ?x has not always a value
+        stays("VALUES (?s ?x) { (:a UNDEF) (:b 1) } OPTIONAL { ?s :b ?x } ?s :n ?x");
+        // nothing in common
+        stays("?s :a ?x OPTIONAL { ?s :b ?y } ?t :n ?n");
+    }
+
+    #[test]
     fn graphs() {
         let all = "SELECT DISTINCT ?g { GRAPH ?g { ?s ?p ?o } }";
         assert!(plan(all).contains("patterns: []"));
@@ -289,5 +408,138 @@ mod tests {
         ] {
             assert!(!plan(q).contains("patterns: []"), "{q}");
         }
+    }
+}
+/// What `improve` changes must give the same solutions.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod same_solutions {
+    use crate::view::View;
+    use crate::{Answer, Graphs, QueryOptions, Values, evaluate, limit, parse};
+    use cimhare_io::{Input, ReadOptions, read};
+    use cimhare_meta::{Registry, Source};
+    use cimhare_store::Dataset;
+    use spareval::QueryEvaluator;
+    use spargebra::Query;
+
+    const DATA: &str = r##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:c="http://example.org/cim#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#">
+        <md:FullModel rdf:about="urn:uuid:a"><md:Model.profile>http://example.org/EQ/1.2</md:Model.profile></md:FullModel>
+        <c:Line rdf:ID="_1"><c:Thing.name>a</c:Thing.name><c:Line.r>1</c:Line.r></c:Line>
+        <c:Line rdf:ID="_2"><c:Thing.name>b</c:Thing.name></c:Line>
+        <c:Line rdf:ID="_3"><c:Line.r>2</c:Line.r></c:Line>
+        <c:Pin rdf:ID="_p"><c:Pin.Line rdf:resource="#_1"/><c:Thing.name>a</c:Thing.name></c:Pin>
+        <c:Pin rdf:ID="_q"><c:Pin.Line rdf:resource="#_1"/></c:Pin>
+        <c:Pin rdf:ID="_r"><c:Pin.Line rdf:resource="#_2"/><c:Thing.name>c</c:Thing.name></c:Pin></rdf:RDF>"##;
+
+    /// The same numbers each time.
+    struct Dice(u64);
+    impl Dice {
+        fn roll(&mut self, n: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (self.0 >> 33) as usize % n
+        }
+        fn one<'a>(&mut self, all: &[&'a str]) -> &'a str {
+            all[self.roll(all.len())]
+        }
+        fn triple(&mut self) -> String {
+            let (thing, value) = (["?a", "?b", "?c"], ["?x", "?y", "?b"]);
+            let s = self.one(&thing);
+            match self.roll(4) {
+                0 => format!("{s} a {} . ", self.one(&["ex:Line", "ex:Pin", "?k"])),
+                1 => format!("{s} ex:Thing.name {} . ", self.one(&value)),
+                2 => format!("{s} ex:Line.r {} . ", self.one(&value)),
+                _ => format!("{s} ex:Pin.Line {} . ", self.one(&thing)),
+            }
+        }
+        fn group(&mut self, depth: usize) -> String {
+            let mut out = self.triple();
+            for _ in 0..1 + self.roll(4) {
+                out += &match self.roll(9) {
+                    0..3 => self.triple(),
+                    3..7 if depth > 0 => format!("OPTIONAL {{ {} }} ", self.group(depth - 1)),
+                    7 if depth > 0 => format!(
+                        "{{ SELECT ?a (MIN(?m) AS ?x) {{ ?a {} ?m }} GROUP BY ?a }} ",
+                        self.one(&["ex:Thing.name", "ex:Line.r"])
+                    ),
+                    _ => self
+                        .one(&[
+                            "VALUES ?k { ex:Pin ex:Line } ",
+                            "VALUES (?a ?x) { (<#_1> UNDEF) (UNDEF 'a') } ",
+                            "VALUES ?x { 'a' 'b' } ",
+                            "FILTER(?x = ?y) ",
+                            "FILTER(!BOUND(?b)) ",
+                            "FILTER EXISTS { ?c ex:Pin.Line ?a } ",
+                        ])
+                        .to_owned(),
+                };
+            }
+            out
+        }
+    }
+    fn dataset() -> Dataset {
+        let mut r = Registry::new();
+        let data = include_str!("../../../tests/data/rdfs/new-eq.rdf").into();
+        let name = "eq".into();
+        r.load("test", &[Source::Bytes { name, data }]).unwrap();
+        let input = Input::Bytes {
+            name: "a".into(),
+            data: DATA.into(),
+        };
+        read(&r, &[input], &ReadOptions::default()).unwrap().dataset
+    }
+
+    #[test]
+    fn of_any_query() {
+        let ds = dataset();
+        let mut dice = Dice(7);
+        let (mut changed, mut found) = (0, 0);
+        let rounds = std::env::var("ROUNDS").map_or(400, |n| n.parse().unwrap());
+        for _ in 0..rounds {
+            let text = format!("SELECT * {{ {} }}", dice.group(2));
+            let query = parse(&ds, &text).unwrap().query;
+            let rows = |improve: bool| {
+                let mut query = query.clone();
+                let Query::Select { pattern, .. } = &mut query else {
+                    panic!()
+                };
+                if improve {
+                    super::improve(pattern, false);
+                }
+                let is_changed = format!("{pattern:?}");
+                let view = View::new(&ds, None, Values::Typed, Graphs::Models);
+                let limit = QueryOptions::default().timeout;
+                let answer = limit::within(limit, |token| {
+                    // that of the evaluator is wrong for some OPTIONAL in OPTIONAL
+                    let plain = QueryEvaluator::new().without_optimizations();
+                    evaluate(plain, &query, &view, token)
+                });
+                let Answer::Rows(rows) = answer.unwrap() else {
+                    panic!()
+                };
+                // the order of `SELECT *` can change
+                let mut names: Vec<_> = rows.names.iter().enumerate().collect();
+                names.sort_by_key(|n| n.1);
+                let row = |r: &[_]| {
+                    format!(
+                        "{:?}",
+                        names.iter().map(|n| (n.1, &r[n.0])).collect::<Vec<_>>()
+                    )
+                };
+                let mut all: Vec<_> = rows.iter().map(row).collect();
+                all.sort();
+                (all, is_changed)
+            };
+            let (a, b) = (rows(false), rows(true));
+            changed += usize::from(a.1 != b.1);
+            found += usize::from(!a.0.is_empty());
+            assert_eq!(a.0, b.0, "{text}");
+        }
+        assert!(
+            changed > rounds / 4 && found > rounds / 4,
+            "{changed} {found}"
+        );
     }
 }
