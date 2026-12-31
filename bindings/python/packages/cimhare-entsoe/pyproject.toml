@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cimhare-entsoe"
-version = "0.3.0"
+version = "0.4.0.dev0"
 description = "Read, query, validate, edit and write ENTSO-E grid models with typed classes: CGMES 2.4.15, CGMES 3.0 and NC 2.5, profiles included"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -26,7 +26,7 @@ classifiers = [
     "Topic :: Scientific/Engineering",
     "Typing :: Typed",
 ]
-dependencies = ["cimhare==0.3.0"]
+dependencies = ["cimhare==0.4.0.dev0"]
 
 [project.urls]
 Homepage = "https://cimhare.readthedocs.io"
