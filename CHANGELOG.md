@@ -33,6 +33,8 @@ the C ABI and the binary format.
   a dataset read under a name with `:` was written as an empty file on Windows.
 - Python on Windows: a file in a folder that does not exist raises `FileNotFoundError`, and one without access
   `PermissionError`. Before, they were other kinds of `OSError`.
+- The attribute `IdentifiedObject.mRID` is `mRID` in Python, as in Java, with `has_mRID`, `set_mRID` and `unset_mRID`.
+  Before, it was `m_rid`. The constant with its IRI is `MRID` in both languages, before `M_RID`.
 
 ## 0.2.0 – 2026-12-27
 

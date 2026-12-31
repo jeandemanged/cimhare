@@ -69,7 +69,7 @@ def test_create(ds: cgmes3.Dataset) -> None:
             terminal.set_conducting_equipment(line)
 
     assert len(line.terminals) == 2  # filled in from the other side
-    assert line.m_rid == line.mrid  # and so is the mRID
+    assert line.mRID == line.mrid  # and so is the mRID
     # --8<-- [end:create]
 
 

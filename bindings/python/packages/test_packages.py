@@ -24,7 +24,7 @@ def test_cgmes24() -> None:
         lines = p.read(MICRO24).ac_line_segments()
         assert len(lines) > 0 and all(line.has_r() for line in lines)
         # 2.4.15 gives the mRID only in rdf:ID: _ and the mRID
-        assert all(not line.has_m_rid() and line.mrid == line.iri.removeprefix("urn:uuid:") for line in lines)
+        assert all(not line.has_mRID() and line.mrid == line.iri.removeprefix("urn:uuid:") for line in lines)
 
 
 def test_cgmes3() -> None:
@@ -33,7 +33,7 @@ def test_cgmes3() -> None:
     assert p.ACLineSegment.info().name == "ACLineSegment"
     if BE30.exists():
         lines = p.read(BE30).ac_line_segments()
-        assert len(lines) > 0 and all(line.mrid == line.m_rid for line in lines)
+        assert len(lines) > 0 and all(line.mrid == line.mRID for line in lines)
 
 
 def test_cgmes3_profiles() -> None:
@@ -61,7 +61,7 @@ def test_create() -> None:
         one.set_conducting_equipment(line)  # from one end
         two = ds.create_terminal()
         line.terminals.add(two)  # and from the other
-    assert (line.name, line.r, line.m_rid, one.m_rid) == ("L9", 0.12, line.mrid, "t9")
+    assert (line.name, line.r, line.mRID, one.mRID) == ("L9", 0.12, line.mrid, "t9")
     assert set(line.terminals) == {one, two}
     assert one.conducting_equipment == line and two.conducting_equipment == line
     old.terminals.add(two)  # a terminal has one equipment: it leaves the old one
@@ -72,7 +72,7 @@ def test_create() -> None:
     if MICRO24.exists():
         ds24 = p24.read(MICRO24)
         file = next(i for i in ds24.instances if any("EquipmentCore" in u for u in i.header.profiles))
-        assert not ds24.create_ac_line_segment(instance=file).has_m_rid()
+        assert not ds24.create_ac_line_segment(instance=file).has_mRID()
 
 
 def test_nc25() -> None:
@@ -95,11 +95,11 @@ def test_nc25_mrid() -> None:
         pytest.skip("no test data: run ENTSOE/fetch")
     ds = p.read(ssi)
     state = ds.instances[0]
-    assert not ds.create_pin_contingency().has_m_rid()
+    assert not ds.create_pin_contingency().has_mRID()
     ra = ds.new_file("RA")
     assert ds.create_pin_contingency(instance=state).instances == [state]
     there = ds.create_pin_contingency(instance=ra)
-    assert there.m_rid == there.mrid and there.instances == [ra]
+    assert there.mRID == there.mrid and there.instances == [ra]
 
 
 def test_validate() -> None:

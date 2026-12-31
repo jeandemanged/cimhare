@@ -33,7 +33,7 @@ of ENTSO-E. The zip in it has Belgium, the Netherlands and the boundary, and doe
 ## The mRID
 
 CGMES 2.4.15 files usually have no `IdentifiedObject.mRID`. The mRID is in the identifier. `mrid` gives it in both
-versions, so use it instead of the attribute:
+versions, so use it instead of `mRID`, which is the attribute alone:
 
 === "Python"
 

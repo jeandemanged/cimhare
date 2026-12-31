@@ -361,8 +361,12 @@ pub(crate) const PYTHON_DATASET: &[&str] = &[
 /// Members of `enum.Enum`.
 pub(crate) const PYTHON_ENUM: &[&str] = &["name", "value", "mro"];
 
-/// `ACLineSegment` gives `ac_line_segment`, `ratedU` gives `rated_u`.
+/// `ACLineSegment` gives `ac_line_segment`, `ratedU` gives `rated_u`. `mRID` stays: everyone knows it
+/// by that name, and `mrid` is a member of every object.
 pub(crate) fn snake(name: &str) -> String {
+    if name == "mRID" {
+        return name.to_owned();
+    }
     let chars: Vec<char> = name.chars().collect();
     let mut out = String::new();
     for (i, &c) in chars.iter().enumerate() {
@@ -436,6 +440,7 @@ mod tests {
         assert_eq!(snake("BaseVoltage"), "base_voltage");
         assert_eq!(snake("ACDCTerminals"), "acdc_terminals");
         assert_eq!(snake("x0"), "x0");
+        assert_eq!(snake("mRID"), "mRID");
         assert_eq!(snake("SvPowerFlow"), "sv_power_flow");
         assert_eq!(plural("switch"), "switches");
         assert_eq!(plural("entity"), "entities");
