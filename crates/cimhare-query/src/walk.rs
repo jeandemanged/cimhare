@@ -256,6 +256,14 @@ pub(crate) fn binds(g: &GraphPattern, v: &Variable) -> bool {
         | G::Group {
             inner, variables, ..
         } => variables.contains(v) && binds(inner, v),
-        G::Values { .. } | G::Service { .. } => false,
+        // UNDEF is no value
+        G::Values {
+            variables,
+            bindings,
+        } => {
+            let at = variables.iter().position(|x| x == v);
+            at.is_some_and(|n| bindings.iter().all(|row| row[n].is_some()))
+        }
+        G::Service { .. } => false,
     }
 }

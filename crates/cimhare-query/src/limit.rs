@@ -158,4 +158,35 @@ mod tests {
             assert!(a > 0 && b < 6 * a, "{q}: {a} and {b} copies");
         }
     }
+
+    /// The same work, wherever the query has its `OPTIONAL`.
+    #[test]
+    fn order_does_not_matter() {
+        let ds = dataset(100);
+        let line = "?l a ex:Line ; ex:Thing.name ?n . ";
+        let maybe = "OPTIONAL { ?l ex:Line.r ?r } OPTIONAL { ?l ex:Thing.name ?m } ";
+        let values = "VALUES ?n { 'n7' } ";
+        let pins = "?p a ex:Pin ; ex:Pin.Line ?l . ";
+        let work = |parts: [&str; 4]| {
+            let q = format!("SELECT * {{ {} }}", parts.concat());
+            let before = COPIES.get();
+            let out = run(&ds, &q, &QueryOptions::default()).unwrap();
+            let Answer::Rows(found) = out.answer else {
+                panic!("{q}");
+            };
+            assert_eq!(found.iter().count(), 2, "{q}");
+            COPIES.get().wrapping_sub(before)
+        };
+        let best = work([values, line, pins, maybe]);
+        assert!(best > 0);
+        for parts in [
+            [line, maybe, values, pins],
+            [line, maybe, pins, values],
+            [line, values, maybe, pins],
+            [line, pins, maybe, values],
+            [values, line, maybe, pins],
+        ] {
+            assert_eq!(work(parts), best, "{parts:?}");
+        }
+    }
 }

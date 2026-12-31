@@ -82,6 +82,21 @@ const QUERIES: &[(&str, &str)] = &[
         OPTIONAL { ?k cim:IdentifiedObject.name ?n } }",
     ),
     (
+        "after optional",
+        "SELECT * { GRAPH ?g { ?l a ?type ; cim:Equipment.EquipmentContainer ?v OPTIONAL { ?l cim:IdentifiedObject.name ?n } \
+        OPTIONAL { ?l cim:EnergyConsumer.p ?p } VALUES ?type { cim:EnergyConsumer cim:ConformLoad cim:NonConformLoad } \
+        ?t a cim:Terminal ; cim:Terminal.ConductingEquipment ?l } }",
+    ),
+    (
+        "between optionals",
+        "SELECT * { GRAPH ?g { ?s a ?type ; cim:Equipment.EquipmentContainer ?v \
+        VALUES ?type { cim:Switch cim:Breaker cim:Disconnector cim:LoadBreakSwitch cim:GroundDisconnector } \
+        OPTIONAL { ?s cim:IdentifiedObject.name ?n } OPTIONAL { ?s cim:Switch.retained ?r } \
+        ?t1 a cim:Terminal ; cim:Terminal.ConductingEquipment ?s OPTIONAL { ?t1 cim:ACDCTerminal.sequenceNumber ?n1 } \
+        ?t2 a cim:Terminal ; cim:Terminal.ConductingEquipment ?s OPTIONAL { ?t2 cim:ACDCTerminal.sequenceNumber ?n2 } \
+        FILTER(STR(?n1) = '1' && STR(?n2) = '2') } }",
+    ),
+    (
         "without",
         "SELECT * { ?t a cim:Terminal FILTER NOT EXISTS { ?t cim:Terminal.ConnectivityNode ?n } }",
     ),
