@@ -13,7 +13,7 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt"]
 authors = [{ name = "Damien Jeandemange", email = "damien.jeandemange@gmail.com" }]
-keywords = ["CIM", "CGMES", "ENTSO-E", "IEC 61970", "power systems", "grid model", "RDF"]
+keywords = ["CIM", "CGMES", "ENTSO-E", "IEC 61970", "power systems", "grid model", "RDF", "SPARQL", "SHACL"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -34,7 +34,7 @@ dynamic = ["version"]
 arrow = ["pyarrow>=14"]
 
 [project.urls]
-Homepage = "https://github.com/jeandemanged/cimhare"
+Homepage = "https://cimhare.readthedocs.io"
 Documentation = "https://cimhare.readthedocs.io"
 Source = "https://github.com/jeandemanged/cimhare"
 Issues = "https://github.com/jeandemanged/cimhare/issues"
