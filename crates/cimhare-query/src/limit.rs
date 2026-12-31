@@ -159,6 +159,30 @@ mod tests {
         }
     }
 
+    /// The work for one line does not grow with the others, also not if the `OPTIONAL` has a class.
+    #[test]
+    fn optional_is_a_look_up() {
+        let (small, large) = (dataset(100), dataset(400));
+        let pins = "?p a ex:Pin ; ex:Pin.Line ?l ; ex:Pin.Line ?k ; a ?c";
+        for q in [
+            format!("OPTIONAL {{ {pins} }}"),
+            format!("OPTIONAL {{ GRAPH ?g {{ {pins} }} }}"),
+        ] {
+            let q = format!("SELECT * {{ VALUES ?l {{ <#_7> <#_8> }} ?l a ex:Line {q} }}");
+            let work = |ds: &Dataset| {
+                let before = COPIES.get();
+                let out = run(ds, &q, &QueryOptions::default()).unwrap();
+                let Answer::Rows(found) = out.answer else {
+                    panic!("{q}");
+                };
+                assert_eq!(found.iter().count(), 4, "{q}");
+                COPIES.get().wrapping_sub(before)
+            };
+            let (a, b) = (work(&small), work(&large));
+            assert!(a > 0 && b < 2 * a, "{q}: {a} and {b} copies");
+        }
+    }
+
     /// The same work, wherever the query has its `OPTIONAL`.
     #[test]
     fn order_does_not_matter() {
