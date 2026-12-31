@@ -20,6 +20,6 @@ def test_read() -> None:
     # --8<-- [start:mrid]
     line = ds.ac_line_segments()[0]
 
-    assert not line.has_m_rid()  # the files do not have this attribute
+    assert not line.has_mRID()  # the files do not have this attribute
     assert line.mrid == "17086487-56ba-4979-b8de-064025a6b4da"
     # --8<-- [end:mrid]
