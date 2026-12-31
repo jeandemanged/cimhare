@@ -46,7 +46,7 @@ mod rdfs;
 mod registry;
 
 pub use diagnostic::{Diagnostic, DiagnosticKind, Error, SourceLocation};
-pub use html::plain_text;
+pub use html::{is_block, plain_text};
 pub use ids::{
     AssocId, AttrId, ClassId, EndId, EnumId, LiteralId, ProfileId, PropertyId, ResourceId,
 };
