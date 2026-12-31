@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reads one RDFS file into raw facts, without interpreting references to other files.
 
+use crate::html::clean;
 use crate::{Error, Multiplicity, SourceLocation};
 use oxrdf::{NamedOrBlankNode, Term};
 use oxrdfxml::RdfXmlParser;
@@ -162,7 +163,10 @@ pub(crate) fn read(name: &str, data: &[u8]) -> Result<File, Error> {
             Term::Literal(l) => {
                 let xml = l.datatype().as_str().strip_prefix(RDF) == Some("XMLLiteral");
                 let v = l.value().trim();
-                (None, Some(if xml { unescape(v) } else { v.to_owned() }))
+                let text = if xml { unescape(v) } else { v.to_owned() };
+                let is_description = p.strip_prefix(RDFS) == Some("comment");
+                let text = if is_description { clean(&text) } else { text };
+                (None, Some(text))
             }
             _ => continue,
         };

@@ -304,7 +304,7 @@ class ClassInfo:
         """Full IRI."""
     @property
     def documentation(self) -> str | None:
-        """Description from the RDFS files."""
+        """Description from the RDFS files. It is HTML, for example with `<sub>`."""
     @property
     def stereotypes(self) -> list[str]:
         """Those cimhare does not interpret, such as `European`."""
@@ -350,7 +350,7 @@ class PropertyInfo:
         """Full IRI."""
     @property
     def documentation(self) -> str | None:
-        """Description from the RDFS files."""
+        """Description from the RDFS files. It is HTML, for example with `<sub>`."""
     @property
     def stereotypes(self) -> list[str]:
         """Those cimhare does not interpret, such as `European`."""
@@ -402,7 +402,7 @@ class EnumInfo:
         """Full IRI."""
     @property
     def documentation(self) -> str | None:
-        """Description from the RDFS files."""
+        """Description from the RDFS files. It is HTML, for example with `<sub>`."""
     @property
     def literals(self) -> list[LiteralInfo]:
         """In the order of the RDFS files."""
@@ -419,7 +419,7 @@ class LiteralInfo:
         """Full IRI, such as `…#UnitSymbol.kV`."""
     @property
     def documentation(self) -> str | None:
-        """Description from the RDFS files."""
+        """Description from the RDFS files. It is HTML, for example with `<sub>`."""
     @property
     def enumeration(self) -> EnumInfo:
         """The enumeration it belongs to."""

@@ -105,7 +105,7 @@ pub struct cimhare_enumeration_info {
     pub iri: cimhare_str,
     /// Local name.
     pub name: cimhare_str,
-    /// `ptr` is NULL if there is none.
+    /// HTML. `ptr` is NULL if there is none.
     pub documentation: cimhare_str,
     /// Its literals, in the order of the RDFS files; see `cimhare_literal_describe`.
     pub literals: cimhare_ids,
@@ -118,7 +118,7 @@ pub struct cimhare_literal_info {
     pub iri: cimhare_str,
     /// Name without the enumeration, such as `kV` or `s`.
     pub name: cimhare_str,
-    /// `ptr` is NULL if there is none.
+    /// HTML. `ptr` is NULL if there is none.
     pub documentation: cimhare_str,
     /// Its enumeration.
     pub enumeration: u32,

@@ -446,7 +446,7 @@ pub fn generate(model: &Model, options: &Options) -> Result<Vec<(String, String)
         "package {pkg};\n\n/** Keywords of the profiles, for example for {{@code ds.instance(Profiles.EQ)}}. */\npublic final class Profiles {{\n    private Profiles() {{}}\n"
     );
     for p in &model.profiles {
-        doc(&mut w, "    ", Some(&p.doc), None);
+        doc(&mut w, "    ", Some(&escape(&p.doc)), None);
         let _ = writeln!(
             w,
             "    public static final java.lang.String {} = {};",
@@ -582,21 +582,62 @@ fn quote(s: &str) -> String {
     out.push('"');
     out
 }
-/// Text for a comment: no end of comment, no backslash (javac reads `\u` escapes in comments too).
+/// Text that is not HTML.
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+/// HTML for a comment: no end of comment, no backslash (javac reads `\u` escapes in comments too).
 fn text(s: &str) -> String {
     s.replace("*/", "*&#47;")
         .replace('\\', "&#92;")
         .replace('@', "&#64;")
 }
+/// Whether two lines are apart without a tag between them.
+fn are_apart(a: &str, b: &str) -> bool {
+    // the last tag of the first, if it is at the end
+    let last = a.strip_suffix('>').and_then(|a| a.rsplit_once('<'));
+    let last = last.is_some_and(|t| is_block(t.1));
+    let first = b.strip_prefix('<').is_some_and(is_block);
+    // lists have lines of their own
+    let is_list = |l: &str| ["<li", "</li"].iter().any(|t| l.contains(t));
+    last || first || is_list(a) || is_list(b)
+}
+/// Whether this is a tag, from behind `<`, that starts or ends a line.
+fn is_block(tag: &str) -> bool {
+    let tag = tag.strip_prefix('/').unwrap_or(tag);
+    let name = tag.split(|c: char| !c.is_ascii_alphanumeric()).next();
+    name.is_some_and(cimhare::meta::is_block)
+}
 fn doc(w: &mut String, indent: &str, d: Option<&str>, unit: Option<&str>) {
-    let mut lines: Vec<String> = d
-        .map(|d| d.lines().map(|l| text(l.trim())).collect())
-        .unwrap_or_default();
+    let mut lines: Vec<String> = vec![];
+    // whether a line starts in `<pre>`, where lines are kept as they are
+    let mut is_kept = vec![];
+    let mut in_pre = false;
+    for l in d.unwrap_or_default().lines() {
+        is_kept.push(in_pre);
+        lines.push(text(if in_pre { l.trim_end() } else { l.trim() }));
+        in_pre = match (l.rfind("<pre"), l.rfind("</pre")) {
+            (None, None) => in_pre,
+            (start, end) => start > end,
+        };
+    }
     while lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();
     }
+    // lines and paragraphs are lost otherwise
+    for n in (1..lines.len()).filter(|&n| !is_kept[n]) {
+        match (lines[n - 1].is_empty(), lines[n].is_empty()) {
+            (true, false) if !are_apart("", &lines[n]) => lines[n].insert_str(0, "<p>"),
+            (false, false) if !are_apart(&lines[n - 1], &lines[n]) => {
+                lines[n - 1].push_str("<br>");
+            }
+            _ => {}
+        }
+    }
     if let Some(u) = unit {
-        lines.push(format!("<p>Unit: {}.", text(u)));
+        lines.push(format!("<p>Unit: {}.", text(&escape(u))));
     }
     if lines.is_empty() {
         return;
@@ -606,4 +647,35 @@ fn doc(w: &mut String, indent: &str, d: Option<&str>, unit: Option<&str>) {
         let _ = writeln!(w, "{indent} * {l}");
     }
     let _ = writeln!(w, "{indent} */");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn docs() {
+        for (html, lines) in [
+            ("a\nb\n\nc", " * a<br>\n * b\n * \n * <p>c\n"),
+            (
+                "<p>a</p>\n<p>b</p>\n\n<p>c</p>",
+                " * <p>a</p>\n * <p>b</p>\n * \n * <p>c</p>\n",
+            ),
+            ("a<br/>\nb<br>c\nd", " * a<br/>\n * b<br>c<br>\n * d\n"),
+            (
+                "a\n<ul>\n<li>b\nc</li>\n</ul>",
+                " * a\n * <ul>\n * <li>b\n * c</li>\n * </ul>\n",
+            ),
+            (
+                "a\n<pre>b\n  c\n\nd</pre>\ne\nf",
+                " * a\n * <pre>b\n *   c\n * \n * d</pre>\n * e<br>\n * f\n",
+            ),
+            (
+                "a <b>b</b>\n<i>c</i> */ \\",
+                " * a <b>b</b><br>\n * <i>c</i> *&#47; &#92;\n",
+            ),
+        ] {
+            let mut out = String::new();
+            super::doc(&mut out, "", Some(html), None);
+            assert_eq!(out, format!("/**\n{lines} */\n"), "{html}");
+        }
+    }
 }

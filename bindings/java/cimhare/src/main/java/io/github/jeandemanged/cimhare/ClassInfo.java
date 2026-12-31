@@ -54,7 +54,7 @@ public final class ClassInfo {
     public String name() {
         return name;
     }
-    /** Text from the RDFS files; null if none. */
+    /** Description from the RDFS files; null if none. It is HTML, for example with {@code <sub>}. */
     public String documentation() {
         return documentation;
     }
